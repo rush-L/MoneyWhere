@@ -19,6 +19,11 @@ describe('reports service', () => {
     expect(d.transactions.list).toHaveBeenCalledWith('w1')
     expect(d.budgets.listAll).toHaveBeenCalledWith('w1')
   })
+  it('keeps (and caches) only the five transaction fields the reports read: no note, creator, payer or version', async () => {
+    const full = { id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, note: 'private note', created_by: 'u1', paid_by_user_id: 'u1', version: 3 }
+    const r = await createReportsService(deps({ list: async () => [full] as never[] })).load('w1')
+    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02' }])
+  })
   it('wraps any failure in a user-safe ReportsError (all-or-nothing)', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const svc = createReportsService(deps({ list: async () => { throw new Error('secret db detail') } }))

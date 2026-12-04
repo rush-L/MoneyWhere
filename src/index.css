@@ -27,6 +27,13 @@
   --c-pending-soft: #ececf6;
   --c-info: #2a5f87;
   --c-info-soft: #e4eff7;
+  /* Report chart series (validated categorical order: adjacent CVD and normal-vision separation pass on white). Slots 3-5 are under 3:1, so every chart keeps a legend and a table. Slot 6 is the neutral for totals and "All other categories". */
+  --c-chart-1: #2a78d6;
+  --c-chart-2: #eb6834;
+  --c-chart-3: #1baf7a;
+  --c-chart-4: #eda100;
+  --c-chart-5: #e87ba4;
+  --c-chart-6: #8091a5;
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px;
   --t-sm: 14px; --t-base: 16px; --t-lg: 18px; --t-xl: 22px; --t-2xl: 30px;
   --r-1: 8px; --r-2: 12px; --r-pill: 999px;

@@ -29,7 +29,8 @@ export function createReportsService(d: Deps) {
           d.budgets.listAll(walletId),
           d.transactions.existingIds(pendingIds),
         ])
-        return { transactions, categories, budgets, confirmed }
+        // Allowlist: only the five fields the reports read are kept (and cached); notes, payers and creators are dropped.
+        return { transactions: transactions.map(({ id, type, amount_minor, category_id, date }) => ({ id, type, amount_minor, category_id, date })), categories, budgets, confirmed }
       } catch (e) {
         console.error('[reports]', e)
         throw new ReportsError("We couldn't load your reports. Please try again.")

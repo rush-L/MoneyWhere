@@ -4,12 +4,12 @@ import {
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, type Budget } from '../budgets/budget'
 import type { Category } from '../categories/category'
-import type { TransactionRow } from '../transactions/transaction'
 import { isArchived, type Wallet } from '../wallets/wallet'
 
 /** Server baseline of one wallet for Reports: its whole transaction history, categories and every budget. */
 export interface ReportInputs {
-  transactions: TransactionRow[]
+  /** Allowlisted fields only (see reportsService). */
+  transactions: ReportRow[]
   categories: Category[]
   budgets: Budget[]
   /** Unsynced outbox ids the server already has (counted once). */
