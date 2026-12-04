@@ -1,0 +1,358 @@
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { supabase } from '../../lib/supabase'
+import { BudgetProgress } from '../../ui/BudgetProgress'
+import { Badge } from '../../ui/Badge'
+import { Button } from '../../ui/Button'
+import { Field } from '../../ui/Field'
+import { Money } from '../../ui/Money'
+import { PageHeader } from '../../ui/PageHeader'
+import { Section } from '../../ui/Section'
+import { State } from '../../ui/State'
+import { currentMonth, monthLabel, shiftMonth } from '../budgets/budget'
+import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
+import { useOffline } from '../offline/hooks/OfflineProvider'
+import { loadReports, projectReportRows } from '../offline/localFinance'
+import { staleNote, syncCounts } from '../offline/syncLabels'
+import { createWalletService } from '../wallets/walletService'
+import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import type { ChartBar } from './ReportCharts'
+import {
+  breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, parseSelection, reportWindow,
+  resolveSelection, selectionKey, shortMonth, windowLabel, type CombinedReport, type ReportInputs, type Series,
+} from './report'
+import { createReportsServiceFor } from './reportsService'
+
+const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
+
+const LOAD_FAILED = "We couldn't load your wallets. Please try again."
+const NOT_OFFLINE = "Your wallets aren't saved on this device yet. Connect to the internet to load them."
+
+const readSaved = (userId: string): string[] | null => {
+  try {
+    return parseSelection(localStorage.getItem(selectionKey(userId)))
+  } catch {
+    return null
+  }
+}
+const remember = (userId: string, ids: string[]) => {
+  try {
+    localStorage.setItem(selectionKey(userId), JSON.stringify(ids))
+  } catch {
+    /* per-device convenience only */
+  }
+}
+
+// Fixed pairs of series colours (tokens in index.css): income/spent, budgeted/budgeted spent, then the category ramp.
+const COLOR = { income: 'var(--c-chart-1)', spent: 'var(--c-chart-2)', budgeted: 'var(--c-chart-6)' }
+const RAMP = [1, 2, 3, 4, 5].map((n) => `var(--c-chart-${n})`)
+const categoryBars = (cols: { dataKey: string; label: string }[]): ChartBar[] => cols.map((c, i) => ({ ...c, color: c.dataKey === 'other' ? 'var(--c-chart-6)' : (RAMP[i] ?? 'var(--c-chart-6)') }))
+
+/** If the chart chunk cannot be loaded (e.g. offline before it was cached) the tables still carry every figure. */
+class ChartBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <p className="note">The chart couldn&apos;t be loaded. The table below has every amount.</p> : this.props.children
+  }
+}
+
+function Chart(props: { rows: Record<string, string | number>[]; bars: ChartBar[]; stacked?: boolean; selectedMonth: string; onSelectMonth: (m: string) => void }) {
+  return (
+    <ChartBoundary>
+      <Suspense fallback={<div className="chart chart-loading" aria-hidden="true" />}>
+        <ReportChart {...props} />
+      </Suspense>
+    </ChartBoundary>
+  )
+}
+
+type Loaded = { data: ReportInputs; stale: boolean; checking: boolean }
+
+export function ReportsPage({ userId }: { userId: string }) {
+  const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
+  const service = useMemo(() => (supabase ? createReportsServiceFor(supabase) : null), [])
+  const { items, syncedTick, cache, online } = useOffline()
+  const [wallets, setWallets] = useState<Wallet[] | null>(null)
+  const [walletsError, setWalletsError] = useState(false)
+  const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
+  const now = useMemo(() => new Date(), [])
+  const [endMonth, setEndMonth] = useState(() => currentMonth(now))
+  const [pickedDetail, setPickedDetail] = useState<string | null>(null)
+  const [open, setOpen] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 640px)').matches)
+
+  const loadWallets = useCallback(() => {
+    if (!walletService) return
+    const apply = (r: ReadResult<Wallet[]>) => { setWallets(r.data); setWalletsError(false) }
+    return readThrough(cache, walletsKey(userId), () => walletService.list(userId), apply).then(apply, () => setWalletsError(true))
+  }, [walletService, userId, cache])
+  useEffect(() => {
+    void loadWallets()
+  }, [loadWallets])
+
+  // ---- per-wallet baselines: each selected wallet loads on its own, so one failure never hides the others ----
+  const [loaded, setLoaded] = useState<Record<string, Loaded>>({})
+  const [failed, setFailed] = useState<Record<string, string>>({})
+  const seqs = useRef(new Map<string, number>()) // newest load of a wallet wins
+  const started = useRef(new Set<string>())
+  const itemsRef = useRef(items)
+  useEffect(() => {
+    itemsRef.current = items
+  }, [items])
+
+  const load = useCallback(
+    (id: string, initial: boolean) => {
+      if (!service) return
+      const n = (seqs.current.get(id) ?? 0) + 1
+      seqs.current.set(id, n)
+      const current = () => seqs.current.get(id) === n
+      const apply = (r: ReadResult<ReportInputs>) => {
+        if (!current()) return
+        setLoaded((p) => ({ ...p, [id]: { data: r.data, stale: r.stale, checking: !!r.revalidating } }))
+        setFailed((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== id)))
+      }
+      return loadReports(cache, service, userId, id, itemsRef.current, initial ? apply : undefined).then(apply, (e: Error) => { if (current()) setFailed((p) => ({ ...p, [id]: e.message })) })
+    },
+    [service, cache, userId],
+  )
+
+  const selectedIds = useMemo(() => (wallets ? resolveSelection(saved, wallets) : []), [wallets, saved])
+  const idsRef = useRef(selectedIds)
+  useEffect(() => {
+    idsRef.current = selectedIds
+  }, [selectedIds])
+  useEffect(() => {
+    for (const id of selectedIds) {
+      if (started.current.has(id)) continue
+      started.current.add(id)
+      void load(id, true) // first look may show the snapshot while the server answers
+    }
+  }, [selectedIds, load])
+  const tick0 = useRef(syncedTick)
+  useEffect(() => {
+    if (syncedTick === tick0.current) return
+    for (const id of idsRef.current) void load(id, false) // a queued change just synced: the server is the baseline now
+    // useWatchWallet follows a single wallet, so Reports relies on syncedTick only; other members' changes appear on the next open or Retry.
+  }, [syncedTick, load])
+
+  const retry = () => {
+    const ids = Object.keys(failed)
+    setFailed({})
+    for (const id of ids) void load(id, false)
+  }
+
+  // ---- derived ----
+  const months = useMemo(() => reportWindow(endMonth), [endMonth])
+  const lastMonth = months[months.length - 1] ?? endMonth
+  const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
+  const detailIndex = Math.max(0, months.indexOf(detail))
+  const selected = useMemo(() => (wallets ?? []).filter((w) => selectedIds.includes(w.id)), [wallets, selectedIds])
+  const combined = useMemo(
+    () =>
+      combineReports(
+        selected.flatMap((w) => {
+          const l = loaded[w.id]
+          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months)] : []
+        }),
+      ),
+    [selected, loaded, items, months],
+  )
+
+  if (walletsError) return <State kind="error" action={<Button onClick={loadWallets}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
+  if (!wallets) return <State kind="loading">Loading…</State>
+  if (wallets.length === 0) return <><PageHeader title="Reports" /><State kind="empty">No wallets yet.<br />Create a wallet to see reports.</State></>
+
+  const toggle = (id: string, on: boolean) => {
+    const next = wallets.filter((w) => (w.id === id ? on : selectedIds.includes(w.id))).map((w) => w.id)
+    setSaved(next)
+    remember(userId, next)
+  }
+  const step = (by: number) => {
+    setEndMonth((m) => clampEndMonth(shiftMonth(m, by), now))
+    setPickedDetail(null)
+  }
+
+  const { active, archived } = splitByArchive(wallets)
+  const missing = selected.filter((w) => !loaded[w.id])
+  const failedNames = missing.filter((w) => failed[w.id]).map((w) => w.name)
+  const loadingNames = missing.filter((w) => !failed[w.id]).map((w) => w.name)
+  const stale = selected.some((w) => loaded[w.id]?.stale)
+  const checking = selected.some((w) => loaded[w.id]?.checking)
+  const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
+  const check = (w: Wallet) => (
+    <li key={w.id}>
+      <label className="check">
+        <input type="checkbox" checked={selectedIds.includes(w.id)} onChange={(e) => toggle(w.id, e.target.checked)} />
+        <span className="check-name">{w.name}</span>
+        {isArchived(w) && <Badge>Archived</Badge>}
+      </label>
+    </li>
+  )
+
+  return (
+    <>
+      <PageHeader title="Reports" />
+      <details className="filter-panel report-wallets" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>Wallets ({selected.length} of {wallets.length} selected)</summary>
+        <ul className="check-list">
+          {active.map(check)}
+          {archived.map(check)}
+        </ul>
+      </details>
+
+      <nav aria-label="Report period" className="month-nav">
+        <Button variant="secondary" aria-label={`Earlier months, ${windowLabel(reportWindow(shiftMonth(endMonth, -1)))}`} onClick={() => step(-1)}>‹</Button>
+        <div className="month-current">
+          <strong aria-current="date">{windowLabel(months)}</strong>
+          <span className="report-hint">Six months</span>
+        </div>
+        <Button variant="secondary" aria-label={`Later months, ${windowLabel(reportWindow(shiftMonth(endMonth, 1)))}`} disabled={!canStepForward(endMonth, now)} onClick={() => step(1)}>›</Button>
+      </nav>
+      <Field label="Detail month">
+        <select value={detail} onChange={(e) => setPickedDetail(e.target.value)}>
+          {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+        </select>
+      </Field>
+
+      {stale && <p role="status" className="note">{staleNote(checking)}</p>}
+      {waiting > 0 && <p role="status" className="note info">↻ {waiting} change{waiting === 1 ? '' : 's'} waiting to sync {waiting === 1 ? 'is' : 'are'} included.</p>}
+      {failedNames.length > 0 && (
+        <div role="alert" className="note report-missing">
+          <span>Not included in these totals: {failedNames.join(', ')}. {online ? "We couldn't load it." : "It isn't saved on this device yet. Connect to the internet to load it."}</span>
+          <Button variant="secondary" onClick={retry}>Retry</Button>
+        </div>
+      )}
+      {loadingNames.length > 0 && <p role="status" aria-busy="true" className="note info">Loading {loadingNames.join(', ')}…</p>}
+
+      {selected.length === 0 ? (
+        <State kind="empty">Choose at least one wallet above to see reports.</State>
+      ) : combined.kind === 'mixed-currency' ? (
+        <State kind="empty">The selected wallets use different currencies ({combined.currencies.join(', ')}), so their figures can&apos;t be added together. Choose wallets that share one currency.</State>
+      ) : combined.kind === 'none' ? (
+        failedNames.length === 0 && <State kind="loading">Loading your reports…</State>
+      ) : (
+        <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} />
+      )}
+    </>
+  )
+}
+
+function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+  const months = useMemo(() => r.months.map((m) => m.month), [r.months])
+  const flowRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [r.months])
+  const budgetRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent })), [r.months])
+  const detailBudgets = r.budgets[detailIndex] ?? []
+  const row = (m: string) => (m === detail ? 'is-detail' : undefined)
+
+  return (
+    <>
+      {r.hasTransactions ? (
+        <>
+          <div className="card">
+            <Section title="Income vs spending">
+              <Chart rows={flowRows} bars={[{ dataKey: 'income', label: 'Income', color: COLOR.income }, { dataKey: 'spent', label: 'Spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
+              <Table label="Income vs spending by month" head={['Month', 'Income', 'Spent', 'Net']}>
+                {r.months.map((m) => (
+                  <tr key={m.month} className={row(m.month)}>
+                    <th scope="row">{monthLabel(m.month)}</th>
+                    <td><Money minor={m.income} /></td>
+                    <td><Money minor={m.spent} /></td>
+                    <td className={m.net < 0 ? 'neg' : undefined}><Money minor={m.net} /></td>
+                  </tr>
+                ))}
+              </Table>
+            </Section>
+          </div>
+          <CategorySection title="Spending by category" empty="No spending in these six months." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Income by category" empty="No income in these six months." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+        </>
+      ) : (
+        <State kind="empty">No income or spending in these six months. Try an earlier period.</State>
+      )}
+
+      <div className="card">
+        <Section title="Budget performance">
+          {r.hasBudgets ? (
+            <>
+              <Chart rows={budgetRows} bars={[{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
+              <Table label="Budget performance by month" head={['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded']}>
+                {r.months.map((m) => (
+                  <tr key={m.month} className={row(m.month)}>
+                    <th scope="row">{monthLabel(m.month)}</th>
+                    {m.budgetCount === 0 ? (
+                      <td colSpan={4} className="muted">No budgets</td>
+                    ) : (
+                      <>
+                        <td><Money minor={m.totalBudgeted} /></td>
+                        <td><Money minor={m.budgetedSpent} /></td>
+                        <td className={m.totalRemaining < 0 ? 'neg' : undefined}><Money minor={m.totalRemaining} /></td>
+                        <td>{exceededLabel(m)}</td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </Table>
+              <h3>Budgets in {monthLabel(detail)}</h3>
+              {detailBudgets.length === 0 ? (
+                <p className="muted">No budgets</p>
+              ) : (
+                <ul className="attention">
+                  {detailBudgets.map((b) => (
+                    <li key={`${b.walletId}:${b.categoryId}`}>
+                      <BudgetProgress name={r.multiWallet ? `${b.name} · ${b.walletName}` : b.name} line={b.line} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <State kind="empty">No budgets were set in these six months.</State>
+          )}
+        </Section>
+      </div>
+    </>
+  )
+}
+
+function CategorySection({ title, empty, series, months, detail, detailIndex, onDetail }: { title: string; empty: string; series: Series[]; months: string[]; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+  const chart = useMemo(() => chartSeries(series, months), [series, months])
+  const list = useMemo(() => breakdown(series, detailIndex), [series, detailIndex])
+  return (
+    <div className="card">
+      <Section title={title}>
+        {series.length === 0 ? (
+          <p className="muted">{empty}</p>
+        ) : (
+          <>
+            <Chart rows={chart.rows} bars={categoryBars(chart.columns)} stacked selectedMonth={detail} onSelectMonth={onDetail} />
+            <Table label={`${title}, ${monthLabel(detail)} and six-month total`} head={['Category', monthLabel(detail), 'Six months']}>
+              {list.map((x) => (
+                <tr key={x.key}>
+                  <th scope="row">{x.label}</th>
+                  <td><Money minor={x.amount} /></td>
+                  <td><Money minor={x.total} /></td>
+                </tr>
+              ))}
+            </Table>
+            <p className="muted report-hint">Chart shows the five largest categories; the table lists all of them.</p>
+          </>
+        )}
+      </Section>
+    </div>
+  )
+}
+
+/** Wide tables scroll inside this wrapper, never the page. The region is focusable so keyboard users can scroll it. */
+function Table({ label, head, children }: { label: string; head: string[]; children: ReactNode }) {
+  return (
+    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+      <table className="report-table">
+        <thead>
+          <tr>{head.map((h, i) => <th key={h} scope="col" className={i === 0 ? undefined : 'num'}>{h}</th>)}</tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  )
+}
