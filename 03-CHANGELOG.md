@@ -2,6 +2,32 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Budget rollover (2026-12-05)
+
+Spec section 12.1 "Budget rollover" (promoted from the roadmap), with changes to sections 6.1, 12, 13, 13.1, 14, 21 and 25. New migration `20261030000000_budget_rollover.sql`. It is applied to DEV and **not yet to production**; it ships with the merge of this batch.
+
+- **Behavior:**
+  - The owner can turn on **Carry over to next month** for each budget. A new budget starts with the setting of the same category's budget in the previous month, and off when there is none. Every existing budget is off.
+  - Leftover = limit − spent, carried in both directions.
+  - Limit = amount + carry-in. Carries chain while every month in between has a budget for the category with rollover on.
+  - A limit of zero or below is Exceeded from the start of the month, with no percentage shown.
+  - Nothing is created automatically. The Budgets page says when a leftover isn't carried.
+  - Budget status, the Dashboard's Total Budgeted and Total Remaining, and the Reports Budget performance figures all use the limits.
+- **Server:** one `budgets.rollover boolean not null default false` column, with insert and update column grants. The existing owner-only policies gate the writes. There are no new RPCs, triggers or policies.
+- **Figures:** carry-over is computed on the device, never stored (`domain/finance/rollover.ts`: `computeRollover`, `chainStartMonth`, `spentLookup`).
+  - `calculateBudgetStatus` accepts a limit of zero or below (`percentUsed: null`, Exceeded). `summarizeBudgets` takes carry-in per category.
+  - The Dashboard and Budgets page load every budget of the wallet, plus only the expense range a carry chain needs (`budgetService.spendingRange`, `budgets/carry.ts`).
+  - Chain rows go through the same `localSpend` projection, so pending outbox items move the carry.
+- **Offline:** the snapshots include the chain data. A snapshot saved before this release shows "Carry-over isn't available" and is never silently treated as zero.
+- **Export:** each budget gains `rollover`, an additive field, so `schema_version` stays 1.
+- **Verified:**
+  - New `supabase/tests/budget_rollover.rls.test.ts` (10 tests on PGlite with the real migrations): the default is off; the owner can set rollover on insert and toggle it on update; a member, a non-member, a removed member, a member who left and anon are denied; the identity columns stay fixed.
+  - Domain and feature tests cover every §21 rollover bullet. The Reports-vs-Dashboard reconciliation test has a chained carry case with pending items.
+  - 927 tests, typecheck, lint and build pass.
+  - Browser check on DEV with a throwaway wallet of made-up amounts across October 2026 to January 2027. It covered positive and negative carry, a chain across three months, a limit below zero, both not-carried notes, the add-form default, creating and editing the setting, and Dashboard = Budgets = Reports for the same month.
+  - No horizontal overflow and no tap target under 44 px on the Dashboard and Budgets pages at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px.
+  - The test wallet was then deleted.
+
 ## Basic reports (2026-12-05)
 
 Spec section 13.1 "Reports" (the first slice promoted from the roadmap item "Advanced Reports"), with additions to sections 5, 14 and 21. It is read-only: no migration, no RLS change and no new write path.

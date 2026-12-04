@@ -82,6 +82,8 @@ Promoted into the spec (section 5, "Wallet archive") and built (see `03-CHANGELO
 
 Optional carry-over of unspent (or overspent) budget into the next month.
 
+Promoted into the spec (section 12.1) and built (see `03-CHANGELOG.md`). Possible follow-ups, not requirements: a "copy last month's budgets" action, moving leftover to a different category explicitly, and showing the not-carried note on the Dashboard as well.
+
 ## Net Worth
 
 Assets minus credit-card and loan balances. Depends on Credit Card Management and Debt / Loan Management below.
