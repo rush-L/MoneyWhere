@@ -186,7 +186,7 @@ describe('dashboard service', () => {
 
 describe('attentionAlerts', () => {
   const line = (over: boolean) => ({ categoryId: 'c', name: 'Food', over, percentUsed: over ? 120 : 10, spent: 0, budget: 0, remaining: 0 }) as never
-  const data = (attention: never[], budgetCount = attention.length) => ({ attention, budgetCount }) as never
+  const data = (attention: never[], budgetCount = attention.length) => ({ attention, budgetCount, creditAttention: [] }) as never
   it('is empty when budgets are healthy and nothing is queued', () => {
     expect(attentionAlerts(data([line(false)]), [], 'w')).toEqual([])
   })
@@ -253,5 +253,56 @@ describe('dashboard rollover (spec 12.1)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     range.mockRejectedValueOnce(new Error('boom'))
     await expect(createDashboardService(rsDeps(chain) as never).load('w', M)).rejects.toThrow("We couldn't load your financial summary")
+  })
+})
+
+describe('credit accounts on the Dashboard (spec 7.1, 8.1)', () => {
+  const base = { month: M, categories: cats, budgets: [] as Budget[], spend: [] }
+  const mk = (id: string, type: Account['type'], currentBalanceMinor: number, extra: Partial<Account> = {}) => ({ id, name: id, type, currentBalanceMinor, ...extra }) as Account
+  const TODAY = '2026-10-15'
+
+  it('Total Balance is assets only; Owed and Net Worth come from the credit accounts', () => {
+    const d = buildDashboard({ ...base, accounts: [mk('cash', 'cash', 500000), mk('visa', 'credit_card', -120000), mk('car', 'loan', -300000)] }, TODAY)
+    expect(d).toMatchObject({ totalBalance: 500000, owed: 420000, netWorth: 80000, hasCredit: true })
+  })
+  it('no credit account: hasCredit is false and Net Worth equals Total Balance', () => {
+    const d = buildDashboard({ ...base, accounts: [mk('cash', 'cash', 500000), mk('bank', 'bank', 25000)] }, TODAY)
+    expect(d).toMatchObject({ totalBalance: 525000, owed: 0, netWorth: 525000, hasCredit: false, creditAttention: [] })
+  })
+  it('an overpaid card reduces Owed; in credit overall gives a negative Owed', () => {
+    expect(buildDashboard({ ...base, accounts: [mk('a', 'credit_card', -1000), mk('b', 'credit_card', 400)] }, TODAY).owed).toBe(600)
+    expect(buildDashboard({ ...base, accounts: [mk('a', 'credit_card', 50000)] }, TODAY)).toMatchObject({ owed: -50000, netWorth: 50000 })
+  })
+  it('a card expense is spending; a payment (transfer) is not', () => {
+    const spend = [exp('groceries', 20000), { id: 'p', type: 'transfer' as const, amount_minor: 90000, category_id: null, date: '2026-10-06' }]
+    const d = buildDashboard({ ...base, budgets: [bud('food', 800000)], accounts: [mk('visa', 'credit_card', -20000)], spend }, TODAY)
+    expect(d.totalSpent).toBe(20000)
+  })
+  it('Needs attention: a card over its limit, including exactly at 100%', () => {
+    const at = buildDashboard({ ...base, accounts: [mk('visa', 'credit_card', -100000, { creditLimitMinor: 100000 })] }, TODAY)
+    expect(at.creditAttention).toEqual([{ kind: 'over-limit', accountId: 'visa', name: 'visa', used: 100000, limit: 100000, overBy: 0 }])
+    const over = buildDashboard({ ...base, accounts: [mk('visa', 'credit_card', -130000, { creditLimitMinor: 100000 })] }, TODAY)
+    expect(over.creditAttention[0]).toMatchObject({ kind: 'over-limit', overBy: 30000 })
+    const warn = buildDashboard({ ...base, accounts: [mk('visa', 'credit_card', -80000, { creditLimitMinor: 100000 })] }, TODAY)
+    expect(warn.creditAttention).toEqual([])
+  })
+  it('Needs attention: something owed and due within 7 days, never when paid off or without a due day', () => {
+    const due = (bal: number, dueDay: number | null, type: Account['type'] = 'credit_card') => buildDashboard({ ...base, accounts: [mk('x', type, bal, { dueDay })] }, TODAY).creditAttention
+    expect(due(-5000, 22)).toMatchObject([{ kind: 'due-soon', owed: 5000, label: 'Due in 7 days' }])
+    expect(due(-5000, 23)).toEqual([])
+    expect(due(-5000, 15, 'loan')).toMatchObject([{ label: 'Due today' }])
+    expect(due(0, 16)).toEqual([])
+    expect(due(2000, 16)).toEqual([])
+    expect(due(-5000, null)).toEqual([])
+  })
+  it('over-limit entries come before due-soon entries and attentionAlerts reports them', () => {
+    const d = buildDashboard({ ...base, accounts: [mk('loan', 'loan', -5000, { dueDay: 16 }), mk('visa', 'credit_card', -150000, { creditLimitMinor: 100000, dueDay: 16 })] }, TODAY)
+    expect(d.creditAttention.map((c) => [c.kind, c.accountId])).toEqual([['over-limit', 'visa'], ['due-soon', 'loan'], ['due-soon', 'visa']])
+    expect(attentionAlerts(d, [], 'w').map((a) => a.kind)).toContain('credit')
+  })
+  it('a snapshot saved before this change (no limit or due day on the accounts) shows no credit alerts', () => {
+    const d = buildDashboard({ ...base, accounts: [mk('visa', 'credit_card', -150000)] }, TODAY)
+    expect(d.creditAttention).toEqual([])
+    expect(d.owed).toBe(150000)
   })
 })
