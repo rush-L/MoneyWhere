@@ -153,6 +153,12 @@ describe('current month and wallet selection', () => {
     expect(pickWallet(ws, null)?.id).toBe('a')
     expect(pickWallet([], 'a')).toBeNull()
   })
+  it('never picks an archived wallet: a saved archived id falls back to the first active; all archived gives null', () => {
+    const arch = (id: string) => ({ id, archivedAt: '2026-10-01T00:00:00Z' }) as Wallet
+    expect(pickWallet([arch('a'), wallet('b'), wallet('c')], 'a')?.id).toBe('b')
+    expect(pickWallet([wallet('a'), arch('b')], 'b')?.id).toBe('a')
+    expect(pickWallet([arch('a'), arch('b')], 'a')).toBeNull()
+  })
 })
 
 describe('dashboard service', () => {

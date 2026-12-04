@@ -7,8 +7,8 @@ import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
-import type { Wallet } from '../wallets/wallet'
-import { attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
+import { activeWallets, type Wallet } from '../wallets/wallet'
+import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
 import { createDashboardServiceFor } from './dashboardService'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -62,6 +62,7 @@ export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickA
   if (error) return <State kind="error" action={<Button onClick={load}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
   if (!wallets) return <State kind="loading">Loading…</State>
   const wallet = pickWallet(wallets, walletId)
+  if (!wallet && wallets.length > 0) return <><PageHeader title="Dashboard" /><State kind="empty">{ALL_ARCHIVED_MESSAGE}</State></>
   if (!wallet) return <><PageHeader title="Dashboard" /><State kind="empty">No wallets yet.<br />Create a wallet to get started.</State></>
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
@@ -70,10 +71,10 @@ export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickA
     <>
       <PageHeader title="Dashboard" actions={<Button className="add-desktop" onClick={() => onQuickAdd(wallet)}>+ Add transaction</Button>} />
       <button type="button" className="fab fab-label" onClick={() => onQuickAdd(wallet)}>+ Add transaction</button>
-      {wallets.length > 1 && (
+      {activeWallets(wallets).length > 1 && (
         <Field label="Wallet">
           <select value={wallet.id} onChange={(e) => { setWalletId(e.target.value); remember(e.target.value) }}>
-            {wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            {activeWallets(wallets).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </Field>
       )}

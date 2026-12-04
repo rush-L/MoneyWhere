@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, IntegrityError, type SendFailure } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, IntegrityError, WALLET_ARCHIVED_CODE, type SendFailure } from '../offline/sync/errors'
+import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { TRANSACTION_COLUMNS, type NewTransaction, type TransactionRow } from './transaction'
 
 /** Message is always safe to show to the user. */
@@ -15,6 +16,9 @@ export type MutationOutcome =
 /** The server refused the category for this transaction type (expense needs an expense category; income an income one or none). */
 export const isCategoryKindError = (e: unknown) => (e as { code?: string } | null)?.code === CATEGORY_KIND_CODE
 export const CATEGORY_KIND_MESSAGE = 'That category cannot be used for this type of transaction. Choose an expense category for an expense, or an income category (or none) for an income.'
+
+/** The wallet is archived (spec section 5): the server refused the write. Nothing was saved. */
+export const isWalletArchivedError = (e: unknown) => (e as { code?: string } | null)?.code === WALLET_ARCHIVED_CODE
 
 function fail(message: string, err: unknown): never {
   console.error('[transactions]', err)
@@ -85,14 +89,14 @@ export function createTransactionService(client: SupabaseClient) {
     /** `expectedVersion` is the version of the row the user saw; if someone changed it since, nothing is overwritten. */
     async update(id: string, expectedVersion: number | undefined, t: NewTransaction, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'UPDATE', id, expectedVersion: expectedVersion ?? null, payload: t, ownOnly: false })
-        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : 'Could not save the transaction. Please try again.', e))
+        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction. Your edit was not saved; the latest version is shown.')
       fail('Could not save the transaction. You can only edit transactions you created.', r)
     },
     async remove(id: string, expectedVersion: number | undefined, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'DELETE', id, expectedVersion: expectedVersion ?? null, payload: null, ownOnly: false })
-        .catch((e) => fail('Could not delete the transaction. Please try again.', e))
+        .catch((e) => fail(isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not delete the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED' || r.status === 'ALREADY_GONE') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction, so it was not deleted. The latest version is shown.')
       fail('Could not delete the transaction. You can only delete transactions you created.', r)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
-import { DEFAULT_CURRENCY, parseWalletName, type Wallet } from './wallet'
+import { ARCHIVED_MESSAGE, DEFAULT_CURRENCY, isArchived, parseWalletName, splitByArchive, type Wallet } from './wallet'
 import { AccountsPage } from '../accounts/AccountsPage'
 import { BudgetsPage } from '../budgets/BudgetsPage'
 import { CategoriesPage } from '../categories/CategoriesPage'
@@ -64,7 +64,8 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
     setVoice(false)
     history.replaceState(null, '', location.pathname) // a reload must not re-trigger the mic
   }, [])
-  if (voice && !selected && wallets?.length === 1 && wallets[0]) setSelected({ wallet: wallets[0], page: 'transactions' }) // set during render, as TransactionsPage does for filters
+  const activeForVoice = wallets ? splitByArchive(wallets).active : []
+  if (voice && !selected && activeForVoice.length === 1 && activeForVoice[0]) setSelected({ wallet: activeForVoice[0], page: 'transactions' }) // only an ACTIVE wallet is auto-picked; archived ones are never offered for voice add. Set during render, as TransactionsPage does for filters
 
   async function create(ev: FormEvent) {
     ev.preventDefault()
@@ -115,7 +116,7 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
       selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} onQuickAddHandled={onQuickAddHandled} />
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />
-      : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} />
+      : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} onArchiveChanged={(archived) => { setSelected({ wallet: { ...wallet, archivedAt: archived ? new Date().toISOString() : null }, page: 'members' }); void load() }} />
       : <CategoriesPage wallet={wallet} userId={userId} />
     return (
       <div className="wallet-shell">
@@ -128,6 +129,7 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
             <Button type="submit" disabled={renaming}>{renaming ? 'Saving…' : 'Save'}</Button>
           </form>
         </Dialog>
+        {isArchived(wallet) && <p role="status" className="note"><Badge tone="info">Archived</Badge> {ARCHIVED_MESSAGE}</p>}
         <nav className="tabs" aria-label={`${wallet.name} sections`}>
           {SECTIONS.map(([page, label]) => (
             <button key={page} type="button" aria-current={selected.page === page ? 'page' : undefined} onClick={() => selected.page !== page && setSelected({ wallet, page })}>
@@ -140,6 +142,21 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
     )
   }
 
+  const { active, archived } = splitByArchive(wallets ?? [])
+  const walletRow = (w: Wallet) => (
+    <li key={w.id} className="card wallet-row">
+      <div className="wallet-id">
+        <strong>{w.name}</strong>
+        <span className="wallet-meta">
+          <Badge>{w.currency}</Badge>
+          <Badge tone={w.role === 'owner' ? 'info' : 'neutral'}>{w.role === 'owner' ? 'Owner' : 'Member'}</Badge>
+          {isArchived(w) && <Badge tone="info">Archived</Badge>}
+        </span>
+      </div>
+      <Button onClick={() => setSelected({ wallet: w, page: 'transactions' })} aria-label={`Open ${w.name}`}>Open</Button>
+    </li>
+  )
+
   return (
     <>
       <PageHeader title="Wallets" />
@@ -147,20 +164,15 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
       {!wallets && !loadError && <State kind="loading">Loading wallets…</State>}
       {wallets?.length === 0 && <State kind="empty">No wallets yet. Create your first one below.</State>}
       {wallets && wallets.length > 0 && (
-        <ul className="wallet-list">
-          {wallets.map((w) => (
-            <li key={w.id} className="card wallet-row">
-              <div className="wallet-id">
-                <strong>{w.name}</strong>
-                <span className="wallet-meta">
-                  <Badge>{w.currency}</Badge>
-                  <Badge tone={w.role === 'owner' ? 'info' : 'neutral'}>{w.role === 'owner' ? 'Owner' : 'Member'}</Badge>
-                </span>
-              </div>
-              <Button onClick={() => setSelected({ wallet: w, page: 'transactions' })} aria-label={`Open ${w.name}`}>Open</Button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {active.length > 0 ? <ul className="wallet-list">{active.map((w) => walletRow(w))}</ul> : <State kind="empty">All your wallets are archived. Create a new one below, or open an archived wallet to unarchive it.</State>}
+          {archived.length > 0 && !voice && ( // the voice-add picker offers active wallets only
+            <details className="filter-panel">
+              <summary>Archived ({archived.length})</summary>
+              <ul className="wallet-list">{archived.map((w) => walletRow(w))}</ul>
+            </details>
+          )}
+        </>
       )}
       <div className="card">
         <Section title="New wallet">

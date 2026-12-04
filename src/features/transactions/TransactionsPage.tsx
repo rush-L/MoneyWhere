@@ -11,7 +11,7 @@ import { countedPending, localBalances, mergeLocal, reconcile, type LocalTransac
 import { describeSync, staleNote } from '../offline/syncLabels'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
-import type { Wallet } from '../wallets/wallet'
+import { isArchived, type Wallet } from '../wallets/wallet'
 import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
 import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
@@ -50,6 +50,7 @@ const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinat
 
 export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, onQuickAddHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; onQuickAddHandled?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
+  const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem } = useOffline()
   useWatchWallet(wallet.id)
   const seq = useRef(0) // newest load wins
@@ -203,19 +204,19 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const voiceStarted = useRef(false)
   useEffect(() => {
     // Launched from the "Voice add" shortcut (?add=voice): open the form and try the mic once accounts are loaded.
-    if (!voice || voiceStarted.current || accounts.length === 0 || editing) return
+    if (!voice || archived || voiceStarted.current || accounts.length === 0 || editing) return
     voiceStarted.current = true
     setFormOpen(true)
     if (speech.supported) speech.start(lang)
     onVoiceHandled?.()
-  }, [voice, accounts.length, editing, speech, lang, onVoiceHandled])
+  }, [voice, archived, accounts.length, editing, speech, lang, onVoiceHandled])
 
   const quickHandled = useRef(false)
   useEffect(() => {
     // Launched from the Dashboard's "+ Add transaction": open the empty add form once this wallet's data has loaded.
     if (!quickAdd || quickHandled.current || txs === null) return
     quickHandled.current = true
-    if (accounts.length > 0 && !editing) openAdd()
+    if (accounts.length > 0 && !editing && !archived) openAdd()
     onQuickAddHandled?.()
   })
 
@@ -334,14 +335,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       <PageHeader
         title="Transactions"
         level={2}
-        actions={accounts.length > 0 ? <Button className="add-desktop" onClick={openAdd}>+ Add</Button> : undefined}
+        actions={accounts.length > 0 && !archived ? <Button className="add-desktop" onClick={openAdd}>+ Add</Button> : undefined}
       />
-      {accounts.length > 0 && <button type="button" className="fab" aria-label="Add transaction" onClick={openAdd}>+</button>}
+      {accounts.length > 0 && !archived && <button type="button" className="fab" aria-label="Add transaction" onClick={openAdd}>+</button>}
       {loadError && <State kind="error">{loadError}</State>}
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {notice && <p role="status" className="note info">{notice}</p>}
       {!shown && !loadError && <State kind="loading">Loading transactions…</State>}
-      {shown?.length === 0 && <State kind="empty" action={accounts.length > 0 ? <Button onClick={openAdd}>Add your first transaction</Button> : undefined}>No transactions yet.</State>}
+      {shown?.length === 0 && <State kind="empty" action={accounts.length > 0 && !archived ? <Button onClick={openAdd}>Add your first transaction</Button> : undefined}>No transactions yet.</State>}
       {shown && shown.length > 0 && (
         <div className="filters">
           <Field label="Search">
@@ -380,7 +381,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
                 {t.sync && (() => {
-                  const d = describeSync(t.sync, (items.find((i) => i.id === t.id)?.attempt_count ?? 0) > 0)
+                  const q = items.find((i) => i.id === t.id)
+                  const d = describeSync(t.sync, (q?.attempt_count ?? 0) > 0, q?.last_error)
                   return (
                     <>
                       <small role="status" className={d.tone === 'error' ? 'error' : d.tone === 'warn' ? 'warn' : undefined}>{d.text}</small>
@@ -392,7 +394,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     </>
                   )
                 })()}
-                {(!t.sync || syncEditable(t)) && offlineEditable(t) && (
+                {!archived && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
                     {confirmDelete === t.id ? (

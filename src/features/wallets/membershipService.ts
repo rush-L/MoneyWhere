@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { classifyFailure } from '../offline/sync/errors'
+import { classifyFailure, WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import type { CreatedInvitation, Member, PendingInvitation } from './membership'
 import type { WalletRole } from './wallet'
 
@@ -61,7 +61,7 @@ export function createMembershipService(client: SupabaseClient) {
     },
     async createInvitation(walletId: string): Promise<CreatedInvitation> {
       const { data, error } = await client.rpc('create_wallet_invitation', { p_wallet_id: walletId })
-      if (error) fail(error.code === '42501' ? 'Only the wallet owner can invite members.' : 'Could not create the invitation. Please try again.', error)
+      if (error) fail(error.code === '42501' ? 'Only the wallet owner can invite members.' : error.code === WALLET_ARCHIVED_CODE ? 'This wallet is archived. Unarchive it to create invite links.' : 'Could not create the invitation. Please try again.', error)
       const d = data as { id: string; token: string; expires_at: string }
       return { id: d.id, token: d.token, expiresAt: d.expires_at }
     },

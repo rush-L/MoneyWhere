@@ -58,3 +58,28 @@ describe('wallet rename', () => {
     await expect(err).rejects.not.toThrow(/secret/)
   })
 })
+
+/** Fake of `rpc(name, args)`. */
+const rpcClient = (res: { error?: unknown }) => {
+  const rpc = vi.fn().mockResolvedValue({ data: null, error: null, ...res })
+  return { rpc, svc: createWalletService({ rpc } as unknown as SupabaseClient) }
+}
+
+describe('wallet archive / unarchive', () => {
+  it('call the matching RPC with only the wallet id', async () => {
+    const c = rpcClient({})
+    await c.svc.archive('w1')
+    await c.svc.unarchive('w1')
+    expect(c.rpc).toHaveBeenNthCalledWith(1, 'archive_wallet', { p_wallet_id: 'w1' })
+    expect(c.rpc).toHaveBeenNthCalledWith(2, 'unarchive_wallet', { p_wallet_id: 'w1' })
+  })
+  it('a non-owner refusal and any other error become user-safe messages without the raw error', async () => {
+    const denied = rpcClient({ error: { code: '42501', message: 'secret' } }).svc
+    await expect(denied.archive('w1')).rejects.toBeInstanceOf(WalletError)
+    await expect(denied.archive('w1')).rejects.toThrow('Only the wallet owner')
+    await expect(denied.unarchive('w1')).rejects.toThrow('Only the wallet owner')
+    const other = rpcClient({ error: { code: 'XX000', message: 'secret db detail' } }).svc
+    await expect(other.archive('w1')).rejects.toThrow('Nothing was changed')
+    await expect(other.unarchive('w1')).rejects.not.toThrow(/secret/)
+  })
+})

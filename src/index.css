@@ -114,6 +114,7 @@ h2, p { overflow-wrap: anywhere; }
 .wallet-meta { display: flex; gap: var(--s-2); }
 .member-name { display: inline-flex; align-items: center; gap: var(--s-2); }
 .member-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.effects { margin: 0; padding-left: var(--s-4); display: grid; gap: var(--s-1); }
 .wallet-shell { display: grid; gap: var(--s-4); }
 
 /* ---- forms ---- */

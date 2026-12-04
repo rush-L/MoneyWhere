@@ -51,6 +51,8 @@ export function buildExport(input: ExportInput) {
       mode: wallet.mode,
       created_at: wallet.createdAt,
       your_role: wallet.role,
+      archived: !!wallet.archivedAt,
+      archived_at: wallet.archivedAt ?? null, // additive: schema_version stays 1 (income categories' `kind` was added the same way)
       members: members.map((m) => ({ user_id: m.userId, display_name: m.displayName, role: m.role })),
       accounts: accounts.map((a) => ({
         id: a.id,

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CATEGORY_KIND_MESSAGE, createTransactionService } from '../../transactions/transactionService'
 import { expense, fakeServer, freshStores, queued } from '../testing'
-import { CATEGORY_KIND_CODE, classifyFailure, IntegrityError } from './errors'
+import { ARCHIVED_MESSAGE } from '../../wallets/wallet'
+import { CATEGORY_KIND_CODE, classifyFailure, IntegrityError, WALLET_ARCHIVED_CODE } from './errors'
 import { createSyncer, syncOutbox } from './syncEngine'
 
 type Stores = Awaited<ReturnType<typeof freshStores>>
@@ -83,6 +84,29 @@ describe('category kind rejection (income categories)', () => {
     await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
     expect(sends).toBe(1) // BLOCKED is not retried
     expect(await s.outbox.list('A')).toMatchObject([{ id: 'mismatch', status: 'BLOCKED', payload: income }])
+  })
+})
+
+describe('archived wallet rejection (MW002)', () => {
+  const rejected = { code: WALLET_ARCHIVED_CODE, message: 'wallet is archived', status: 400 }
+  it('is permanent: the item ends BLOCKED with the same id and payload, keeps the error, is never retried or dropped', async () => {
+    expect(classifyFailure(rejected)).toBe('permanent')
+    const s = await freshStores()
+    const payload = expense({ amount_minor: 1234 })
+    await s.outbox.enqueue(queued('late', 'A', payload))
+    let sends = 0
+    const send = () => { sends++; return Promise.reject(rejected) }
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    expect(sends).toBe(1)
+    const [i] = await s.outbox.list('A')
+    expect(i).toMatchObject({ id: 'late', op: 'CREATE', status: 'BLOCKED', payload })
+    expect(i!.last_error).toContain(WALLET_ARCHIVED_CODE)
+  })
+  it('an online edit, delete and create refused with MW002 say the wallet is archived', async () => {
+    const svc = createTransactionService({ rpc: async () => ({ data: null, error: rejected, status: 400 }) } as never)
+    await expect(svc.update('t', 1, expense())).rejects.toThrow(ARCHIVED_MESSAGE)
+    await expect(svc.remove('t', 1)).rejects.toThrow(ARCHIVED_MESSAGE)
   })
 })
 

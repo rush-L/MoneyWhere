@@ -15,7 +15,8 @@ import {
 } from './membership'
 import { createMembershipService, MembershipError } from './membershipService'
 import { DeleteWalletSection } from './DeleteWalletSection'
-import type { Wallet } from './wallet'
+import { ArchiveWalletSection } from './ArchiveWalletSection'
+import { isArchived, type Wallet } from './wallet'
 
 const OFFLINE = "Members aren't available offline. Connect to the internet to view or manage wallet membership."
 const FORBIDDEN = "You don't have access to this wallet's members."
@@ -24,7 +25,7 @@ const FORBIDDEN = "You don't have access to this wallet's members."
  * Members and invitations for one wallet. Online only: membership changes are never queued offline, and nothing here is cached.
  * Authorization is the database's; the owner-only controls here just mirror it.
  */
-export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted }: { wallet: Wallet; userId: string; onLeft: () => void; onTransferred: () => void; onDeleted: () => void }) {
+export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted, onArchiveChanged }: { wallet: Wallet; userId: string; onLeft: () => void; onTransferred: () => void; onDeleted: () => void; onArchiveChanged: (archived: boolean) => void }) {
   const service = useMemo(() => (supabase ? createMembershipService(supabase) : null), [])
   const { online, items } = useOffline()
   const itemsRef = useRef(items) // the latest queue, read when Leave is confirmed
@@ -32,6 +33,7 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted 
     itemsRef.current = items
   }, [items])
   const isOwner = wallet.role === 'owner'
+  const archived = isArchived(wallet) // no new invitations while archived (the server refuses them too)
   const [data, setData] = useState(MEMBERS_INITIAL) // last good list + whether the latest load failed
   const { members, invites } = data
   const [retrying, setRetrying] = useState(false)
@@ -93,7 +95,7 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted 
   const others = (members ?? []).filter((m) => m.role === 'member')
   const liveQueued = syncCounts(items, wallet.id).counted > 0 // shown in the Leave dialog; the click re-reads itemsRef
 
-  const header = <PageHeader title="Members" level={2} actions={members && isOwner ? <Button className="add-desktop" disabled={busy} onClick={() => void createInvite()}>Create invite link</Button> : undefined} />
+  const header = <PageHeader title="Members" level={2} actions={members && isOwner && !archived ? <Button className="add-desktop" disabled={busy} onClick={() => void createInvite()}>Create invite link</Button> : undefined} />
 
   const view = membersView(data, online)
   if (view === 'offline') return <>{header}<State kind="empty" action={<Button onClick={() => void load()}>Retry</Button>}>{OFFLINE}</State></>
@@ -105,7 +107,7 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted 
   return (
     <div className="members-page">
       {header}
-      {isOwner && <button type="button" className="fab" aria-label="Create invite link" disabled={busy} onClick={() => void createInvite()}>+</button>}
+      {isOwner && !archived && <button type="button" className="fab" aria-label="Create invite link" disabled={busy} onClick={() => void createInvite()}>+</button>}
       <p className="count-line">{memberCountLabel(members.length)}</p>
       <p className="group-note">Everyone here can view this wallet and add transactions. Only the Owner can invite, remove members or transfer ownership. Membership changes need an internet connection.</p>
       {warning && (
@@ -148,7 +150,9 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted 
       {isOwner && (
         <div className="card" ref={inviteCard}>
           <Section title="Invitations">
-            <p className="group-note">Create a link and share it with the person you want to invite. Each link works once and expires in {INVITE_DAYS} days.</p>
+            {archived
+              ? <p role="status" className="note">This wallet is archived, so no one can be invited. Unarchive it to create a new invite link.</p>
+              : <p className="group-note">Create a link and share it with the person you want to invite. Each link works once and expires in {INVITE_DAYS} days.</p>}
             {created && (
               <div role="status" className="invite-box">
                 <p className="note good">Copy this link now. For security it cannot be shown again.</p>
@@ -215,6 +219,8 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted 
           </Section>
         </div>
       )}
+
+      {isOwner && <ArchiveWalletSection wallet={wallet} onChanged={onArchiveChanged} />}
 
       {isOwner && <DeleteWalletSection wallet={wallet} userId={userId} otherMembers={others.length} onDeleted={onDeleted} />}
 
