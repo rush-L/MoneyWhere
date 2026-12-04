@@ -210,7 +210,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Edit / delete **own** transactions (`created_by` = self) | Yes | Yes |
 | Edit / delete **another member's** transaction | Yes | No |
 | Edit / delete a transaction whose `created_by` is anonymized (former account) | Yes | No |
-| Manage accounts, categories, budgets | Yes | No |
+| Manage accounts, categories, budgets (including budget rollover, section 12.1) | Yes | No |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -486,9 +486,9 @@ Budgets support:
 
 A budget uses a top-level **expense** category. Income categories cannot have budgets.
 
-**Rollover is Deferred** (section 25): budgets do not carry over between months.
+Budgets can carry over between months when an owner turns it on (section 12.1).
 
-Progress is `spent / budget` for the budget's category and month:
+Progress is `spent / limit` for the budget's category and month. The **limit** is the budget amount plus any carry-over (section 12.1); without carry-over it is the budget amount.
 
 ```text
 < 80%           Normal
@@ -506,6 +506,22 @@ Important rule:
 
 If a user wants to move money between budgets, they must explicitly do so.
 
+## 12.1 Budget rollover
+
+An owner can turn on **Carry over to next month** for a budget. That month's leftover then moves into next month's budget for the **same category**, never to another category.
+
+- **Leftover** of a month = its limit − its spent. It is positive when money is left and negative when the budget was overspent. Both directions carry.
+- **Carry-in** of a month = the previous month's leftover, when the previous month has a budget for the same category with rollover on. Otherwise it is 0.
+- **Limit** of a month = the budget amount + carry-in.
+- **Chaining:** carries chain from month to month while every month in between has a budget for that category with rollover on. A month without a budget for the category, or with rollover off, ends the chain.
+- **The setting belongs to each budget** (one category and one month). A new budget starts with the setting of the same category's budget in the previous month, and off when there is none. The owner can change it at any time; members see it but cannot change it. Every budget that existed before this feature is off.
+- **Nothing is created automatically.** If a month has rollover on but the next month has no budget for that category, the leftover is not carried. The budget says so:
+  - for the current or a future month: *Carries into next month's budget, if one is set*
+  - for a past month: *Leftover not carried: no budget in the next month*
+- **Status** uses the limit, with the thresholds above. When the limit is zero or below, because carried overspending is at least the budget amount, the budget is **Exceeded** from the start of the month and shows *Over by* the difference. No percentage is shown in that case.
+- **Display:** a budget with carry-in shows the amount, the carry (*+ ₱800 carried* or *− ₱300 carried*) and the limit (*Budget incl. carry-over*). The word *Available* is not used, because it is reserved for a deferred concept (section 2).
+- **Computed, never stored:** carry-over is always computed from budgets and transactions. Editing or deleting a past expense, or changing a past budget or its setting, updates every later month. Amounts stay in integer minor units, and nothing is rounded.
+
 ---
 
 # 13. Dashboard
@@ -520,6 +536,7 @@ Display:
 - **Monthly Income**: the sum of all income transactions in the month
 - **Total Spent**: the sum of **all** expense transactions in the month, whether or not their category has a budget
 - **Budgeted Spent**: the part of spending that falls in categories that have a budget
+- **Total Budgeted**: the sum of the month's budget limits, including carry-over (section 12.1)
 - **Total Remaining**: `Total Budgeted - Budgeted Spent`. This is budget capacity left, not cash on hand: unbudgeted expenses do not reduce it (they still count in Total Spent and in the account balances). It is negative when budgets are exceeded.
 
 Transfers are excluded from both income and spending.
@@ -556,7 +573,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Reports, Profile
 1. **Income vs spending.** For each month: Monthly Income, Total Spent, and **Net** = Monthly Income − Total Spent (negative when spending is higher). The definitions are those of section 13.
 2. **Spending by category.** Expense totals per top-level expense category for each month. A subcategory expense counts toward its parent, as in Budgets (section 12). The chart shows the categories with the largest totals over the period and groups the rest as *All other categories*. The breakdown list shows every category for the detail month and its total for the whole period, largest first.
 3. **Income by category.** Income totals per income category for each month. Income without a category is shown as **Uncategorized income**, per wallet. The layout is the same as spending by category.
-4. **Budget performance.** For each month: Total Budgeted, Budgeted Spent, Total Remaining, and how many budgets were exceeded out of how many were set. The detail month lists each budget's result with the same progress display and thresholds as Budgets. A month without budgets shows *No budgets*.
+4. **Budget performance.** For each month: Total Budgeted (limits including carry-over, section 12.1), Budgeted Spent, Total Remaining, and how many budgets were exceeded out of how many were set. The detail month lists each budget's result with the same progress display and thresholds as Budgets. A month without budgets shows *No budgets*.
 
 **Rules**
 
@@ -604,6 +621,8 @@ Synced
 ```
 
 Transactions must not be silently lost.
+
+**Budget rollover (section 12.1):** changing the setting needs a connection, like every other budget change. Carry-over is computed on the device from the server's budgets and transactions plus pending outbox items, counted as on the Dashboard, so a queued expense moves the carry at once. The Budgets page and the Dashboard load the earlier months a carry chain needs together with the month itself, and the saved snapshot includes them. If the earlier months cannot be loaded, the carry is shown as unavailable and is never treated as zero.
 
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
@@ -801,6 +820,8 @@ At minimum test:
 - 80% threshold
 - Exactly 100% is Exceeded
 - Over-budget
+- Rollover: unspent and overspent carry; chains across consecutive months; ends at a month without a budget or with rollover off; a limit of zero or below is Exceeded; editing a past expense changes later months; pending outbox items move the carry
+- Rollover setting: owner can set it on create and edit; a member, a non-member and a former member cannot (RLS)
 
 ### Shared Wallets
 
@@ -913,7 +934,6 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
-| Budget rollover | Budgets do not carry over |
 | Net Worth | Needs credit-card/loan semantics |
 | Credit-card / loan special semantics | Account types exist without special behavior |
 | Receipts and file storage | Includes upload validation and private storage |
