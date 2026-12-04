@@ -379,6 +379,8 @@ Potential areas include:
 * Income vs spending
 * Budget performance
 
+A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). Still open here, and not requirements: account analysis, per-member breakdowns, longer or custom periods, year-over-year comparisons, report export (CSV), and live updates from other members while Reports is open.
+
 ---
 
 ## Advanced Financial Insights

@@ -2,6 +2,38 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Basic reports (2026-12-05)
+
+Spec section 13.1 "Reports" (the first slice promoted from the roadmap item "Advanced Reports"), with additions to sections 5, 14 and 21. It is read-only: no migration, no RLS change and no new write path.
+
+- **Behavior:**
+  - A new **Reports** tab sits in the main nav (Dashboard, Wallets, Reports, Profile).
+  - A wallet checklist chooses which wallets to include. Active wallets are selected by default, and archived wallets are listed with a badge but not selected. The selection is remembered per user on this device.
+  - Figures are the sum over the selected wallets. Categories are never merged across wallets; when several wallets are selected, each category is labelled with its wallet. Mixed currencies are never added.
+  - The period is a six-month window with ‹ / › steps; › is disabled at the current month. The detail month is chosen with a select or by clicking a bar.
+  - Four reports:
+    - Income vs spending: Income, Spent and Net per month
+    - Spending by category: top-level categories; subcategories roll up
+    - Income by category: income without a category goes in its own *Uncategorized income* bucket
+    - Budget performance: Budgeted, Budgeted spent, Remaining and "x of y exceeded", plus each budget's progress for the detail month
+- **Figures:** every per-wallet, per-month figure comes from the existing domain functions (`spendingByBudgetCategory`, `monthlyIncome`, `summarizeBudgets`), plus a new `incomeByCategory`. Amounts are integer minor units, and wallets are summed with `add`.
+  - Pending outbox items are overlaid with the Dashboard's own `localSpend`, so PENDING, SYNCING and FAILED items count and BLOCKED and CONFLICT items never do.
+  - Transfers are excluded. Anonymized rows count.
+- **Offline:** each wallet loads on its own and is cached per user and wallet (`${user}:reports:${wallet}`). The snapshot is purged on sign-out like the others.
+  - Cached rows keep only id, type, amount, category and date; notes, creators and payers are dropped.
+  - A selected wallet with no snapshot while offline is named in a note and left out of the totals, never silently.
+- **Charts:** Recharts 3.11.3, with `react-is` as its peer; both are new, approved dependencies. Recharts is lazy-loaded into its own chunk, and the PWA precache includes it.
+  - Every chart has a table with exact amounts, and the SVG is `aria-hidden`.
+  - The colours are new `--c-chart-1..6` tokens: a validated categorical order plus a neutral.
+- **Code:** new `src/features/reports/` (`report.ts`, `reportsService.ts`, `ReportsPage.tsx`, `ReportCharts.tsx` and their tests), `domain/finance/budget.ts` (`incomeByCategory`), `offline/localFinance.ts` (`reportsKey`, `loadReports`, `projectReportRows`), `app/App.tsx`, `index.css`.
+- **Verified:**
+  - Unit tests cover:
+    - a reconciliation test showing that, for one wallet and month, Reports equal `projectDashboard` with pending creates, updates and deletes, BLOCKED and CONFLICT items, a transfer, a subcategory, uncategorized income and an anonymized payer
+    - multi-wallet sums, the window across a year change, no future months, mixed currency, and the snapshot and missing-wallet behaviour
+    - that the service keeps only the five allowlisted fields
+  - Browser check on DEV with a throwaway wallet of made-up amounts across two months: the figures matched the Dashboard for the same wallet and month. There was no horizontal overflow and no tap target under 44 px at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px. The period steps, the detail select and bar clicks worked. The test wallet was then deleted.
+- **Deployment note:** the migrations up to `20261029000000_wallet_archive.sql` (Income categories and Wallet archive) were applied to production on 2026-12-05.
+
 ## Wallet archive (2026-12-05)
 
 Spec section 5 "Wallet archive" (promoted from the roadmap), with 6.1, 6.2, 13, 14, 17.1 and 17.2. A wallet-wide, owner-only, reversible read-only state for transactions. New migration `20261029000000_wallet_archive.sql`. No balance, budget or Dashboard figure changes.
