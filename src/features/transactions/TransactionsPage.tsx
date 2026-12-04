@@ -219,6 +219,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   useEffect(() => {
     // Launched from the Dashboard's "+ Add transaction": open the empty add form once this wallet's data has loaded.
     if (!quickAdd || quickHandled.current || txs === null) return
+    // A saved snapshot can predate this wallet's accounts: wait for the background refresh before deciding there are none.
+    if (accounts.length === 0 && checking && !loadError) return
     quickHandled.current = true
     if (accounts.length > 0 && !editing && !archived) {
       if (confirm) openConfirm(confirm)
