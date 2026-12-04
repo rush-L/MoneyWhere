@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Recurring transactions (2026-12-05)
 
-Spec section 9.3 "Recurring transactions" (the recurring part of the roadmap item "Recurring and Planned Purchases"), with changes to sections 6.1, 9, 13, 14, 17.1, 17.2, 21 and 25. New migration `20261031000000_recurring_transactions.sql`. It is applied to DEV; production is not yet migrated.
+Spec section 9.3 "Recurring transactions" (the recurring part of the roadmap item "Recurring and Planned Purchases"), with changes to sections 6.1, 9, 13, 14, 17.1, 17.2, 21 and 25. New migration `20261031000000_recurring_transactions.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) right after the merge of PR #4. The production build briefly ran ahead of the schema between the merge and the migration.
 
 - **Behavior:**
   - A recurring rule describes an income, expense or transfer that repeats weekly, monthly or yearly, every 1 to 12 periods, from a start date to an optional end date. Day 29-31 and Feb 29 fall to the month's last day and return to the original day.
