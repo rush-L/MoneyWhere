@@ -64,6 +64,9 @@ export function buildExport(input: ExportInput) {
         holder: a.holder,
         currency: a.currency,
         opening_balance_minor: a.openingBalanceMinor,
+        // Credit cards and loans (spec 7.1), additive: schema_version stays 1. Null for an asset account and when not set.
+        credit_limit_minor: a.creditLimitMinor ?? null,
+        due_day: a.dueDay ?? null,
         balance: { amount_minor: a.currentBalanceMinor, currency: a.currency, derived: true },
       })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c) })),
