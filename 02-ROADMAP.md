@@ -86,7 +86,7 @@ Promoted into the spec (section 12.1) and built (see `03-CHANGELOG.md`). Possibl
 
 ## Net Worth
 
-Assets minus credit-card and loan balances. Depends on Credit Card Management and Debt / Loan Management below.
+Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CHANGELOG.md`): Total Balance (assets), Owed and Net Worth per wallet, and a month-end Net Worth report across selected wallets. Possible follow-ups, not requirements: a member's share of a shared wallet, dated opening balances so accounts don't count before they existed, and assets outside accounts (property, investments).
 
 ## Offline Writes for Non-Transaction Data
 
@@ -340,7 +340,7 @@ The system should remain advisory rather than becoming a hard restriction on spe
 
 ## Credit Card Management
 
-Future support for credit-card-specific financial behavior, balances, and planning.
+The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. What remains here: statement cycles, minimum payment, interest, and due reminders by push or email.
 
 ---
 
@@ -352,7 +352,7 @@ Support installment-based purchases and their future financial commitments.
 
 ## Debt / Loan Management
 
-Track debt obligations and incorporate them into future financial planning and affordability calculations.
+Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). What remains here: amortization schedules, interest, and using debt in future planning and affordability calculations.
 
 ---
 

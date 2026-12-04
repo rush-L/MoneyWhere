@@ -2,6 +2,25 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Credit cards, loans and Net Worth (2026-12-05)
+
+New spec sections 7.1 "Credit cards and loans" and 8.1 "Wallet totals and Net Worth" (promoted from the roadmap items "Credit Card Management", "Debt / Loan Management" and "Net Worth"), with changes to sections 2, 7, 8, 13, 13.1, 14, 16, 17.1, 21 and 25. New migration `20261101000000_credit_accounts.sql`. It is applied to DEV; production is not yet migrated.
+
+- **Behavior:**
+  - Balances keep their sign and the balance formula is unchanged. A negative credit-card or loan balance is what is owed, and is shown as *Owed*, *Paid off* or *In credit*.
+  - **Definition change:** Dashboard Total Balance now counts Cash, E-wallet and Bank only. New **Owed** (credit cards and loans) and **Net Worth** (Total Balance − Owed, the old all-accounts Total Balance) are shown when the wallet has a credit account.
+  - Optional credit limit (cards) with used, available credit and Normal / Near limit / Over limit status (budget thresholds), and optional due day (cards and loans) with *Due in N days* while something is owed. Both are owner-managed and stay editable after the account has transactions.
+  - Advisory only: nothing is blocked. *Needs attention* lists cards over their limit and payments due within 7 days.
+  - A transfer into a credit account is labelled **Payment** and is still a transfer, never spending.
+  - New Reports **Net Worth** report: month-end Total Balance, Owed and Net Worth over the selected wallets for the six-month window, plus each account's month-end balance. The current month is today's balance, so it equals the Dashboard.
+- **Server:** `accounts.credit_limit_minor` (card only, > 0) and `accounts.due_day` (card or loan, 1-31) with CHECKs and column grants; a trigger clears them when the type changes to one that can't have them. `account_summaries` returns them (drop + create, same body, SECURITY INVOKER and grants restated). No policy changes.
+- **Offline:** limit and due-day changes need a connection. Owed, Net Worth, status and due labels are computed on the device and include pending outbox items. The Reports snapshot now also keeps account ids per transaction and each account's id, name, type and opening balance (still no notes, creators or payers); an older snapshot is named in a note and left out of Net Worth only.
+- **Export:** each account gains `credit_limit_minor` and `due_day` (additive).
+- **Verified:**
+  - New `supabase/tests/credit_accounts.rls.test.ts` (9 tests on PGlite with the real migrations): owner sets and changes both, also after history; member, non-member, removed member, member who left and anon denied; asset account rejects both; type change clears them; range checks; `account_summaries` still runs as the caller.
+  - Domain and feature tests for totals, display states, limit thresholds, due dates (month end, December to January), month-end balances, Reports-equals-Dashboard with pending items, and the current month counting a later-dated transaction. 1120 tests, typecheck, lint and build pass.
+  - Browser check on DEV with a throwaway wallet of made-up amounts (cash, bank, card with limit and due day, loan): Owed, limit status and due labels; a card expense and a payment; Dashboard Total Balance, Owed and Net Worth checked by hand, payment not counted as spending, both alerts; Reports Net Worth for the current month equal to the Dashboard; limit edited after the account had transactions while type and opening balance stayed locked. No horizontal overflow and no tap target under 44 px on Accounts, the account form, Dashboard and Reports at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px. The test wallet was then deleted.
+
 ## Recurring transactions (2026-12-05)
 
 Spec section 9.3 "Recurring transactions" (the recurring part of the roadmap item "Recurring and Planned Purchases"), with changes to sections 6.1, 9, 13, 14, 17.1, 17.2, 21 and 25. New migration `20261031000000_recurring_transactions.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) right after the merge of PR #4. The production build briefly ran ahead of the schema between the merge and the migration.
