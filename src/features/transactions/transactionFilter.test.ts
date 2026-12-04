@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TransactionRow } from './transaction'
-import { applyFilters, EMPTY_FILTERS, hasFilters, matchesSearch, type FilterLookup, type TxFilters } from './transactionFilter'
+import { ANONYMIZED_PAYER, applyFilters, EMPTY_FILTERS, hasFilters, matchesSearch, type FilterLookup, type TxFilters } from './transactionFilter'
 
 const ME = 'me'
 const BELLA = 'bella'
@@ -108,6 +108,15 @@ describe('category, payer, type', () => {
     expect(ids(applyFilters(all, f({ payerIds: [BELLA] }), lk))).toEqual(['shop'])
     expect(ids(applyFilters(all, f({ payerIds: [GONE] }), lk))).toEqual(['old'])
     expect(ids(applyFilters(all, f({ payerIds: [ME, BELLA] }), lk))).toEqual(['rent', 'shop', 'pay'])
+  })
+  it('payer: anonymized (deleted-account) income/expense rows match the shared option; transfers never do', () => {
+    const anonExp = row({ id: 'anonExp', paid_by_user_id: null, created_by: null })
+    const anonInc = row({ id: 'anonInc', type: 'income', paid_by_user_id: null, created_by: null })
+    const rows = [...all, anonExp, anonInc]
+    expect(ids(applyFilters(rows, f({ payerIds: [ANONYMIZED_PAYER] }), lk))).toEqual(['anonExp', 'anonInc'])
+    expect(ids(applyFilters(rows, f({ payerIds: [ANONYMIZED_PAYER, GONE] }), lk))).toEqual(['old', 'anonExp', 'anonInc'])
+    expect(ids(applyFilters(rows, f({ payerIds: [ME] }), lk))).toEqual(['rent', 'pay']) // null payers never match a real id
+    expect(ids(applyFilters([xfer], f({ payerIds: [ANONYMIZED_PAYER] }), lk))).toEqual([])
   })
   it('type multi-select is OR', () => {
     expect(ids(applyFilters(all, f({ types: ['income', 'transfer'] }), lk))).toEqual(['pay', 'xfer'])

@@ -13,7 +13,7 @@ import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import type { Wallet } from '../wallets/wallet'
 import { canManage, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
-import { applyFilters, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
+import { ANONYMIZED_PAYER, applyFilters, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
 import { useSpeech } from './useSpeech'
 import { parseVoice } from './voiceEntry'
@@ -156,10 +156,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const categoryOptionsF = groupCategories(categories).flatMap((g) => [{ value: g.category.id, label: g.category.name }, ...g.children.map((c) => ({ value: c.id, label: `${g.category.name} › ${c.name}` }))])
   const payerOptions = (() => {
     const seen = [...new Set([userId, ...(labels?.keys() ?? []), ...(shown ?? []).map((t) => t.paid_by_user_id).filter((x): x is string => !!x)])]
+    // Anonymized income/expense rows (payer null) get one shared option, labelled and numbered like any other Former member.
+    if ((shown ?? []).some(hasFormerPayer)) seen.push(ANONYMIZED_PAYER)
+    const labelOf = (id: string) => (id === ANONYMIZED_PAYER ? participantLabel(null, userId, labels) : participantLabel(id, userId, labels))
     let former = 0
-    const formerCount = seen.filter((id) => participantLabel(id, userId, labels) === 'Former member').length
+    const formerCount = seen.filter((id) => labelOf(id) === 'Former member').length
     return seen.map((id) => {
-      const label = participantLabel(id, userId, labels)
+      const label = labelOf(id)
       return { value: id, label: label === 'Former member' && formerCount > 1 ? `Former member ${++former}` : label }
     })
   })()

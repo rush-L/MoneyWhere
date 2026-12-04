@@ -22,6 +22,15 @@ export interface FilterLookup {
   payerLabel: (id: string | null) => string
 }
 
+/**
+ * Payer-filter value for an income/expense whose payer was anonymized by account deletion (`paid_by_user_id` null).
+ * Not a user id (ids are uuids), so it never collides. All anonymized rows share it: there is no id to tell them apart.
+ */
+export const ANONYMIZED_PAYER = 'former:anonymized'
+
+const matchesPayer = (t: TransactionRow, ids: string[]) =>
+  t.paid_by_user_id !== null ? ids.includes(t.paid_by_user_id) : t.type !== 'transfer' && ids.includes(ANONYMIZED_PAYER)
+
 export const TYPE_LABEL: Record<string, string> = { expense: 'Expense', income: 'Income', transfer: 'Transfer' }
 
 export const hasFilters = (f: TxFilters) =>
@@ -56,7 +65,7 @@ export function applyFilters<T extends TransactionRow>(rows: readonly T[], f: Tx
       (!f.to || t.date <= f.to) &&
       (f.types.length === 0 || f.types.includes(t.type)) &&
       (f.categoryIds.length === 0 || matchesCategory(t, f.categoryIds, lk)) &&
-      (f.payerIds.length === 0 || (t.paid_by_user_id !== null && f.payerIds.includes(t.paid_by_user_id))) &&
+      (f.payerIds.length === 0 || matchesPayer(t, f.payerIds)) &&
       (f.accountIds.length === 0 || f.accountIds.includes(t.account_id) || (!!t.destination_account_id && f.accountIds.includes(t.destination_account_id))) &&
       matchesSearch(t, f.search, lk),
   )

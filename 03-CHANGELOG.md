@@ -2,6 +2,15 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## D8 follow-up — payer filter for anonymized rows (2026-12-04)
+
+Resolves the D9 follow-up "the D8 payer filter cannot select Former member for anonymized rows". Client-only: no migration, RPC, RLS or dependency change.
+
+- **Behavior:** when the list holds an income or expense whose payer was anonymized by account deletion (`paid_by_user_id` null), the *Who paid / Received by* filter offers one extra option for those rows. It is labelled like any other former payer ("Former member", or "Former member N" when there are several former options), so it reveals nothing beyond what the rows already show. All anonymized rows share that option because there is no id to tell them apart. Transfers (no payer) never match it, and a null payer still never matches a real user id.
+- **Code:** `ANONYMIZED_PAYER` sentinel and `matchesPayer` in `transactionFilter.ts`; option added in `TransactionsPage.tsx`.
+- **Verified:** new unit test in `transactionFilter.test.ts`; `npm test` 712 pass, typecheck, lint and build clean.
+- **Not verified:** the option in a browser. Reason: it needs a wallet on DEV holding rows from a deleted account, and no signed-in session was used.
+
 ## Wallet delete (2026-11-26)
 
 Spec sections 5 and 6.1 (owner deletes a wallet and everything in it for all members). Client-only: no migration; `wallets_delete_owner`, the `on delete cascade` foreign keys and their allowed/denied RLS tests (including cascades with data) already existed.
