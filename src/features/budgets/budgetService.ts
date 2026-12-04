@@ -13,8 +13,8 @@ function fail(message: string, err: unknown): never {
 export type SpendRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'>
 const PAGE = 1000 // PostgREST's default row cap; a silent cut-off would understate spending
 
-/** One wallet-month of one transaction type, four columns only, filtered and paged by the database. */
-async function monthRows(client: SupabaseClient, walletId: string, month: string, type: 'expense' | 'income'): Promise<SpendRow[]> {
+/** One wallet's rows of one transaction type with fromMonth <= date < toMonthExclusive, five columns only, filtered and paged by the database. */
+async function rangeRows(client: SupabaseClient, walletId: string, fromMonth: string, toMonthExclusive: string, type: 'expense' | 'income'): Promise<SpendRow[]> {
   const all: SpendRow[] = []
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await client
@@ -22,8 +22,8 @@ async function monthRows(client: SupabaseClient, walletId: string, month: string
       .select('id, type, amount_minor, category_id, date')
       .eq('wallet_id', walletId)
       .eq('type', type)
-      .gte('date', month)
-      .lt('date', shiftMonth(month, 1))
+      .gte('date', fromMonth)
+      .lt('date', toMonthExclusive)
       .order('id')
       .range(from, from + PAGE - 1)
       .returns<SpendRow[]>()
@@ -32,6 +32,8 @@ async function monthRows(client: SupabaseClient, walletId: string, month: string
     if (data.length < PAGE) return all
   }
 }
+
+const monthRows = (client: SupabaseClient, walletId: string, month: string, type: 'expense' | 'income') => rangeRows(client, walletId, month, shiftMonth(month, 1), type)
 
 export function createBudgetService(client: SupabaseClient) {
   return {
@@ -66,17 +68,24 @@ export function createBudgetService(client: SupabaseClient) {
     async spending(walletId: string, month: string): Promise<SpendRow[]> {
       return monthRows(client, walletId, month, 'expense')
     },
+    /**
+     * Expenses with fromMonth <= date < toMonthExclusive (YYYY-MM-01 bounds): the earlier months a rollover chain needs.
+     * Read-only, same five columns, paging and type filter as `spending`.
+     */
+    async spendingRange(walletId: string, fromMonth: string, toMonthExclusive: string): Promise<SpendRow[]> {
+      return rangeRows(client, walletId, fromMonth, toMonthExclusive, 'expense')
+    },
     /** Income of one wallet in one month (Dashboard Monthly Income). Same columns and paging as spending. */
     async income(walletId: string, month: string): Promise<SpendRow[]> {
       return monthRows(client, walletId, month, 'income')
     },
-    async create(walletId: string, b: { category_id: string; month: string; amount_minor: Minor }): Promise<void> {
-      const { error } = await client.from('budgets').insert({ id: crypto.randomUUID(), wallet_id: walletId, ...b })
+    async create(walletId: string, b: { category_id: string; month: string; amount_minor: Minor; rollover?: boolean }): Promise<void> {
+      const { error } = await client.from('budgets').insert({ id: crypto.randomUUID(), wallet_id: walletId, ...b, rollover: b.rollover === true })
       if (error) fail(error.code === '23505' ? 'A budget for that category and month already exists.' : 'Could not create the budget. Please try again.', error)
     },
-    /** Only the amount can change. RLS hides rows from non-owners, so "no row updated" means no permission. */
-    async updateAmount(id: string, amount_minor: Minor): Promise<void> {
-      const { data, error } = await client.from('budgets').update({ amount_minor }).eq('id', id).select('id')
+    /** Only the amount and the rollover setting can change. RLS hides rows from non-owners, so "no row updated" means no permission. */
+    async update(id: string, b: { amount_minor: Minor; rollover: boolean }): Promise<void> {
+      const { data, error } = await client.from('budgets').update({ amount_minor: b.amount_minor, rollover: b.rollover }).eq('id', id).select('id')
       if (error) fail('Could not save the budget. Please try again.', error)
       if (data.length === 0) fail('Could not save the budget. Only the wallet owner can edit it.', 'no rows updated')
     },

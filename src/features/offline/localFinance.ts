@@ -102,7 +102,8 @@ export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[
     ...s,
     accounts: projectAccounts(s, items, walletId),
     // expense + income baseline rows go through one projection, so pending income/expenses show and synced ones count once
-    spend: localSpend([...s.spend, ...(s.income ?? [])], s.confirmed.map((id) => ({ id })), items, walletId),
+    // the chain months' rows (rollover) join the same list: a pending edit of an earlier expense then moves the carry too
+    spend: localSpend([...s.spend, ...(s.income ?? []), ...(s.carry?.spend ?? [])], s.confirmed.map((id) => ({ id })), items, walletId),
     income: [], // already merged into spend above; avoids counting it twice
   })
 

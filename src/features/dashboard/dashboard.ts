@@ -1,6 +1,7 @@
-import { add, monthlyIncome, summarizeBudgets, spendingByBudgetCategory, type BudgetLine, type Minor } from '../../domain/finance'
+import { add, carryInByCategory, computeRollover, monthlyIncome, spendingByBudgetCategory, spentLookup, summarizeBudgets, type BudgetLine, type Minor } from '../../domain/finance'
 import type { Account } from '../accounts/account'
-import type { Budget } from '../budgets/budget'
+import { toRolloverBudget, type Budget } from '../budgets/budget'
+import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
 import type { Category } from '../categories/category'
 import { syncCounts } from '../offline/syncLabels'
@@ -21,6 +22,8 @@ export interface DashboardData {
   monthlyIncome: Minor
   totalRemaining: Minor
   budgetCount: number
+  /** False when the earlier months a carry needs were never loaded (a snapshot from before rollover): limits then show the amounts only and the page says so. Never silently zero. */
+  carryAvailable: boolean
   attention: (BudgetLine & { name: string })[]
 }
 
@@ -32,6 +35,8 @@ export interface DashboardInputs {
   spend: readonly SpendRow[]
   /** Month's income rows. Optional only so snapshots cached before this field existed still load (they revalidate). */
   income?: readonly SpendRow[]
+  /** Rollover data (spec 12.1). Optional only so snapshots cached before the feature still load: without it the carry is unavailable (they revalidate). */
+  carry?: CarryData
   categories: readonly Category[]
   confirmed: readonly string[]
 }
@@ -39,7 +44,9 @@ export interface DashboardInputs {
 /** Pure projection of already-loaded data; every number comes from the finance domain. */
 export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>): DashboardData {
   // `spend` may hold expense, income and transfer rows (after the pending projection): each domain function keeps only its own type.
-  const sum = summarizeBudgets(i.budgets, spendingByBudgetCategory(i.spend, i.categories, i.month))
+  // Chain rows (carry.spend) must already be inside `spend` for the carry, like pending items (see projectDashboard); the month's own figures filter by month.
+  const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null
+  const sum = summarizeBudgets(i.budgets, spendingByBudgetCategory(i.spend, i.categories, i.month), lines ? carryInByCategory(lines) : undefined)
   const nameOf = new Map(i.categories.map((c) => [c.id, c.name]))
   return {
     month: i.month,
@@ -51,6 +58,7 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>): Dashboard
     monthlyIncome: monthlyIncome([...i.spend, ...(i.income ?? [])], i.month),
     totalRemaining: sum.totalRemaining,
     budgetCount: sum.lines.length,
+    carryAvailable: i.carry !== undefined,
     attention: sum.lines.slice(0, ATTENTION_COUNT).map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category' })),
   }
 }

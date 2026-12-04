@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { formatMinor, spendingByBudgetCategory, summarizeBudgets, type BudgetLine } from '../../domain/finance'
+import { carryInByCategory, computeRollover, formatMinor, spendingByBudgetCategory, spentLookup, summarizeBudgets, type BudgetLine } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { budgetableCategories, type Category } from '../categories/category'
 import { readThrough, type ReadResult } from '../offline/db/cache'
@@ -9,8 +9,10 @@ import { localSpend } from '../offline/outbox/projection'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createCategoryService } from '../categories/categoryService'
 import type { Wallet } from '../wallets/wallet'
-import { budgetRows, currentMonth, monthLabel, parseBudget, parseBudgetAmount, shiftMonth, type Budget } from './budget'
+import { budgetRows, currentMonth, defaultRollover, monthLabel, notCarriedNote, parseBudget, parseBudgetAmount, shiftMonth, toRolloverBudget, type Budget } from './budget'
 import { createBudgetService, type SpendRow } from './budgetService'
+import { budgetsOfMonth, loadCarry, type CarryData } from './carry'
+import { RolloverCheck } from './RolloverCheck'
 import { Badge } from '../../ui/Badge'
 import { BudgetProgress } from '../../ui/BudgetProgress'
 import { Button } from '../../ui/Button'
@@ -21,7 +23,8 @@ import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 import { SummaryCard } from '../../ui/SummaryCard'
 
-type BudgetSnapshot = { cats: Category[]; budgets: Budget[]; spend: SpendRow[] }
+/** `carry` (rollover data, spec 12.1) is optional only so snapshots saved before the feature still load; without it the carry is unavailable. */
+type BudgetSnapshot = { cats: Category[]; budgets: Budget[]; spend: SpendRow[]; carry?: CarryData }
 
 /** `onBack` is only passed when the Dashboard opens this page outside the wallet shell; inside the shell the tabs are the navigation. */
 export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId: string; onBack?: () => void }) {
@@ -35,10 +38,10 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
   const categoryService = useMemo(() => (supabase ? createCategoryService(supabase) : null), [])
   const [month, setMonth] = useState(currentMonth())
   const [categories, setCategories] = useState<Category[] | null>(null)
-  const [data, setData] = useState<{ month: string; budgets: Budget[]; spend: SpendRow[] } | null>(null)
+  const [data, setData] = useState<{ month: string; budgets: Budget[]; spend: SpendRow[]; carry?: CarryData } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [form, setForm] = useState({ categoryId: '', amount: '' })
-  const [editing, setEditing] = useState<{ id: string; amount: string } | null>(null)
+  const [form, setForm] = useState<{ categoryId: string; amount: string; rollover: boolean | null }>({ categoryId: '', amount: '', rollover: null }) // rollover null = untouched: follows the previous month's setting
+  const [editing, setEditing] = useState<{ id: string; amount: string; rollover: boolean } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -51,14 +54,15 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
       const apply = (r: ReadResult<BudgetSnapshot>) => {
         if (n !== seq.current) return
         setCategories(r.data.cats)
-        setData({ month, budgets: r.data.budgets, spend: r.data.spend })
+        setData({ month, budgets: r.data.budgets, spend: r.data.spend, carry: r.data.carry })
         setStale(r.stale)
         setChecking(!!r.revalidating)
         setLoadError(null)
       }
       return readThrough<BudgetSnapshot>(cache, budgetsKey(userId, wallet.id, month), async () => {
-        const [cats, budgets, spend] = await Promise.all([categoryService!.list(wallet.id), service!.list(wallet.id, month), service!.spending(wallet.id, month)])
-        return { cats, budgets, spend }
+        // every budget + the chain months' expenses come with the month, so the carry is saved in the snapshot too
+        const [cats, carry, spend] = await Promise.all([categoryService!.list(wallet.id), loadCarry(service!, wallet.id, month), service!.spending(wallet.id, month)])
+        return { cats, budgets: budgetsOfMonth(carry.budgets, month), spend, carry }
       }, swr ? apply : undefined).then(apply, (e: Error) => n === seq.current && setLoadError(e.message))
     },
     [service, categoryService, wallet.id, month, userId, cache],
@@ -86,12 +90,18 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
   const topLevel = budgetableCategories(categories ?? []) // top-level EXPENSE categories only; income categories cannot have budgets
   const nameOf = new Map((categories ?? []).map((c) => [c.id, c.name]))
   const loaded = data?.month === month ? data : null // hides the previous month's rows while the next one loads
-  // spending = server rows + pending local expenses
-  const spent = loaded && categories ? spendingByBudgetCategory(localSpend(loaded.spend, [], items, wallet.id), categories, month) : new Map<string, number>()
-  const summary = loaded ? summarizeBudgets(loaded.budgets, spent) : null
+  // spending = server rows + pending local expenses; the chain months' rows go through the same projection, so a queued expense moves the carry
+  const allRows = loaded && categories ? localSpend([...loaded.spend, ...(loaded.carry?.spend ?? [])], [], items, wallet.id) : []
+  const spent = loaded && categories ? spendingByBudgetCategory(allRows, categories, month) : new Map<string, number>()
+  const rolloverLines = loaded?.carry && categories ? computeRollover(loaded.carry.budgets.map(toRolloverBudget), spentLookup(allRows, categories), month) : null
+  const rolloverOf = new Map((rolloverLines ?? []).map((l) => [l.categoryId, l]))
+  const summary = loaded ? summarizeBudgets(loaded.budgets, spent, rolloverLines ? carryInByCategory(rolloverLines) : undefined) : null
+  const carryUnavailable = !!loaded && !loaded.carry && loaded.budgets.length > 0 // never shown as zero silently
   const rows = loaded && summary ? budgetRows(loaded.budgets, summary.lines) : [] // most used first, like the Dashboard
   const unsynced = syncCounts(items, wallet.id).counted // pending local expenses are already inside `spent`
   const isCurrent = month === currentMonth()
+  // the add form starts with the same category's setting in the previous month (off when none) until the owner touches the box
+  const addRollover = form.rollover ?? defaultRollover(loaded?.carry?.budgets ?? [], form.categoryId, month)
 
   function openAdd() {
     setFormError(null)
@@ -100,28 +110,37 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
 
   function add(ev: FormEvent) {
     ev.preventDefault()
-    const parsed = parseBudget({ ...form, month }, topLevel.map((c) => c.id))
+    const parsed = parseBudget({ categoryId: form.categoryId, amount: form.amount, month, rollover: addRollover }, topLevel.map((c) => c.id))
     if (!parsed.ok) return setFormError(parsed.error)
-    void run(() => service!.create(wallet.id, parsed.value), () => { setForm({ categoryId: '', amount: '' }); setAddOpen(false) })
+    void run(() => service!.create(wallet.id, parsed.value), () => { setForm({ categoryId: '', amount: '', rollover: null }); setAddOpen(false) })
   }
 
   function saveEdit(ev: FormEvent) {
     ev.preventDefault()
     const amount = parseBudgetAmount(editing!.amount)
     if (typeof amount === 'string') return setFormError(amount)
-    void run(() => service!.updateAmount(editing!.id, amount), () => setEditing(null))
+    void run(() => service!.update(editing!.id, { amount_minor: amount, rollover: editing!.rollover }), () => setEditing(null))
   }
 
   function card({ budget: b, line }: { budget: Budget; line: BudgetLine }) {
     const name = nameOf.get(b.categoryId) ?? 'Category'
+    const info = rolloverOf.get(b.categoryId)
+    const rolloverOn = info ? info.rollover : b.rollover === true
     return (
       <li key={b.id} className="card budget">
         <BudgetProgress name={name} line={line}>
+          {rolloverOn && (
+            <>
+              <span className="bp-carry-on"><Badge tone="info">Carries over</Badge></span>
+              {info?.notCarried && <small className="bp-note">{notCarriedNote(month)}</small>}
+            </>
+          )}
           {isOwner && editing?.id === b.id && (
             <form onSubmit={saveEdit} noValidate>
               <Field label="Budget amount (₱)">
-                <input inputMode="decimal" value={editing.amount} onChange={(e) => setEditing({ id: b.id, amount: e.target.value })} disabled={busy} />
+                <input inputMode="decimal" value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} disabled={busy} />
               </Field>
+              <RolloverCheck checked={editing.rollover} onChange={(rollover) => setEditing({ ...editing, rollover })} disabled={busy} />
               <div className="actions">
                 <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
                 <Button variant="ghost" onClick={() => setEditing(null)} disabled={busy}>Cancel</Button>
@@ -139,7 +158,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
               </>
             ) : (
               <div className="actions">
-                <Button variant="secondary" onClick={() => { setEditing({ id: b.id, amount: formatMinor(b.amountMinor) }); setConfirmDelete(null); setFormError(null) }}>Edit</Button>
+                <Button variant="secondary" onClick={() => { setEditing({ id: b.id, amount: formatMinor(b.amountMinor), rollover: rolloverOn }); setConfirmDelete(null); setFormError(null) }}>Edit</Button>
                 <Button variant="ghost" className="text-danger" onClick={() => { setConfirmDelete(b.id); setFormError(null) }}>Delete</Button>
               </div>
             )
@@ -170,6 +189,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
       {loadError && online && <State kind="error">{loadError}</State>}
       {!online && !loaded && <State kind="empty">Budget data isn't available offline yet. Connect to the internet to see your budgets.</State>}
       {stale && loaded && <p role="status" className="note">{staleNote(checking)}</p>}
+      {carryUnavailable && <p role="status" className="note">Carry-over isn't available: the earlier months haven't been loaded on this device yet. Limits show budget amounts only. Connect to the internet to load them.</p>}
       {!loaded && !loadError && online && <State kind="loading">Loading budgets…</State>}
       {loaded && rows.length === 0 && (
         <State kind="empty" action={isOwner ? <Button onClick={openAdd}>Add your first budget</Button> : undefined}>No budgets for {monthLabel(month)}.</State>
@@ -207,6 +227,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
             <Field label="Budget amount (₱)">
               <input inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} disabled={busy} />
             </Field>
+            <RolloverCheck checked={addRollover} onChange={(rollover) => setForm({ ...form, rollover })} disabled={busy} />
             {formError && <p role="alert" className="error">{formError}</p>}
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Budget'}</Button>
           </form>
