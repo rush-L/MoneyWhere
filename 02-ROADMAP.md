@@ -94,9 +94,9 @@ Offline creation and edits for wallets, accounts, categories, budgets and member
 
 In-app notification centre and alerts for upcoming bills, credit-card due dates, loan payments and new shared-wallet transactions, alongside Push Notifications below.
 
-## Income Categories and Custom Categories
+## Custom Categories
 
-Categories are expense-only today with owner-managed defaults. Income categories and user-defined category creation need a type model.
+Income categories were promoted into the spec (section 11.1) and built (see `03-CHANGELOG.md`). What remains here: user-defined category creation beyond the owner-managed defaults (for example members proposing categories, icons or colours, or income subcategories).
 
 ## Recurring and Planned Purchases
 
