@@ -3,6 +3,18 @@ import type { AuthEvent, AuthState } from './types'
 
 export const initialAuthState: AuthState = { status: 'LOADING' }
 
+const sessionUserId = (s: AuthState) => (s.status === 'AUTHENTICATED' || s.status === 'RECOVERY' ? s.session.user.id : null)
+
+/**
+ * The user who just left this device: `prev` had a session and `next` has none (sign-out, from any button, another tab
+ * or an expired session) or belongs to a different user. Null otherwise, including LOADING → signed in and token refreshes.
+ */
+export function departedUserId(prev: AuthState, next: AuthState): string | null {
+  const before = sessionUserId(prev)
+  if (before === null || next.status === 'LOADING') return null
+  return sessionUserId(next) === before ? null : before
+}
+
 /**
  * Single source of truth for auth status. Sign-out/expiry arrive as SESSION with null.
  * RECOVERY is sticky: later SIGNED_IN / INITIAL_SESSION / TOKEN_REFRESHED / USER_UPDATED keep it; only sign-out leaves.

@@ -1,4 +1,4 @@
-import { CACHE, committed, request } from './idb'
+import { CACHE, committed, openOfflineDb, request } from './idb'
 
 /** Per-user snapshots (key is prefixed with the user id by callers). Only what offline transaction entry needs. */
 export type Cache = ReturnType<typeof createCache>
@@ -28,6 +28,19 @@ export function createCache(db: IDBDatabase) {
       tx.objectStore(CACHE).delete(IDBKeyRange.bound(`${userId}:`, `${userId}:￿`))
       await committed(tx)
     },
+  }
+}
+
+/**
+ * Sign-out privacy: removes the departed user's snapshots without needing the (already unmounted) OfflineProvider.
+ * The outbox is never touched, so unsynced changes are kept and resume when that user signs in again.
+ */
+export async function purgeUserSnapshots(userId: string, open: () => Promise<IDBDatabase> = openOfflineDb): Promise<void> {
+  const db = await open()
+  try {
+    await createCache(db).clearUser(userId)
+  } finally {
+    db.close()
   }
 }
 

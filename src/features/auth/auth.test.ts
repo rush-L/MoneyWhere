@@ -1,6 +1,6 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { authReducer, initialAuthState } from './authState'
+import { authReducer, departedUserId, initialAuthState } from './authState'
 import { authErrorMessage } from './errors'
 import { createAuthService } from './services/authService'
 import { validateEmail, validatePassword } from './validation'
@@ -17,6 +17,28 @@ describe('authReducer', () => {
   it('null session -> UNAUTHENTICATED (initial, sign-out, expiry)', () => {
     expect(authReducer(initialAuthState, { type: 'SESSION', session: null })).toEqual({ status: 'UNAUTHENTICATED' })
     expect(authReducer({ status: 'AUTHENTICATED', session }, { type: 'SESSION', session: null })).toEqual({ status: 'UNAUTHENTICATED' })
+  })
+})
+
+describe('departedUserId (sign-out cache purge)', () => {
+  const other = { access_token: 't2', user: { id: 'u2' } } as unknown as Session
+  const signedIn = { status: 'AUTHENTICATED' as const, session }
+  const out = { status: 'UNAUTHENTICATED' as const }
+  it('names the user who signed out, from a normal or a recovery session, with or without a notice', () => {
+    expect(departedUserId(signedIn, out)).toBe('u1')
+    expect(departedUserId({ status: 'RECOVERY', session }, { status: 'UNAUTHENTICATED', notice: 'x' })).toBe('u1')
+  })
+  it('names the previous user when a different user takes over the session', () => {
+    expect(departedUserId(signedIn, { status: 'AUTHENTICATED', session: other })).toBe('u1')
+  })
+  it('is null when nobody left: start-up, sign-in, token refresh, entering recovery, already signed out', () => {
+    expect(departedUserId(initialAuthState, out)).toBeNull()
+    expect(departedUserId(initialAuthState, signedIn)).toBeNull()
+    expect(departedUserId(out, signedIn)).toBeNull()
+    expect(departedUserId(signedIn, { status: 'AUTHENTICATED', session: { ...session, access_token: 'new' } as Session })).toBeNull()
+    expect(departedUserId(signedIn, { status: 'RECOVERY', session })).toBeNull()
+    expect(departedUserId(out, { status: 'UNAUTHENTICATED', linkError: 'x' })).toBeNull()
+    expect(departedUserId(signedIn, initialAuthState)).toBeNull()
   })
 })
 

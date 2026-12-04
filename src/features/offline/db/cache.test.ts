@@ -1,7 +1,9 @@
-import { IDBKeyRange } from 'fake-indexeddb'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { expense, freshStores, queued } from '../testing'
-import { walletKey, walletsKey } from './cache'
+import { openOfflineDb } from './idb'
+import { createCache, purgeUserSnapshots, walletKey, walletsKey } from './cache'
+import { createOutbox } from '../outbox/outbox'
 
 // Browsers provide the IDBKeyRange global; the fake IndexedDB used in tests only exports it.
 beforeAll(() => {
@@ -31,6 +33,25 @@ describe('cache.clearUser (account deletion privacy)', () => {
     await cache.clearUser('nobody')
     await cache.clearUser('nobody')
     expect(await cache.get(walletsKey('a'))).toEqual([1])
+  })
+})
+
+describe('purgeUserSnapshots (sign-out privacy)', () => {
+  it("removes the departed user's snapshots through its own connection; other users and the outbox (pending changes) are kept", async () => {
+    const factory = new IDBFactory()
+    const open = () => openOfflineDb(factory, 'signout')
+    const db = await open()
+    const cache = createCache(db)
+    const outbox = createOutbox(db)
+    await cache.put(walletsKey('u1'), [{ id: 'w' }])
+    await cache.put(walletKey('u1', 'w1'), { accounts: [] })
+    await cache.put(walletsKey('u2'), [{ id: 'w' }])
+    await outbox.enqueue(queued('t1', 'u1', expense()))
+    await purgeUserSnapshots('u1', open)
+    expect(await cache.get(walletsKey('u1'))).toBeNull()
+    expect(await cache.get(walletKey('u1', 'w1'))).toBeNull()
+    expect(await cache.get(walletsKey('u2'))).not.toBeNull()
+    expect(await outbox.list('u1')).toHaveLength(1)
   })
 })
 

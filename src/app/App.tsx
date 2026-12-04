@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AuthProvider, useAuth } from '../features/auth/AuthProvider'
 import { OfflineProvider } from '../features/offline/hooks/OfflineProvider'
+import { departedUserId } from '../features/auth/authState'
+import { purgeUserSnapshots } from '../features/offline/db/cache'
 import { SyncStatus } from '../features/offline/SyncStatus'
 import { AuthScreen } from '../features/auth/components/AuthScreen'
 import { ResetPasswordScreen } from '../features/auth/components/ResetPasswordScreen'
@@ -25,6 +27,14 @@ function Shell() {
   const { state, service } = useAuth()
   const [signOutError, setSignOutError] = useState<string | null>(null)
   const [page, setPage] = useState<'dashboard' | 'wallets' | 'profile'>('dashboard')
+  // Sign-out privacy: whenever a user leaves this device (any sign-out path, another tab, expiry), drop their cached
+  // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
+  const prevAuth = useRef(state)
+  useEffect(() => {
+    const departed = departedUserId(prevAuth.current, state)
+    prevAuth.current = state
+    if (departed) purgeUserSnapshots(departed).catch((e) => console.error('[offline] cache purge on sign-out', e))
+  }, [state])
   // Invitation link (#/join/<token>). Kept in memory and the URL fragment only; cleared once handled.
   const [inviteToken, setInviteToken] = useState(() => parseInviteHash(window.location.hash))
   useEffect(() => {

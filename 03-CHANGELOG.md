@@ -2,6 +2,16 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Sign-out clears cached snapshots (2026-12-04)
+
+Resolves the follow-up "cached snapshots are not cleared on ordinary sign-out" (D9, and the Phase 9 note "clear it if that is not acceptable"). Decision by the owner: clear the cache, keep the outbox. Client-only: no migration, RPC, RLS or dependency change.
+
+- **Behavior:** when a user leaves this device, their cached wallet snapshots (`${userId}:…` keys) are deleted. This covers every way of leaving: the header and Profile *Sign out* buttons, *Cancel* on the reset-password screen, a sign-out in another tab, an expired session, and a different user taking over the session. The **outbox is never touched**: unsynced changes stay on the device and send when that user signs in again (sign-in needs a connection, so the cache refills then). Other users' snapshots are untouched.
+- **Code:** `departedUserId(prev, next)` in `auth/authState.ts` (pure: who had a session before and doesn't now); `purgeUserSnapshots(userId)` in `offline/db/cache.ts` (opens its own IndexedDB connection, because `OfflineProvider` has already unmounted, and reuses `cache.clearUser`); a single effect in `App.tsx` `Shell` connects them. Account deletion's own purge stays as it was; the two are idempotent.
+- **Verified:** new tests in `auth.test.ts` (sign-out, recovery sign-out, user switch; no purge on start-up, sign-in, token refresh, entering recovery) and `cache.test.ts` (departed user's snapshots removed, other user and outbox kept). `npm test` 716 pass; typecheck, lint and build clean.
+- **Not verified:** a real sign-out in a browser (checking IndexedDB afterwards). Reason: it needs a signed-in session on the hosted DEV project, which was not used.
+- **Known limit:** a snapshot read that is already in flight at sign-out could, in theory, write its result after the purge. That is a narrow race, and it is cleared at the next sign-out.
+
 ## D8 follow-up — payer filter for anonymized rows (2026-12-04)
 
 Resolves the D9 follow-up "the D8 payer filter cannot select Former member for anonymized rows". Client-only: no migration, RPC, RLS or dependency change.
