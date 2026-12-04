@@ -1,8 +1,8 @@
 import {
-  add, incomeByCategory, monthlyIncome, spendingByBudgetCategory, sub, summarizeBudgets,
+  add, carryInByCategory, computeRollover, incomeByCategory, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
   type BudgetLine, type Currency, type Minor, type Transaction,
 } from '../../domain/finance'
-import { currentMonth, shiftMonth, type Budget } from '../budgets/budget'
+import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import type { Category } from '../categories/category'
 import { isArchived, type Wallet } from '../wallets/wallet'
 
@@ -15,6 +15,12 @@ export interface ReportInputs {
   /** Unsynced outbox ids the server already has (counted once). */
   confirmed: string[]
 }
+
+/**
+ * True when a saved snapshot's budgets predate the rollover setting (a budget without the field): their carry-over can't
+ * be known until the wallet is read from the server again, so Reports says so instead of showing amounts as limits.
+ */
+export const lacksRollover = (budgets: readonly Budget[]): boolean => budgets.some((b) => typeof (b as { rollover?: unknown }).rollover !== 'boolean')
 
 /** What the domain functions read from a row (the Dashboard's rows after the pending projection). */
 export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'>
@@ -114,7 +120,7 @@ export interface WalletReport {
 
 /**
  * One wallet's report. Every figure comes from the same domain functions as the Dashboard and Budgets
- * (spendingByBudgetCategory, monthlyIncome, summarizeBudgets); this only loops over months and adds.
+ * (spendingByBudgetCategory, monthlyIncome, computeRollover, summarizeBudgets); this only loops over months and adds.
  * `rows` must already be this wallet's rows with pending outbox items applied (see projectReportRows).
  */
 export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[]): WalletReport {
@@ -128,9 +134,13 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     s.byMonth[i] = add(s.byMonth[i] ?? 0, amount)
   }
   const budgetsByMonth: BudgetResult[][] = []
+  // Every budget of the wallet is here (all months) and so is its whole transaction history, so the carry chain is complete.
+  const rolloverBudgets = budgets.map(toRolloverBudget)
+  const spentOf = spentLookup(rows, categories)
   const figures = months.map((month, i): MonthFigures => {
     const spend = spendingByBudgetCategory(rows, categories, month)
-    const sum = summarizeBudgets(budgets.filter((b) => b.month === month), spend)
+    // Limits include carry-over, from the same domain function the Dashboard and Budgets use (spec 12.1).
+    const sum = summarizeBudgets(budgets.filter((b) => b.month === month), spend, carryInByCategory(computeRollover(rolloverBudgets, spentOf, month)))
     const inc = incomeByCategory(rows, month)
     for (const [id, amount] of spend) bump(expense, id, nameOf.get(id) ?? 'Category', i, amount)
     for (const [id, amount] of inc.byCategory) bump(income, id, nameOf.get(id) ?? 'Category', i, amount)

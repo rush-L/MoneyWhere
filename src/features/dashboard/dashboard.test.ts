@@ -229,7 +229,7 @@ describe('dashboard rollover (spec 12.1)', () => {
     expect(d.attention.find((l) => l.categoryId === 'food')).toMatchObject({ carryIn: 0, budget: 1000 })
   })
 
-  const range = vi.fn(async (..._a: unknown[]) => [] as never[])
+  const range = vi.fn<(w: string, from: string, to: string) => Promise<never[]>>(async () => [])
   const rsDeps = (budgets: Budget[]) => ({
     transactions: { existingIds: async () => [] },
     categories: { list: async () => cats },

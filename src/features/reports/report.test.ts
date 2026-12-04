@@ -8,7 +8,7 @@ import { expense } from '../offline/testing'
 import type { TransactionRow } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
 import {
-  abbreviateMinor, breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, parseSelection,
+  abbreviateMinor, breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection,
   reportWindow, resolveSelection, windowLabel, type ReportInputs, type ReportWallet,
 } from './report'
 
@@ -17,7 +17,7 @@ const W1: ReportWallet = { id: 'w1', name: 'Personal', currency: 'PHP' }
 const W2: ReportWallet = { id: 'w2', name: 'Family', currency: 'PHP' }
 const cat = (id: string, name: string, parentId: string | null = null, kind: 'expense' | 'income' = 'expense', walletId = 'w1'): Category => ({ id, walletId, parentId, name, kind })
 const cats = [cat('food', 'Food'), cat('groc', 'Groceries', 'food'), cat('fun', 'Fun'), cat('salary', 'Salary', null, 'income'), cat('gift', 'Gift', null, 'income')]
-const bud = (categoryId: string, amountMinor: number, month = OCT, walletId = 'w1'): Budget => ({ id: `${walletId}-${categoryId}-${month}`, walletId, categoryId, month, amountMinor })
+const bud = (categoryId: string, amountMinor: number, month = OCT, walletId = 'w1', rollover = false): Budget => ({ id: `${walletId}-${categoryId}-${month}`, walletId, categoryId, month, amountMinor, rollover })
 const row = (id: string, o: Partial<TransactionRow> = {}): TransactionRow => ({
   id, type: 'expense', amount_minor: 10000, account_id: 'cash', destination_account_id: null, category_id: 'food', date: '2026-10-05',
   note: null, created_by: 'A', paid_by_user_id: 'A', version: 1, ...o,
@@ -226,5 +226,67 @@ describe('reconciliation with the Dashboard (pending outbox items)', () => {
     const m = at(report.months, months.indexOf(sep))
     expect([m.income, m.spent, m.budgetedSpent, m.totalBudgeted, m.totalRemaining]).toEqual([d.monthlyIncome, d.totalSpent, d.budgetedSpent, d.totalBudgeted, d.totalRemaining])
     expect(m.income).toBe(4000)
+  })
+})
+
+describe('reconciliation with the Dashboard when budgets carry over (spec 12.1)', () => {
+  const AUG = '2026-08-01'
+  const SEP = '2026-09-01'
+  const budgets = [bud('food', 400000, AUG, 'w1', true), bud('food', 500000, SEP, 'w1', true), bud('food', 800000, OCT, 'w1', true), bud('fun', 20000, OCT)]
+  const server: TransactionRow[] = [
+    row('a1', { amount_minor: 10000, category_id: 'food', date: '2026-08-12' }),
+    row('p1', { amount_minor: 99900, category_id: 'groc', date: '2026-09-12' }),
+    row('o1', { amount_minor: 30000, category_id: 'food' }),
+    row('o2', { amount_minor: 5000, category_id: 'fun' }),
+  ]
+  // pending: an expense in the chain month September, a late edit of the August expense, one in October, and a blocked one that never counts
+  const items: OutboxItem[] = [
+    item('n1', { payload: expense({ category_id: 'food', amount_minor: 50000, date: '2026-09-20' }) }),
+    item('a1', { op: 'UPDATE', expected_version: 1, base: server[0], payload: expense({ category_id: 'food', amount_minor: 60000, date: '2026-08-12' }), status: 'FAILED' }),
+    item('n2', { payload: expense({ category_id: 'food', amount_minor: 7000 }) }),
+    item('n3', { payload: expense({ category_id: 'food', amount_minor: 999999, date: '2026-09-25' }), status: 'BLOCKED' }),
+  ]
+  const inputs: ReportInputs = { transactions: server, categories: cats, budgets, confirmed: [] }
+  const slim = (t: TransactionRow) => ({ id: t.id, type: t.type, amount_minor: t.amount_minor, category_id: t.category_id, date: t.date })
+  const dashboard = (): DashboardInputs => ({
+    month: OCT,
+    accounts: [],
+    budgets: budgets.filter((b) => b.month === OCT),
+    spend: server.filter((t) => t.date.startsWith('2026-10')).map(slim),
+    income: [],
+    carry: { budgets, spend: server.filter((t) => t.date < OCT).map(slim) }, // what loadCarry reads: expenses from the chain start up to the month
+    categories: cats,
+    confirmed: [],
+  })
+
+  it('Reports equal the Dashboard for October, including the carry-in from the chained earlier months and the pending items', () => {
+    const months = reportWindow(OCT)
+    const report = buildWalletReport(W1, projectReportRows(inputs, items, 'w1'), cats, budgets, months)
+    const d = projectDashboard(dashboard(), items, 'w1')
+    const m = at(report.months, months.indexOf(OCT))
+    expect({ spent: m.spent, budgetedSpent: m.budgetedSpent, totalBudgeted: m.totalBudgeted, totalRemaining: m.totalRemaining }).toEqual({
+      spent: d.totalSpent, budgetedSpent: d.budgetedSpent, totalBudgeted: d.totalBudgeted, totalRemaining: d.totalRemaining,
+    })
+    // by hand: Aug leftover 400000 - 60000 = 340000; Sep limit 840000, spent 99900 + 50000 -> leftover 690100; Oct food limit 1490100, fun 20000
+    expect(m.totalBudgeted).toBe(1490100 + 20000)
+    expect(m.budgetedSpent).toBe(30000 + 7000 + 5000)
+    expect(m.totalRemaining).toBe(1490100 + 20000 - 42000)
+    const food = at(report.budgets, months.indexOf(OCT)).find((b) => b.categoryId === 'food')!
+    expect(food.line).toMatchObject({ amount: 800000, carryIn: 690100, budget: 1490100 })
+    expect(d.attention.find((l) => l.categoryId === 'food')).toMatchObject({ carryIn: 690100, budget: 1490100 })
+  })
+  it('the September column carries August the same way', () => {
+    const months = reportWindow(OCT)
+    const report = buildWalletReport(W1, projectReportRows(inputs, items, 'w1'), cats, budgets, months)
+    const sep = at(report.budgets, months.indexOf(SEP)).find((b) => b.categoryId === 'food')!
+    expect(sep.line).toMatchObject({ carryIn: 340000, budget: 840000, spent: 149900 })
+  })
+  it('a snapshot of budgets saved before the setting existed is flagged and reads as no carry', () => {
+    const old = budgets.map((b) => { const c: Record<string, unknown> = { ...b }; delete c.rollover; return c as unknown as Budget })
+    expect(lacksRollover(old)).toBe(true)
+    expect(lacksRollover(budgets)).toBe(false)
+    expect(lacksRollover([])).toBe(false)
+    const report = buildWalletReport(W1, projectReportRows({ ...inputs, budgets: old }, [], 'w1'), cats, old, [OCT])
+    expect(at(report.months, 0).totalBudgeted).toBe(800000 + 20000)
   })
 })

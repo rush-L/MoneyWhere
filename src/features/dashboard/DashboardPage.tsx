@@ -123,6 +123,7 @@ function DashboardView({ wallet, userId, onBudgets }: { wallet: Wallet; userId: 
   return (
     <>
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
+      {data.budgetCount > 0 && !data.carryAvailable && <p role="status" className="note">Carry-over isn&apos;t available: the earlier months haven&apos;t been loaded on this device yet. Budget limits show amounts only. Connect to the internet to load them.</p>}
       <p className="period">{monthLabel(month)}</p>
       <div className="summary-grid">
         <SummaryCard label="Budget Remaining" tone={over ? 'over' : undefined} note={<>of <Money minor={data.totalBudgeted} /> budgeted{over && <> · <Badge tone="over">Over budget</Badge></>}</>}>
@@ -157,7 +158,7 @@ function DashboardView({ wallet, userId, onBudgets }: { wallet: Wallet; userId: 
                     {a.kind === 'sync-issue' && <span role="alert" className="error">⚠ {a.count} change{a.count === 1 ? '' : 's'} did not sync. Open Wallets → Transactions for details.</span>}
                     {a.kind === 'pending' && <span>↻ {a.count} transaction change{a.count === 1 ? '' : 's'} waiting to sync. Not saved to the server yet.</span>}
                     {a.kind === 'overspent' && a.lines.map((l) => (
-                      <span key={l.categoryId} role="alert" className="error">⚠ {l.name}: {l.remaining === 0 ? 'budget fully used' : <>over budget by <Money minor={-l.remaining} /></>}</span>
+                      <span key={l.categoryId} role="alert" className="error">⚠ {l.name}: {l.remaining === 0 && l.percentUsed !== null ? 'budget fully used' : <>over budget by <Money minor={-l.remaining} /></>}</span>
                     ))}
                     {a.kind === 'no-budgets' && <><span>No budgets set for this month.</span><Button variant="secondary" onClick={onBudgets}>Go to Budgets</Button></>}
                   </li>

@@ -64,7 +64,7 @@ export function buildExport(input: ExportInput) {
         balance: { amount_minor: a.currentBalanceMinor, currency: a.currency, derived: true },
       })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c) })),
-      budgets: budgets.map((b) => ({ id: b.id, category_id: b.categoryId, month: b.month, amount_minor: b.amountMinor, currency: wallet.currency })),
+      budgets: budgets.map((b) => ({ id: b.id, category_id: b.categoryId, month: b.month, amount_minor: b.amountMinor, rollover: b.rollover === true, currency: wallet.currency })),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')

@@ -17,7 +17,7 @@ import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
 import type { ChartBar } from './ReportCharts'
 import {
-  breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, parseSelection, reportWindow,
+  breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection, reportWindow,
   resolveSelection, selectionKey, shortMonth, windowLabel, type CombinedReport, type ReportInputs, type Series,
 } from './report'
 import { createReportsServiceFor } from './reportsService'
@@ -179,6 +179,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const loadingNames = missing.filter((w) => !failed[w.id]).map((w) => w.name)
   const stale = selected.some((w) => loaded[w.id]?.stale)
   const checking = selected.some((w) => loaded[w.id]?.checking)
+  const noCarryNames = selected.filter((w) => loaded[w.id] && lacksRollover(loaded[w.id]!.data.budgets)).map((w) => w.name) // saved before rollover: carry unknown, never shown as zero
   const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
   const check = (w: Wallet) => (
     <li key={w.id}>
@@ -224,6 +225,7 @@ export function ReportsPage({ userId }: { userId: string }) {
         </div>
       )}
       {loadingNames.length > 0 && <p role="status" aria-busy="true" className="note info">Loading {loadingNames.join(', ')}…</p>}
+      {noCarryNames.length > 0 && <p role="status" className="note">Carry-over isn&apos;t available for {noCarryNames.join(', ')}: its saved data predates the setting, so budget limits show amounts only. Connect to the internet to refresh it.</p>}
 
       {selected.length === 0 ? (
         <State kind="empty">Choose at least one wallet above to see reports.</State>

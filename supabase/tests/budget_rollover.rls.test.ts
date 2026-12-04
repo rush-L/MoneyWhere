@@ -5,13 +5,12 @@ import { beforeAll, describe, expect, it } from 'vitest'
 
 const A = '11111111-1111-4111-8111-111111111111' // owner of WA
 const B = '22222222-2222-4222-8222-222222222222' // member of WA
-const C = '33333333-3333-4333-8333-333333333333' // outsider, owns WC
+const C = '33333333-3333-4333-8333-333333333333' // outsider
 const D = '44444444-4444-4444-8444-444444444444' // member of WA, removed by the owner
 const E = '55555555-5555-4555-8555-555555555555' // member of WA who leaves
 const dir = new URL('../migrations/', import.meta.url)
 let db: PGlite
 let WA: string
-let WC: string
 
 async function as<T>(uid: string | null, fn: () => Promise<T>): Promise<T> {
   await db.exec(`set role ${uid ? 'authenticated' : 'anon'}`)
@@ -59,7 +58,6 @@ beforeAll(async () => {
   }
   for (const u of [A, B, C, D, E]) await db.query(`insert into auth.users (id) values ($1)`, [u])
   WA = await createWallet(A, 'Household')
-  WC = await createWallet(C, 'Private')
   for (const u of [B, D, E]) await db.query(`insert into public.wallet_members (wallet_id, user_id, role) values ($1, $2, 'member')`, [WA, u])
 })
 

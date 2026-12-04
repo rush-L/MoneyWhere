@@ -222,6 +222,9 @@ button:disabled { opacity: 0.6; cursor: default; }
 .bp-figures { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-2); }
 .bp-figures > span:last-child { white-space: nowrap; margin-left: auto; }
 .bp-remaining { color: var(--c-muted); }
+.bp-carry { display: grid; gap: 2px; font-size: var(--t-sm); color: var(--c-muted); } /* amount + carry, then the limit; stacks on a phone, never overflows */
+.bp-carry > span { overflow-wrap: anywhere; }
+.bp-carry-on, .bp-note { color: var(--c-muted); }
 .summary-grid.three { grid-template-columns: 1fr; }
 @media (min-width: 640px) {
   .budget-list { grid-template-columns: 1fr 1fr; align-items: start; }
