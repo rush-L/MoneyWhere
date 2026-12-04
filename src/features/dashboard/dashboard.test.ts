@@ -9,7 +9,7 @@ import { attentionAlerts, buildDashboard, pickWallet } from './dashboard'
 import { createDashboardService } from './dashboardService'
 
 const M = '2026-10-01'
-const cat = (id: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name: id })
+const cat = (id: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name: id, kind: 'expense' })
 const cats = [cat('food'), cat('groceries', 'food'), cat('coffee', 'food'), cat('transport'), cat('bills')]
 const bud = (categoryId: string, amountMinor: number): Budget => ({ id: categoryId, walletId: 'w', categoryId, month: M, amountMinor })
 let n = 0

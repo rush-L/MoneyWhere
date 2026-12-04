@@ -23,8 +23,8 @@ const wallet: WalletExportInput = {
   ],
   accounts: [account({ id: 'a1' }), account({ id: 'a2', name: 'Bank', type: 'bank', holder: null })],
   categories: [
-    { id: 'c1', walletId: 'w1', parentId: null, name: 'Food' },
-    { id: 'c2', walletId: 'w1', parentId: 'c1', name: 'Groceries' },
+    { id: 'c1', walletId: 'w1', parentId: null, name: 'Food', kind: 'expense' },
+    { id: 'c2', walletId: 'w1', parentId: 'c1', name: 'Groceries', kind: 'expense' },
   ],
   budgets: [{ id: 'b1', walletId: 'w1', categoryId: 'c1', month: '2026-10-01', amountMinor: 50000 }],
   transactions: [
@@ -73,10 +73,13 @@ describe('data shape (exact keys)', () => {
     })
     expect(w.accounts[1]!.holder).toBeNull()
   })
+  it('categories carry their kind (expense by default for a kind-less snapshot)', () => {
+    expect(w.categories.map((c) => c.kind)).toEqual(['expense', 'expense'])
+  })
   it('categories keep the hierarchy; budgets keep YYYY-MM-01 and add the currency', () => {
     expect(w.categories).toEqual([
-      { id: 'c1', name: 'Food', parent_id: null },
-      { id: 'c2', name: 'Groceries', parent_id: 'c1' },
+      { id: 'c1', name: 'Food', parent_id: null, kind: 'expense' },
+      { id: 'c2', name: 'Groceries', parent_id: 'c1', kind: 'expense' },
     ])
     expect(w.budgets).toEqual([{ id: 'b1', category_id: 'c1', month: '2026-10-01', amount_minor: 50000, currency: 'PHP' }])
   })

@@ -3,7 +3,7 @@ import { formatMinor, formatPeso } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import type { Account } from '../accounts/account'
 import { createAccountService } from '../accounts/accountService'
-import { groupCategories, type Category } from '../categories/category'
+import { groupCategories, incomeCategories, type Category } from '../categories/category'
 import { createCategoryService } from '../categories/categoryService'
 import { readThrough, walletKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
@@ -12,8 +12,8 @@ import { describeSync, staleNote } from '../offline/syncLabels'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import type { Wallet } from '../wallets/wallet'
-import { canManage, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
-import { ANONYMIZED_PAYER, applyFilters, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
+import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
+import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
 import { defaultStorage, readLastAccount, writeLastAccount } from './lastUsed'
 import { recentCategories } from './recentCategories'
@@ -165,7 +165,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const patch = (p: Partial<TxFilters>) => setFilters({ ...filters, ...p })
   const typeOptions = Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))
   const accountOptionsF = accounts.map((a) => ({ value: a.id, label: a.name }))
-  const categoryOptionsF = groupCategories(categories).flatMap((g) => [{ value: g.category.id, label: g.category.name }, ...g.children.map((c) => ({ value: c.id, label: `${g.category.name} › ${c.name}` }))])
+  const categoryOptionsF = categoryFilterOptions(categories) // labelled by kind when both kinds exist (the same name can be in both)
   const payerOptions = (() => {
     const seen = [...new Set([userId, ...(labels?.keys() ?? []), ...(shown ?? []).map((t) => t.paid_by_user_id).filter((x): x is string => !!x)])]
     // Anonymized income/expense rows (payer null) get one shared option, labelled and numbered like any other Former member.
@@ -223,6 +223,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     ev.preventDefault()
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
     if (!parsed.ok) return setFormError(parsed.error)
+    const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
+    if (kindError) return setFormError(kindError)
     setBusy(true)
     setFormError(null)
     setNotice(null)
@@ -279,7 +281,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setEditing(t)
     setFormError(null)
     setFormOpen(true)
-    setForm({ type: t.type, accountId: t.account_id, destinationAccountId: t.destination_account_id ?? '', categoryId: t.category_id ?? '', amount: formatMinor(t.amount_minor), date: t.date, note: t.note ?? '', paidByUserId: t.paid_by_user_id ?? '', keepFormer: hasFormerPayer(t) })
+    setForm({ type: t.type, accountId: t.account_id, destinationAccountId: t.destination_account_id ?? '', categoryId: editableCategoryId(t, categories), amount: formatMinor(t.amount_minor), date: t.date, note: t.note ?? '', paidByUserId: t.paid_by_user_id ?? '', keepFormer: hasFormerPayer(t) })
   }
   function cancelEdit() {
     setEditing(null)
@@ -293,7 +295,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     else setFormOpen(false)
   }
 
-  const groups = groupCategories(categories)
+  const groups = groupCategories(categories) // expense categories, two levels
+  const incomeOptions = useMemo(() => incomeCategories(categories), [categories]) // flat
   const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
   // The other side's account is left out so the same account cannot be picked twice.
@@ -313,11 +316,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const typeIcon = (t: TransactionRow) => (t.type === 'transfer' ? '⇄' : t.type === 'income' ? '↓' : '↑')
   // Row text only rearranges what the row already showed: the note leads when there is one, else the category (or the transfer route).
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
-  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? route(t) : t.type === 'income' ? 'Income' : categoryName(t.category_id))
+  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? route(t) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   const rowMeta = (t: TransactionRow) =>
     t.type === 'transfer'
       ? t.note?.trim() ? route(t) : null
-      : [accountName(t.account_id), t.type === 'expense' && t.note?.trim() ? categoryName(t.category_id) : null, `${t.type === 'income' ? 'Received by' : 'Paid by'}: ${paidBy(t)}`].filter(Boolean).join(' · ')
+      : [accountName(t.account_id), t.category_id && t.note?.trim() ? categoryName(t.category_id) : null, `${t.type === 'income' ? 'Received by' : 'Paid by'}: ${paidBy(t)}`].filter(Boolean).join(' · ')
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
   const days: { date: string; rows: LocalTransaction[] }[] = []
   for (const t of filtered ?? []) {
@@ -430,7 +433,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
                 <label key={v} className={`seg-${v}`}>
-                  <input type="radio" name="tx-type" value={v} checked={form.type === v} onChange={set('type')} />
+                  <input type="radio" name="tx-type" value={v} checked={form.type === v} onChange={(e) => setForm({ ...form, type: e.target.value, categoryId: categoryAfterTypeChange(form.type, e.target.value, form.categoryId) })} />
                   <span>{TYPE_LABEL[v]}</span>
                 </label>
               ))}
@@ -452,7 +455,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 </select>
               </Field>
             )}
-            {form.type === 'expense' && recent.length > 0 && (
+            {form.type !== 'transfer' && recent.length > 0 && (
               <div className="chips" role="group" aria-label="Recent categories">
                 {recent.map((c) => (
                   <button key={c.id} type="button" className="chip" aria-pressed={form.categoryId === c.id} disabled={busy} onClick={() => setForm({ ...form, categoryId: c.id })}>{c.name}</button>
@@ -473,6 +476,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                       </optgroup>
                     ),
                   )}
+                </select>
+              </Field>
+            )}
+            {form.type === 'income' && incomeOptions.length > 0 && (
+              <Field label="Category (optional)">
+                <select value={form.categoryId} onChange={set('categoryId')} disabled={busy}>
+                  <option value="">None</option>
+                  {incomeOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </Field>
             )}

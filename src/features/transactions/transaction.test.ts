@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { canManage, formatDay, hasFormerPayer, parseTransaction, resolvePayer, todayLocal } from './transaction'
+import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, hasFormerPayer, parseTransaction, resolvePayer, todayLocal } from './transaction'
+import type { Category } from '../categories/category'
 
 const ok = { type: 'expense', accountId: 'a', destinationAccountId: '', categoryId: 'c', amount: '500', date: '2026-10-10', note: '' }
 const err = (o: Partial<typeof ok>) => {
@@ -14,8 +15,13 @@ describe('parseTransaction', () => {
       value: { type: 'expense', account_id: 'a', destination_account_id: null, category_id: 'c', amount_minor: 50000, date: '2026-10-10', note: null, paid_by_user_id: null },
     })
   })
-  it('income drops any category', () =>
-    expect(parseTransaction({ ...ok, type: 'income' })).toMatchObject({ ok: true, value: { category_id: null } }))
+  it('income keeps an optional category, and may have none', () => {
+    expect(parseTransaction({ ...ok, type: 'income' })).toMatchObject({ ok: true, value: { category_id: 'c' } })
+    expect(parseTransaction({ ...ok, type: 'income', categoryId: '' })).toMatchObject({ ok: true, value: { category_id: null } })
+  })
+  it('a transfer never carries a category', () =>
+    expect(parseTransaction({ ...ok, type: 'transfer', destinationAccountId: 'b' })).toMatchObject({ ok: true, value: { category_id: null } }))
+  it('an expense still needs a category', () => expect(err({ categoryId: '' })).toMatch(/category/i))
   it('rejects zero, negative, junk and sub-centavo amounts', () => {
     for (const amount of ['0', '-5', 'abc', '1.234', '']) expect(err({ amount })).toMatch(/amount/i)
   })
@@ -123,5 +129,45 @@ describe('payer of an edited anonymized transaction (D9)', () => {
     expect(sent(null, '')).toBe('me')
     expect(sent({ type: 'expense', paid_by_user_id: 'bella' }, 'bella')).toBe('bella')
     expect(sent({ type: 'expense', paid_by_user_id: 'bella' }, '')).toBe('me')
+  })
+})
+
+const cats: Category[] = [
+  { id: 'food', walletId: 'w', parentId: null, name: 'Food', kind: 'expense' },
+  { id: 'salary', walletId: 'w', parentId: null, name: 'Salary', kind: 'income' },
+]
+
+describe('categoryAfterTypeChange', () => {
+  it('changing the type clears the category; keeping it does not', () => {
+    expect(categoryAfterTypeChange('expense', 'income', 'food')).toBe('')
+    expect(categoryAfterTypeChange('income', 'expense', 'salary')).toBe('')
+    expect(categoryAfterTypeChange('income', 'transfer', 'salary')).toBe('')
+    expect(categoryAfterTypeChange('income', 'income', 'salary')).toBe('salary')
+  })
+})
+
+describe('categoryKindError (UX mirror of the server rule)', () => {
+  it('accepts a matching kind, no category on income, and nothing for a transfer', () => {
+    expect(categoryKindError('expense', 'food', cats)).toBeNull()
+    expect(categoryKindError('income', 'salary', cats)).toBeNull()
+    expect(categoryKindError('income', '', cats)).toBeNull()
+    expect(categoryKindError('transfer', 'food', cats)).toBeNull() // parseTransaction drops it
+  })
+  it('refuses a mismatched kind both ways', () => {
+    expect(categoryKindError('expense', 'salary', cats)).toMatch(/expense category/)
+    expect(categoryKindError('income', 'food', cats)).toMatch(/income category/)
+  })
+  it('leaves an unknown category id to the server, and treats a kind-less (old snapshot) category as expense', () => {
+    expect(categoryKindError('income', 'gone', cats)).toBeNull()
+    expect(categoryKindError('expense', 'old', [{ id: 'old', walletId: 'w', parentId: null, name: 'Old' } as Category])).toBeNull()
+  })
+})
+
+describe('editableCategoryId', () => {
+  it('keeps a valid category, and opens a legacy income-with-expense-category as none', () => {
+    expect(editableCategoryId({ type: 'income', category_id: 'salary' }, cats)).toBe('salary')
+    expect(editableCategoryId({ type: 'expense', category_id: 'food' }, cats)).toBe('food')
+    expect(editableCategoryId({ type: 'income', category_id: null }, cats)).toBe('')
+    expect(editableCategoryId({ type: 'income', category_id: 'food' }, cats)).toBe('')
   })
 })

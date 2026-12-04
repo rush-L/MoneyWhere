@@ -1,3 +1,4 @@
+import { KIND_LABEL, kindOf, type Category } from '../categories/category'
 import type { TransactionRow } from './transaction'
 
 /** Search and filter state. Empty strings / arrays mean "not set". Dates are 'YYYY-MM-DD' (the stored transaction date, no timezone). */
@@ -35,6 +36,24 @@ export const TYPE_LABEL: Record<string, string> = { expense: 'Expense', income: 
 
 export const hasFilters = (f: TxFilters) =>
   f.search.trim() !== '' || f.from !== '' || f.to !== '' || f.categoryIds.length > 0 || f.payerIds.length > 0 || f.accountIds.length > 0 || f.types.length > 0
+
+/**
+ * Category filter options: expense categories as "Parent › Child", then flat income categories. When both kinds exist
+ * each label starts with its kind ("Expense · Food", "Income · Salary"), because the same name can exist in both.
+ */
+export function categoryFilterOptions(all: readonly Category[]): { value: string; label: string }[] {
+  const byName = (a: Category, b: Category) => a.name.localeCompare(b.name)
+  const expense = all.filter((c) => kindOf(c) === 'expense')
+  const income = all.filter((c) => kindOf(c) === 'income').sort(byName)
+  const out: { value: string; label: string }[] = []
+  for (const p of expense.filter((c) => c.parentId === null).sort(byName)) {
+    out.push({ value: p.id, label: p.name })
+    for (const c of expense.filter((x) => x.parentId === p.id).sort(byName)) out.push({ value: c.id, label: `${p.name} › ${c.name}` })
+  }
+  const both = out.length > 0 && income.length > 0
+  const tag = (kind: 'expense' | 'income', label: string) => (both ? `${KIND_LABEL[kind]} · ${label}` : label)
+  return [...out.map((o) => ({ ...o, label: tag('expense', o.label) })), ...income.map((c) => ({ value: c.id, label: tag('income', c.name) }))]
+}
 
 /** Case-insensitive substring over note, account name(s), category and parent category, payer / recipient label and type label. Never ids. */
 export function matchesSearch(t: TransactionRow, q: string, lk: FilterLookup): boolean {

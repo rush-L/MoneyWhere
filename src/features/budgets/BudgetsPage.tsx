@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { formatMinor, spendingByBudgetCategory, summarizeBudgets, type BudgetLine } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
-import type { Category } from '../categories/category'
+import { budgetableCategories, type Category } from '../categories/category'
 import { readThrough, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { budgetsKey } from '../offline/localFinance'
@@ -83,7 +83,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
     }
   }
 
-  const topLevel = (categories ?? []).filter((c) => c.parentId === null).sort((a, b) => a.name.localeCompare(b.name))
+  const topLevel = budgetableCategories(categories ?? []) // top-level EXPENSE categories only; income categories cannot have budgets
   const nameOf = new Map((categories ?? []).map((c) => [c.id, c.name]))
   const loaded = data?.month === month ? data : null // hides the previous month's rows while the next one loads
   // spending = server rows + pending local expenses

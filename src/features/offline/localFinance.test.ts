@@ -164,7 +164,7 @@ describe('pendingAccountUse (which accounts pending transactions reference)', ()
   })
 })
 
-describe('pendingCategoryUse (which categories pending expenses use)', () => {
+describe('pendingCategoryUse (which categories pending expenses and incomes use)', () => {
   const use = (items: OutboxItem[], confirmed: string[] = [], wallet = 'w1') => [...pendingCategoryUse({ confirmed }, items, wallet)].sort()
   const spend = (category_id: string) => expense({ account_id: 'cash', category_id })
   const edit = (id: string, payload: ReturnType<typeof expense>): OutboxItem =>
@@ -180,8 +180,9 @@ describe('pendingCategoryUse (which categories pending expenses use)', () => {
     for (const s of ['PENDING', 'SYNCING', 'FAILED'] as const) expect(use([item('x', spend('food'), s)])).toEqual(['food'])
     for (const s of ['BLOCKED', 'CONFLICT'] as const) expect(use([item('x', spend('food'), s)])).toEqual([])
   })
-  it('income is never a category reference, even if its payload names a category', () => {
-    expect(use([item('i', expense({ type: 'income', account_id: 'cash', category_id: 'food' }))])).toEqual([])
+  it('a pending income uses its income category, so that category cannot be deleted under it', () => {
+    expect(use([item('i', expense({ type: 'income', account_id: 'cash', category_id: 'salary' }))])).toEqual(['salary'])
+    expect(use([item('n', income(100))])).toEqual([]) // an income without a category uses none
   })
   it('a transfer is never a category reference, even if its payload names a category', () => {
     expect(use([item('t', expense({ type: 'transfer', account_id: 'bpi', destination_account_id: 'gcash', category_id: 'food' }))])).toEqual([])
@@ -195,7 +196,7 @@ describe('pendingCategoryUse (which categories pending expenses use)', () => {
   it('does not report categories nobody uses', () => expect(use([item('a', spend('food'))])).not.toContain('bills'))
 
   it('the delete guard reads the queue it is given, so a later check sees a newly queued expense', () => {
-    const cats: Cat[] = [{ id: 'food', walletId: 'w1', parentId: null, name: 'Food' }, { id: 'coffee', walletId: 'w1', parentId: 'food', name: 'Coffee' }]
+    const cats: Cat[] = [{ id: 'food', walletId: 'w1', parentId: null, name: 'Food', kind: 'expense' }, { id: 'coffee', walletId: 'w1', parentId: 'food', name: 'Coffee', kind: 'expense' }]
     const food = cats[0]!
     const queueAtRender: OutboxItem[] = []
     const queueAtClick: OutboxItem[] = [item('late', spend('coffee'))] // queued after the page rendered

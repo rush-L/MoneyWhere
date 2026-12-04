@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { categoryFromRow, type Category, type CategoryRow } from './category'
+import { categoryFromRow, CATEGORY_COLUMNS, type Category, type CategoryKind, type CategoryRow } from './category'
 
 /** Message is always safe to show to the user. */
 export class CategoryError extends Error {}
@@ -9,8 +9,8 @@ function fail(message: string, err: unknown): never {
   throw new CategoryError(message)
 }
 
-const isDuplicate = (e: { code?: string }) => e.code === '23505' // unique_violation on categories_wallet_name_key
-const DUPLICATE = 'A category with that name already exists in this wallet.'
+const isDuplicate = (e: { code?: string }) => e.code === '23505' // unique_violation on categories_wallet_name_key (name is unique per wallet AND kind)
+const DUPLICATE = 'A category with that name already exists in this wallet.' // same kind; an expense and an income category may share a name
 
 export function createCategoryService(client: SupabaseClient) {
   return {
@@ -18,16 +18,17 @@ export function createCategoryService(client: SupabaseClient) {
     async list(walletId: string): Promise<Category[]> {
       const { data, error } = await client
         .from('categories')
-        .select('id, wallet_id, parent_id, name')
+        .select(CATEGORY_COLUMNS)
         .eq('wallet_id', walletId)
         .returns<CategoryRow[]>()
       if (error) fail('Could not load categories. Please try again.', error)
       return data.map(categoryFromRow)
     },
-    async create(walletId: string, name: string, parentId: string | null): Promise<void> {
+    /** `kind` is fixed at creation. An income category is flat (no parent); the database enforces it. */
+    async create(walletId: string, name: string, parentId: string | null, kind: CategoryKind = 'expense'): Promise<void> {
       const { error } = await client
         .from('categories')
-        .insert({ id: crypto.randomUUID(), wallet_id: walletId, parent_id: parentId, name })
+        .insert({ id: crypto.randomUUID(), wallet_id: walletId, parent_id: parentId, name, kind })
       if (error) fail(isDuplicate(error) ? DUPLICATE : 'Could not create the category. Please try again.', error)
     },
     /** RLS hides rows from non-owners, so "no row updated" is reported as a permission problem. */

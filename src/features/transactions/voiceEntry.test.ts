@@ -30,3 +30,21 @@ describe('parseVoice', () => {
     expect(p('cashback 100')).toMatchObject({ accountId: '', note: 'cashback' })
   })
 })
+
+describe('income categories by voice', () => {
+  const cats = [
+    { id: 'c-food', name: 'Food', kind: 'expense' as const },
+    { id: 'i-salary', name: 'Salary', kind: 'income' as const },
+    { id: 'i-gifts', name: 'Gifts', kind: 'income' as const },
+    { id: 'c-gifts', name: 'Gifts', kind: 'expense' as const },
+  ]
+  const v = (s: string) => parseVoice(s, accounts, cats)
+  it('"salary" names the income category as well as the income keyword', () => {
+    expect(v('salary 20000 bdo savings')).toMatchObject({ type: 'income', amount: '20000', accountId: 'a-bdo', categoryId: 'i-salary' })
+  })
+  it('an income picks only income categories; an expense only expense ones', () => {
+    expect(v('received gifts 500 cash')).toMatchObject({ type: 'income', categoryId: 'i-gifts' })
+    expect(v('gifts 500 cash')).toMatchObject({ type: 'expense', categoryId: 'c-gifts' })
+    expect(v('received food 500 cash')).toMatchObject({ type: 'income', categoryId: '' }) // Food is an expense category
+  })
+})

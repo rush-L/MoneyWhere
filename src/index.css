@@ -251,6 +251,9 @@ button:disabled { opacity: 0.6; cursor: default; }
 
 /* Categories */
 .count-line { margin: 0; color: var(--c-muted); font-size: var(--t-sm); }
+.category-section { display: grid; gap: var(--s-2); }
+.category-section .category-list { padding-bottom: 0; }
+.category-section:last-of-type { padding-bottom: 64px; } /* keeps the last card clear of the add button */
 .category-list { list-style: none; margin: 0; padding: 0 0 64px; display: grid; gap: var(--s-3); } /* bottom space keeps the last card clear of the add button */
 .category { display: grid; gap: var(--s-3); align-content: start; min-width: 0; overflow-wrap: anywhere; }
 .cat-title { display: grid; gap: 2px; }
@@ -265,7 +268,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .cat-row > .cat-blocked { order: 3; }
 .cat-row .btn-secondary { background: none; border-color: transparent; color: var(--c-brand); padding: 0 var(--s-3); }
 @media (min-width: 640px) { .category-list { grid-template-columns: 1fr 1fr; align-items: start; } }
-@media (min-width: 1024px) { .category-list { padding-bottom: 0; } }
+@media (min-width: 1024px) { .category-list { padding-bottom: 0; } .category-section:last-of-type { padding-bottom: 0; } }
 
 /* Members: one column at every width (the wallet shell is only ~880px) */
 .members-page { display: grid; gap: var(--s-4); padding-bottom: 64px; } /* bottom space keeps the last card clear of the add button */

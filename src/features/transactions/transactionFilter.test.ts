@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TransactionRow } from './transaction'
-import { ANONYMIZED_PAYER, applyFilters, EMPTY_FILTERS, hasFilters, matchesSearch, type FilterLookup, type TxFilters } from './transactionFilter'
+import type { Category } from '../categories/category'
+import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, matchesSearch, type FilterLookup, type TxFilters } from './transactionFilter'
 
 const ME = 'me'
 const BELLA = 'bella'
@@ -167,5 +168,34 @@ describe('empty results', () => {
     expect(applyFilters(all, f({ search: 'zzz' }), lk)).toEqual([])
     expect(applyFilters([], EMPTY_FILTERS, lk)).toEqual([])
     expect(ids(applyFilters(all, EMPTY_FILTERS, lk))).toEqual(ids(all))
+  })
+})
+
+describe('income categories in search and filters', () => {
+  const salaryRow = row({ id: 'sal', type: 'income', category_id: 'pay', account_id: 'a2', date: '2026-10-31' })
+  it('search finds an income by its category name', () => {
+    expect(ids(all.concat(salaryRow).filter((t) => matchesSearch(t, 'salary', lk)))).toEqual(['sal'])
+  })
+  it('the category filter selects an income category, alone or with an expense one (OR)', () => {
+    const rows = [rent, shop, salaryRow, pay]
+    expect(ids(applyFilters(rows, f({ categoryIds: ['pay'] }), lk))).toEqual(['sal'])
+    expect(ids(applyFilters(rows, f({ categoryIds: ['pay', 'food'] }), lk))).toEqual(['rent', 'shop', 'sal'])
+  })
+  it('combines with the type filter by AND, and an income with no category matches no category filter', () => {
+    expect(ids(applyFilters([rent, salaryRow, pay], f({ categoryIds: ['pay'], types: ['expense'] }), lk))).toEqual([])
+    expect(ids(applyFilters([pay], f({ categoryIds: ['pay'] }), lk))).toEqual([])
+  })
+})
+
+describe('categoryFilterOptions', () => {
+  const c = (id: string, name: string, kind: Category['kind'], parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name, kind })
+  it('labels the kind when both kinds exist, so a shared name is told apart', () => {
+    const o = categoryFilterOptions([c('f', 'Food', 'expense'), c('g', 'Groceries', 'expense', 'f'), c('xo', 'Other', 'expense'), c('s', 'Salary', 'income'), c('io', 'Other', 'income')])
+    expect(o.map((x) => x.label)).toEqual(['Expense · Food', 'Expense · Food › Groceries', 'Expense · Other', 'Income · Other', 'Income · Salary'])
+    expect(o.map((x) => x.value)).toEqual(['f', 'g', 'xo', 'io', 's'])
+  })
+  it('has no kind prefix when only one kind exists', () => {
+    expect(categoryFilterOptions([c('f', 'Food', 'expense')]).map((x) => x.label)).toEqual(['Food'])
+    expect(categoryFilterOptions([c('s', 'Salary', 'income')]).map((x) => x.label)).toEqual(['Salary'])
   })
 })

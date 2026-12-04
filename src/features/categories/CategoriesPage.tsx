@@ -5,7 +5,7 @@ import { useOffline } from '../offline/hooks/OfflineProvider'
 import { categoriesKey, pendingCategoryUse } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import type { Wallet } from '../wallets/wallet'
-import { categoryCounts, countLine, groupCategories, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category } from './category'
+import { categoriesOfKind, categoryCounts, countLine, groupCategories, incomeCategories, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category, type CategoryKind } from './category'
 import { CategoryCard } from './CategoryCard'
 import { createCategoryService } from './categoryService'
 import { Button } from '../../ui/Button'
@@ -29,6 +29,7 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
   const [loadError, setLoadError] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [parentId, setParentId] = useState('')
+  const [kind, setKind] = useState<CategoryKind>('expense') // chosen when adding; never changes afterwards
   const [renaming, setRenaming] = useState<Category | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -78,9 +79,10 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     }
   }
 
-  function openAdd(parent = '') {
+  function openAdd(parent = '', k: CategoryKind = 'expense') {
     setFormError(null)
     setParentId(parent)
+    setKind(k)
     setAddOpen(true)
   }
 
@@ -88,7 +90,7 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     ev.preventDefault()
     const parsed = parseCategoryName(name)
     if (!parsed.ok) return setFormError(parsed.error)
-    void run(() => service!.create(wallet.id, parsed.name, parentId || null), () => { setName(''); setParentId(''); setAddOpen(false) })
+    void run(() => service!.create(wallet.id, parsed.name, kind === 'expense' ? parentId || null : null, kind), () => { setName(''); setParentId(''); setKind('expense'); setAddOpen(false) })
   }
 
   function saveRename(ev: FormEvent) {
@@ -173,8 +175,9 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     )
   }
 
-  const groups = categories ? groupCategories(categories) : []
-  const counts = categories ? categoryCounts(categories) : null
+  const groups = categories ? groupCategories(categories) : [] // expense: two levels
+  const income = categories ? incomeCategories(categories) : [] // income: flat
+  const counts = categories ? categoryCounts(categoriesOfKind(categories, 'expense')) : null
   const parentName = groups.find((g) => g.category.id === parentId)?.category.name
 
   return (
@@ -185,15 +188,22 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
         actions={isOwner ? <Button className="add-desktop" onClick={() => openAdd()}>+ Add category</Button> : undefined}
       />
       {isOwner && <button type="button" className="fab" aria-label="Add category" onClick={() => openAdd()}>+</button>}
-      {counts && categories && categories.length > 0 && <p className="count-line">{countLine(counts)}</p>}
-      {loadError && online && <State kind="error">{loadError}</State>}
+            {loadError && online && <State kind="error">{loadError}</State>}
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {!online && !categories && <State kind="empty">Categories aren't available offline yet. Connect to the internet to see them.</State>}
       {!categories && !loadError && online && <State kind="loading">Loading categories…</State>}
       {categories?.length === 0 && (
         <State kind="empty" action={isOwner ? <Button onClick={() => openAdd()}>Add your first category</Button> : undefined}>No categories yet.</State>
       )}
-      {groups.length > 0 && (
+      {categories && categories.length > 0 && (
+        <section className="category-section" aria-labelledby="cat-expense-h">
+          <div className="section-head">
+            <h3 id="cat-expense-h">Expense categories</h3>
+            {isOwner && <Button variant="secondary" onClick={() => openAdd()}>+ Add expense category</Button>}
+          </div>
+          {counts && groups.length > 0 && <p className="count-line">{countLine(counts)}</p>}
+          {groups.length === 0 && <p className="note">No expense categories yet.</p>}
+          {groups.length > 0 && (
         <ul className="category-list">
           {groups.map((g) => (
             <CategoryCard
@@ -213,18 +223,45 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
             </CategoryCard>
           ))}
         </ul>
+          )}
+        </section>
+      )}
+      {categories && categories.length > 0 && (
+        <section className="category-section" aria-labelledby="cat-income-h">
+          <div className="section-head">
+            <h3 id="cat-income-h">Income categories</h3>
+            {isOwner && <Button variant="secondary" onClick={() => openAdd('', 'income')}>+ Add income category</Button>}
+          </div>
+          <p className="count-line">Optional on income transactions. They have no subcategories and no budgets.</p>
+          {income.length === 0 && <p className="note">No income categories yet.</p>}
+          {income.length > 0 && (
+            <ul className="category-list">
+              {income.map((c) => (
+                <CategoryCard key={c.id} title={renaming?.id === c.id ? renameForm(c) : <strong>{c.name}</strong>} actions={actionsFor(c)} />
+              ))}
+            </ul>
+          )}
+        </section>
       )}
       {formError && !addOpen && <p role="alert" className="error">{formError}</p>}
       {isOwner ? (
-        <Dialog open={addOpen} onClose={() => setAddOpen(false)} dismissible={!busy} title={parentName ? `New subcategory in ${parentName}` : 'New category'}>
+        <Dialog open={addOpen} onClose={() => setAddOpen(false)} dismissible={!busy} title={parentName ? `New subcategory in ${parentName}` : kind === 'income' ? 'New income category' : 'New category'}>
           <form onSubmit={add} noValidate>
             <Field label="Category name"><input value={name} maxLength={50} onChange={(e) => setName(e.target.value)} disabled={busy} /></Field>
-            <Field label="Parent">
-              <select value={parentId} onChange={(e) => setParentId(e.target.value)} disabled={busy}>
-                <option value="">None (top-level)</option>
-                {groups.map((g) => <option key={g.category.id} value={g.category.id}>{g.category.name}</option>)}
+            <Field label="Type">
+              <select value={kind} onChange={(e) => { setKind(e.target.value as CategoryKind); setParentId('') }} disabled={busy}>
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
               </select>
             </Field>
+            {kind === 'expense' && (
+              <Field label="Parent">
+                <select value={parentId} onChange={(e) => setParentId(e.target.value)} disabled={busy}>
+                  <option value="">None (top-level)</option>
+                  {groups.map((g) => <option key={g.category.id} value={g.category.id}>{g.category.name}</option>)}
+                </select>
+              </Field>
+            )}
             {formError && <p role="alert" className="error">{formError}</p>}
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Category'}</Button>
           </form>
