@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Budget rollover (2026-12-05)
 
-Spec section 12.1 "Budget rollover" (promoted from the roadmap), with changes to sections 6.1, 12, 13, 13.1, 14, 21 and 25. New migration `20261030000000_budget_rollover.sql`. It is applied to DEV and **not yet to production**; it ships with the merge of this batch.
+Spec section 12.1 "Budget rollover" (promoted from the roadmap), with changes to sections 6.1, 12, 13, 13.1, 14, 21 and 25. New migration `20261030000000_budget_rollover.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - The owner can turn on **Carry over to next month** for each budget. A new budget starts with the setting of the same category's budget in the previous month, and off when there is none. Every existing budget is off.
