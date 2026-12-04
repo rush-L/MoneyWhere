@@ -334,11 +334,11 @@ describe('G. authorization', () => {
 })
 
 describe('app.account_deletion bypass is tightly constrained', () => {
-  it('is set (on) in exactly one function, which is delete_my_account; the trigger only reads it', async () => {
+  it('is set (on) in exactly one function, which is delete_my_account; the triggers only read it', async () => {
     const setters = await db.query<{ proname: string }>(`select proname from pg_proc where prosrc like '%set_config(''app.account_deletion'', ''on''%'`)
     expect(setters.rows.map((r) => r.proname)).toEqual(['delete_my_account'])
     const readers = await db.query<{ proname: string }>(`select proname from pg_proc where prosrc like '%app.account_deletion%' order by 1`)
-    expect(readers.rows.map((r) => r.proname)).toEqual(['delete_my_account', 'transactions_set_owner'])
+    expect(readers.rows.map((r) => r.proname)).toEqual(['delete_my_account', 'transactions_guard_archived', 'transactions_set_owner']) // the archive guard exempts the anonymizing UPDATE the same way
   })
 
   it('is off before, during the checks of a refused call, and after a successful one; never survives the transaction', async () => {
