@@ -3,6 +3,8 @@ import { AuthProvider, useAuth } from '../features/auth/AuthProvider'
 import { OfflineProvider } from '../features/offline/hooks/OfflineProvider'
 import { departedUserId } from '../features/auth/authState'
 import { purgeUserSnapshots } from '../features/offline/db/cache'
+import { clearLastAccounts, defaultStorage } from '../features/transactions/lastUsed'
+import type { Wallet } from '../features/wallets/wallet'
 import { SyncStatus } from '../features/offline/SyncStatus'
 import { AuthScreen } from '../features/auth/components/AuthScreen'
 import { ResetPasswordScreen } from '../features/auth/components/ResetPasswordScreen'
@@ -29,10 +31,12 @@ function Shell() {
   const [page, setPage] = useState<'dashboard' | 'wallets' | 'profile'>('dashboard')
   // Sign-out privacy: whenever a user leaves this device (any sign-out path, another tab, expiry), drop their cached
   // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
+  const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
   const prevAuth = useRef(state)
   useEffect(() => {
     const departed = departedUserId(prevAuth.current, state)
     prevAuth.current = state
+    if (departed) clearLastAccounts(defaultStorage(), departed) // remembered accounts are per user: drop them with the snapshots
     if (departed) purgeUserSnapshots(departed).catch((e) => console.error('[offline] cache purge on sign-out', e))
   }, [state])
   // Invitation link (#/join/<token>). Kept in memory and the URL fragment only; cleared once handled.
@@ -67,7 +71,7 @@ function Shell() {
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand">MoneyWhere</strong>
           {(['dashboard', 'wallets', 'profile'] as const).map((p) => (
-            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setPage(p) }}>
+            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
             </button>
@@ -84,8 +88,8 @@ function Shell() {
           <main className={`page${page === 'dashboard' && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
-            {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} />}
-            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} />}
+            {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w) => { setQuickAdd(w); setPage('wallets') }} />}
+            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} onQuickAddHandled={() => setQuickAdd(null)} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}
           </main>
         </div>

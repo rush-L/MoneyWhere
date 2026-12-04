@@ -39,7 +39,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId }: { userId: string }) {
+export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickAdd: (wallet: Wallet) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -68,7 +68,8 @@ export function DashboardPage({ userId }: { userId: string }) {
 
   return (
     <>
-      <PageHeader title="Dashboard" />
+      <PageHeader title="Dashboard" actions={<Button className="add-desktop" onClick={() => onQuickAdd(wallet)}>+ Add transaction</Button>} />
+      <button type="button" className="fab fab-label" onClick={() => onQuickAdd(wallet)}>+ Add transaction</button>
       {wallets.length > 1 && (
         <Field label="Wallet">
           <select value={wallet.id} onChange={(e) => { setWalletId(e.target.value); remember(e.target.value) }}>
@@ -77,6 +78,7 @@ export function DashboardPage({ userId }: { userId: string }) {
         </Field>
       )}
       <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} />
+      <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
