@@ -193,6 +193,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
   - the Wallets list, in a collapsed **Archived** section below the active wallets, with an *Archived* badge
   - export and the account-deletion plan, like any other wallet
   - not in the Dashboard wallet selector or the voice-add wallet picker
+  - in the Reports wallet choice, listed but not selected by default (section 13.1)
 
 ---
 
@@ -529,6 +530,55 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
+Reports (section 13.1) apply these same definitions to each month of a longer period.
+
+## 13.1 Reports
+
+Reports is a read-only main-navigation tab (Dashboard, Wallets, Reports, Profile). It shows month-by-month history computed on the device from data the user can already read. It adds no database change and no write path, and owners and members see the same reports.
+
+**Wallets**
+
+- A wallet checklist lists the active wallets first, then archived wallets with an *Archived* badge. By default every active wallet is selected and archived wallets are not.
+- The selection is remembered on this device for this user only. Wallets the user no longer belongs to are dropped from it.
+- Figures are the **sum over the selected wallets**. If nothing is selected, Reports shows an empty state asking the user to choose a wallet.
+- Wallets are combined only when they share one currency (all PHP today). Mixed currencies show a message instead of a sum.
+- Categories belong to a wallet and are never merged across wallets. When more than one wallet is selected, each category row is labelled with its wallet, for example *Food · Family*.
+
+**Period**
+
+- Six calendar months ending with the selected month. The default ends with the current month.
+- *‹ / ›* move the window back or forward by one month. *›* is disabled at the current month, so the window never reaches into the future.
+- A month is the transaction's stored `date` (YYYY-MM-DD), with no timezone conversion, the same as Budgets and the Dashboard.
+- Tapping a month in a chart, or picking it in the month selector, chooses the **detail month** used by the breakdown lists. The default is the last month of the window.
+
+**Reports in this slice**
+
+1. **Income vs spending.** For each month: Monthly Income, Total Spent, and **Net** = Monthly Income − Total Spent (negative when spending is higher). The definitions are those of section 13.
+2. **Spending by category.** Expense totals per top-level expense category for each month. A subcategory expense counts toward its parent, as in Budgets (section 12). The chart shows the categories with the largest totals over the period and groups the rest as *All other categories*. The breakdown list shows every category for the detail month and its total for the whole period, largest first.
+3. **Income by category.** Income totals per income category for each month. Income without a category is shown as **Uncategorized income**, per wallet. The layout is the same as spending by category.
+4. **Budget performance.** For each month: Total Budgeted, Budgeted Spent, Total Remaining, and how many budgets were exceeded out of how many were set. The detail month lists each budget's result with the same progress display and thresholds as Budgets. A month without budgets shows *No budgets*.
+
+**Rules**
+
+- Transfers never count as income or spending, and have no category.
+- Transactions whose creator or payer is anonymized (Former member) count like any other.
+- Money stays in integer minor units, and no figure is rounded. Per-month and per-wallet figures come from the same domain functions as the Dashboard and Budgets; there is no second formula.
+- For one wallet and one month, Reports show exactly the Dashboard's Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining. With several wallets selected, each figure is the sum of the per-wallet figures.
+- Unsynced transaction changes on this device count as they do on the Dashboard: pending, syncing and failed items count, while blocked and conflicted items never do. A note says how many changes are waiting to sync.
+
+**Charts and accessibility**
+
+- Charts are drawn with the Recharts library, which is loaded only when Reports is opened.
+- Every chart has a table or list equivalent with the exact amounts. The figures never depend on the chart alone.
+- Charts stay readable at 320 px wide. Tables that are too wide scroll inside their own container, and the page itself never scrolls sideways.
+
+**States**
+
+- Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
+- When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
+
+**Out of scope for this slice:** export of reports (the data export in section 17.1 already contains the underlying data), account analysis, per-member breakdowns, and forecasting.
+
 ---
 
 # 14. Offline-First Behavior
@@ -568,6 +618,8 @@ Example:
 ```
 
 Conflict handling must be deterministic and tested.
+
+**Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
 ---
 
@@ -779,6 +831,15 @@ Test:
 - Multiple accounts
 - Total Spent includes unbudgeted expenses
 - Transfers excluded from income and spending
+
+### Reports
+
+- Per-month Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining equal the Dashboard's for the same wallet and month, including with pending outbox items
+- Several wallets: totals are the sum of the per-wallet figures, and categories stay separate per wallet
+- Subcategory spending rolls up to its parent; uncategorized income gets its own bucket
+- Transfers excluded; anonymized rows counted; blocked and conflicted outbox items not counted
+- Six-month window boundaries (year change, no future months) and months with no data
+- Offline: snapshot used, and a wallet without a snapshot is named, not silently dropped
 
 ---
 
