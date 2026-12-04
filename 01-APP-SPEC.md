@@ -439,7 +439,8 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 **Skip**
 
 - Skip marks one occurrence as handled without recording money. It is stored on the server, needs a connection, and can be undone (*Unskip*) while the occurrence is not linked to a transaction.
-- An occurrence cannot be both skipped and confirmed. A skip is refused when a linked transaction exists. Confirming a skipped occurrence is refused in the UI, and the person unskips it first.
+- An occurrence cannot be both skipped and confirmed. A skip is refused when a linked transaction exists. Confirming a skipped occurrence is refused in the UI, and the person unskips it first. If a confirmation still reaches the server for a skipped occurrence (for example one queued offline before the skip), the server removes the skip, so the recorded transaction wins.
+- While a wallet is archived, Skip and Unskip are both refused.
 
 **Permissions** (section 6.1): the Owner and Members can create rules. A Member edits, pauses and deletes only their own rules. The Owner can manage every rule in the wallet, including rules whose creator is anonymized. Any current member can confirm or skip any rule's occurrence. The server enforces all of this. While a wallet is archived, nothing can be confirmed (it is a transaction write, section 5), and skips are refused too. Rule management follows the same rules as budgets for an archived wallet.
 

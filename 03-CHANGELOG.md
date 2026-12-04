@@ -2,6 +2,28 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Recurring transactions (2026-12-05)
+
+Spec section 9.3 "Recurring transactions" (the recurring part of the roadmap item "Recurring and Planned Purchases"), with changes to sections 6.1, 9, 13, 14, 17.1, 17.2, 21 and 25. New migration `20261031000000_recurring_transactions.sql`. It is applied to DEV; production is not yet migrated.
+
+- **Behavior:**
+  - A recurring rule describes an income, expense or transfer that repeats weekly, monthly or yearly, every 1 to 12 periods, from a start date to an optional end date. Day 29-31 and Feb 29 fall to the month's last day and return to the original day.
+  - Nothing is created automatically. Due and upcoming (next 7 days) occurrences show in a Dashboard *Upcoming & due* card. *Confirm* opens the add-transaction form pre-filled from the rule; *Skip* marks the occurrence handled. At most 12 due occurrences per rule are listed, with a count of older ones.
+  - Rules are managed on a new *Recurring* page in the wallet (create, edit, pause, resume, delete, Unskip).
+  - Owner and members create rules; a member manages only their own; the owner manages all, including anonymized ones. Any member confirms or skips.
+  - Deleting a rule keeps its transactions (*From a deleted recurring rule*). An account or category used by a rule can't be deleted; the error names the rule.
+- **Server:** tables `recurring_rules` and `recurring_skips` with RLS in the same migration, and `transactions.recurring_rule_id` / `occurrence_date`, insert-only, with a unique key on the pair.
+  - Triggers set wallet, creator and pause time; validate payer membership and category kind; refuse a cross-wallet link; null the link when the rule was deleted before an insert arrives; remove a skip when its occurrence is confirmed (shared per-occurrence advisory lock).
+  - `transactions_guard_archived` gained one exemption for the system's SET NULL when a rule is deleted. `delete_my_account` also anonymizes rules and skips.
+  - Account and category foreign keys are NO ACTION, as for transactions and budgets: a direct delete is refused and a whole-wallet delete still works. The interval column is `interval_count`.
+- **Offline:** Confirm queues a normal CREATE carrying the link; edits never send it. Outbox items in every status mark their occurrence handled. A second confirmation hitting the unique key becomes BLOCKED with *"This occurrence was already recorded."* Rules, skips and server links are in a per-user, per-wallet snapshot purged on sign-out. Rule changes, Skip and Unskip need a connection.
+- **Export:** rules, skips and the transaction link fields, allowlisted.
+- **Fix:** the Dashboard's *+ Add transaction* and *Confirm* now wait for the background refresh when the saved snapshot predates the wallet's accounts. Before, the form could fail to open on the first visit.
+- **Verified:**
+  - New `supabase/tests/recurring.rls.test.ts` (51 tests on PGlite with the real migrations): owner, member, non-member, removed and left members, anon; cross-wallet; duplicate confirmation versus same-id replay; link immutability; skip rules; archived wallet; in-use account and category; rule deletion; account deletion.
+  - Domain, feature, service and offline tests for the schedule, due/upcoming classification, the link on outbox CREATEs and BLOCKED duplicates. 1054 tests, typecheck, lint and build pass.
+  - Browser check on DEV with a throwaway wallet of made-up amounts: the due list, Confirm with a changed amount, Skip, Unskip, the in-use account error and rule deletion. No horizontal overflow and no tap target under 44 px on the Dashboard card, the Recurring page and the rule form at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px. The test wallet was then deleted.
+
 ## Budget rollover (2026-12-05)
 
 Spec section 12.1 "Budget rollover" (promoted from the roadmap), with changes to sections 6.1, 12, 13, 13.1, 14, 21 and 25. New migration `20261030000000_budget_rollover.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
