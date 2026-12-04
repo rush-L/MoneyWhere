@@ -1,5 +1,5 @@
 import {
-  add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
+  accountBalance, add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
   type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
@@ -145,12 +145,19 @@ export interface WalletNetWorth {
   months: { month: string; totals: WalletTotals; accounts: AccountMonthEnd<ReportAccount>[] }[]
 }
 
-/** Month-end Total Balance, Owed and Net Worth of one wallet. Same walletTotals and accountBalance as the Dashboard: no second formula. */
-export function buildWalletNetWorth(accounts: readonly ReportAccount[], rows: readonly ReportRow[], months: readonly string[]): WalletNetWorth {
+/**
+ * Month-end Total Balance, Owed and Net Worth of one wallet. Same walletTotals and accountBalance as the Dashboard: no
+ * second formula. The current month is today's balance (spec 13.1), so it counts every transaction like the Dashboard,
+ * including any dated later in the month or after it; past months stop at their last day.
+ */
+export function buildWalletNetWorth(accounts: readonly ReportAccount[], rows: readonly ReportRow[], months: readonly string[], now = new Date()): WalletNetWorth {
   const txs = rows as readonly (ReportRow & Pick<Transaction, 'account_id'>)[]
+  const cur = currentMonth(now)
   return {
     months: months.map((month) => {
-      const list = monthEndBalances(accounts, txs, month)
+      const list: AccountMonthEnd<ReportAccount>[] = month >= cur
+        ? accounts.map((a) => ({ ...a, balanceMinor: accountBalance(a.id, a.openingBalanceMinor, txs as readonly Transaction[]) }))
+        : monthEndBalances(accounts, txs, month)
       return { month, totals: monthEndTotals(list), accounts: list }
     }),
   }

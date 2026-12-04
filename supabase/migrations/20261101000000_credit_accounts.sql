@@ -19,7 +19,7 @@ alter table public.accounts
   add constraint accounts_due_day_credit_only check (due_day is null or type in ('credit_card', 'loan'));
 
 create function public.accounts_clear_credit_details() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = '' as $$
 begin
   if new.type is distinct from old.type then
     if new.type <> 'credit_card' then new.credit_limit_minor := null; end if;
@@ -27,6 +27,7 @@ begin
   end if;
   return new;
 end $$;
+revoke execute on function public.accounts_clear_credit_details() from public, anon, authenticated;
 
 create trigger accounts_clear_credit_details before update on public.accounts
   for each row execute function public.accounts_clear_credit_details();

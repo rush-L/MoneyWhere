@@ -10,7 +10,7 @@ import type { Account } from '../accounts/account'
 import type { TransactionRow } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
 import {
-  abbreviateMinor, breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection,
+  abbreviateMinor, breakdown, buildWalletNetWorth, buildWalletReport,canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection,
   reportWindow, resolveSelection, windowLabel, type ReportAccount, type ReportInputs, type ReportWallet,
 } from './report'
 
@@ -332,6 +332,12 @@ describe('Net Worth report (spec 13.1 report 5)', () => {
     const r = nw([row('p', { type: 'transfer', account_id: 'bank', destination_account_id: 'visa', category_id: null, amount_minor: 300000 })], [accounts[1]!, accounts[2]!])
     expect(at2(r, 0).owed).toBe(-200000)
     expect(owedDisplay(at2(r, 0).owed)).toEqual({ state: 'in_credit', amount: 200000 })
+  })
+  it('the current month is today\'s balance, like the Dashboard, so a transaction dated after month end still counts', () => {
+    const rows = [row('f', { account_id: 'cash', amount_minor: 1500, date: '2027-01-15' })]
+    const r = buildWalletNetWorth(accounts, rows, [NOV, '2026-12-01'], new Date(2026, 11, 5))
+    expect(at(r.months, 0).totals.totalBalance).toBe(1500000)
+    expect(at(r.months, 1).totals.totalBalance).toBe(1500000 - 1500)
   })
   it('lists each account\'s month-end balance, and an account counts with its opening balance in every month', () => {
     const r = nw([row('a', { account_id: 'cash', amount_minor: 20000, date: '2026-11-10' })])
