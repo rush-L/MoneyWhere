@@ -315,7 +315,7 @@ Transaction fields:
 ```text
 Type
 Amount
-Category                  (required for expense; income and transfers have none)
+Category                  (required for expense; optional for income; transfers have none)
 Account                   (a transfer also has a destination account)
 Date
 Note
@@ -352,7 +352,7 @@ These are independent fields.
 
 Search and filtering operate over the wallet's **already-loaded** transactions, so they work offline and include pending offline rows.
 
-- **Search** (case-insensitive substring): note, account name, category name (including its parent category), payer/member name, transaction type.
+- **Search** (case-insensitive substring): note, account name, category name (expense or income, including its parent category), payer/member name, transaction type.
 - **Filters:** date (single day or range), category, payer/member, account, transaction type.
 - Different filters combine with **AND**. Multiple values selected within one filter combine with **OR**. Search combines with filters by AND.
 - A transfer matches an account filter on either its source or its destination account.
@@ -414,7 +414,30 @@ Examples:
 - Shopping
 - Hobbies
 
-Categories are expense-only. **Income categories** and **custom categories beyond the owner-managed defaults** are not required now (section 25).
+## 11.1 Category kinds
+
+Every category has a **kind**: `expense` or `income`. The kind is set at creation and can never change.
+
+- **Expense categories** are two levels (category → subcategory), as listed above.
+- **Income categories** are **flat**: top level only, no subcategories.
+- **Default income categories**, seeded into every new wallet and every existing wallet: Salary, Business, Freelance, Gifts, Interest, Other.
+- Names are unique within a wallet **per kind** (case-insensitive): an expense "Other" and an income "Other" may both exist. Pickers and filters show the kind wherever both could appear.
+- Owners manage categories of both kinds; members can view them (section 6.1). A category that transactions or budgets use cannot be deleted. The same rule already applies to expense categories.
+
+The server enforces category use, not only the UI:
+
+| Transaction type | Category |
+|---|---|
+| Expense | Required; must be an **expense** category of the same wallet |
+| Income | Optional; if set, must be an **income** category of the same wallet |
+| Transfer | None |
+
+- Existing income transactions without a category stay valid. Nothing is backfilled.
+- Changing a transaction's type in the form clears its category.
+- A queued offline transaction that breaks these rules is rejected when it syncs. It is shown as failed and is never changed or dropped silently (section 14).
+- Income categories do not affect any balance, budget or Dashboard figure. Monthly Income stays the sum of all income in the month (section 13).
+
+**Custom categories beyond the owner-managed defaults** are not required now (section 25).
 
 ---
 
@@ -434,6 +457,8 @@ Budgets support:
 - Category
 - Wallet
 - Monthly limit, which must be **greater than zero**
+
+A budget uses a top-level **expense** category. Income categories cannot have budgets.
 
 **Rollover is Deferred** (section 25): budgets do not carry over between months.
 
@@ -569,7 +594,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to with their role; memberships (member id, display name, role); accounts, categories, budgets and all transactions of those wallets; computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to with their role; memberships (member id, display name, role); accounts, categories (with their kind), budgets and all transactions of those wallets; computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -810,5 +835,5 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Events | |
 | Recurring and planned purchases | |
 | Offline writes for non-transaction data | Offline writes are transactions only |
-| Income categories and custom categories | Expense-only default categories |
+| Custom categories | Owner-managed categories only (income categories: section 11.1) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |
