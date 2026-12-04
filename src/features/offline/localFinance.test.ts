@@ -18,7 +18,7 @@ const income = (amount_minor: number) => expense({ type: 'income', account_id: '
 const transfer = (amount_minor: number) => expense({ type: 'transfer', account_id: 'bpi', destination_account_id: 'gcash', category_id: null, amount_minor })
 const cashExpense = (amount_minor: number, date = '2026-10-05') => expense({ account_id: 'cash', category_id: 'groceries', amount_minor, date })
 const cat = (id: string, parentId: string | null = null) => ({ id, walletId: 'w1', parentId, name: id }) as Category
-const food: Budget = { id: 'b', walletId: 'w1', categoryId: 'food', month: M, amountMinor: 800000 }
+const food: Budget = { id: 'b', walletId: 'w1', categoryId: 'food', month: M, amountMinor: 800000, rollover: false }
 const snap = (over: Partial<DashboardInputs> = {}): DashboardInputs => ({
   month: M, accounts: [acct('cash', 100000)], budgets: [food], categories: [cat('food'), cat('groceries', 'food')], spend: [], confirmed: [], ...over,
 })
@@ -202,5 +202,38 @@ describe('pendingCategoryUse (which categories pending expenses and incomes use)
     const queueAtClick: OutboxItem[] = [item('late', spend('coffee'))] // queued after the page rendered
     expect(pendingDeleteBlock(food, cats, pendingCategoryUse({ confirmed: [] }, queueAtRender, 'w1'))).toBeNull()
     expect(pendingDeleteBlock(food, cats, pendingCategoryUse({ confirmed: [] }, queueAtClick, 'w1'))).toBe('subcategory')
+  })
+})
+
+describe('rollover with pending items (spec 12.1)', () => {
+  const AUG = '2026-08-01'
+  const SEP = '2026-09-01'
+  const b = (month: string, rollover = true): Budget => ({ ...food, id: `b-${month}`, month, amountMinor: 100000, rollover })
+  const all = [b(AUG), b(SEP), b(M)]
+  const srv = (id: string, amount_minor: number, date: string) => ({ id, type: 'expense' as const, amount_minor, category_id: 'groceries', date })
+  const carry = { budgets: all, spend: [srv('a', 30000, '2026-08-10'), srv('s', 120000, '2026-09-10')] }
+  const s = snap({ budgets: [b(M)], carry })
+  const line = (d: ReturnType<typeof projectDashboard>) => d.attention.find((l) => l.categoryId === 'food')!
+  it('server baseline: Aug leftover 700, Sep limit 1700 spent 1200 -> carry 500 into October', () => {
+    expect(line(projectDashboard(s, [], 'w1'))).toMatchObject({ carryIn: 50000, budget: 150000 })
+  })
+  it('a pending expense in an earlier month moves the carry at once', () => {
+    expect(line(projectDashboard(s, [item('p', cashExpense(20000, '2026-09-20'))], 'w1'))).toMatchObject({ carryIn: 30000, budget: 130000 })
+  })
+  it('a pending expense in the month itself changes spent, not the carry', () => {
+    expect(line(projectDashboard(s, [item('p', cashExpense(20000, '2026-10-02'))], 'w1'))).toMatchObject({ carryIn: 50000, spent: 20000, remaining: 130000 })
+  })
+  it('BLOCKED pending items never move the carry', () => {
+    expect(line(projectDashboard(s, [item('p', cashExpense(20000, '2026-09-20'), 'BLOCKED')], 'w1'))).toMatchObject({ carryIn: 50000 })
+  })
+  it('a row the server already counted is not counted twice', () => {
+    const synced = snap({ budgets: [b(M)], carry, confirmed: ['p'] })
+    const withRow = { ...synced, carry: { ...carry, spend: [...carry.spend, srv('p', 20000, '2026-09-20')] } }
+    expect(line(projectDashboard(withRow, [item('p', cashExpense(20000, '2026-09-20'))], 'w1'))).toMatchObject({ carryIn: 30000 })
+  })
+  it('a snapshot without rollover data still projects, with the carry unavailable', () => {
+    const old = projectDashboard(snap({ budgets: [b(M)] }), [], 'w1')
+    expect(old.carryAvailable).toBe(false)
+    expect(old.totalBudgeted).toBe(100000)
   })
 })

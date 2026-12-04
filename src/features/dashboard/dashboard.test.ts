@@ -11,7 +11,7 @@ import { createDashboardService } from './dashboardService'
 const M = '2026-10-01'
 const cat = (id: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name: id, kind: 'expense' })
 const cats = [cat('food'), cat('groceries', 'food'), cat('coffee', 'food'), cat('transport'), cat('bills')]
-const bud = (categoryId: string, amountMinor: number): Budget => ({ id: categoryId, walletId: 'w', categoryId, month: M, amountMinor })
+const bud = (categoryId: string, amountMinor: number, month = M, rollover = false): Budget => ({ id: `${categoryId}-${month}`, walletId: 'w', categoryId, month, amountMinor, rollover })
 let n = 0
 const exp = (category_id: string, amount_minor: number, date = '2026-10-05') => ({ id: `s${n++}`, type: 'expense' as const, amount_minor, category_id, date })
 const acct = (currentBalanceMinor: number) => ({ currentBalanceMinor }) as Account
@@ -162,10 +162,10 @@ describe('current month and wallet selection', () => {
 })
 
 describe('dashboard service', () => {
-  const deps = (over: Partial<Record<string, () => Promise<never[]>>> = {}) => ({
+  const deps = (over: Partial<Record<string, (...a: never[]) => Promise<never[]>>> = {}) => ({
     transactions: { existingIds: over.tx ?? (async () => []) },
     categories: { list: async () => cats },
-    budgets: { list: async () => [bud('food', 1000)], spending: over.spend ?? (async () => []), income: over.income ?? (async () => []) },
+    budgets: { listAll: over.listAll ?? (async () => [bud('food', 1000)]), spendingRange: over.range ?? (async () => []), spending: over.spend ?? (async () => []), income: over.income ?? (async () => []) },
     accounts: { list: async () => [acct(100)] },
   })
   it('maps loaded data', async () => {
@@ -194,5 +194,64 @@ describe('attentionAlerts', () => {
     const items = [{ wallet_id: 'w', status: 'PENDING' }, { wallet_id: 'w', status: 'FAILED' }, { wallet_id: 'other', status: 'PENDING' }]
     expect(attentionAlerts(data([]), items, 'w').map((a) => a.kind)).toEqual(['sync-issue', 'pending', 'no-budgets'])
     expect(attentionAlerts(data([line(true), line(false)]), [], 'w')).toMatchObject([{ kind: 'overspent', lines: [{ over: true }] }])
+  })
+})
+
+describe('dashboard rollover (spec 12.1)', () => {
+  const AUG = '2026-08-01'
+  const SEP = '2026-09-01'
+  const chain = [bud('food', 1000, AUG, true), bud('food', 1000, SEP, true), bud('food', 1000, M, true), bud('transport', 500, M)]
+  const month = chain.filter((b) => b.month === M)
+  const base = { month: M, categories: cats, accounts: [] as Account[] }
+
+  it('Total Budgeted is the sum of limits and the card shows amount, carry and limit', () => {
+    // Aug leftover 600, Sep limit 1600 spent 1500 -> leftover 100 carries into October
+    const spend = [exp('food', 400, '2026-08-05'), exp('food', 1500, '2026-09-05'), exp('groceries', 300, '2026-10-05')]
+    const d = buildDashboard({ ...base, budgets: month, spend, carry: { budgets: chain, spend: [] } })
+    expect(d).toMatchObject({ carryAvailable: true, totalBudgeted: 1100 + 500, budgetedSpent: 300, totalRemaining: 1600 - 300, totalSpent: 300 })
+    expect(d.attention.find((l) => l.categoryId === 'food')).toMatchObject({ amount: 1000, carryIn: 100, budget: 1100, remaining: 800 })
+  })
+  it('a carried overspend can leave a zero or negative limit: exceeded with no percentage', () => {
+    const d = buildDashboard({ ...base, budgets: month, spend: [exp('food', 1000 + 400, '2026-09-05')], carry: { budgets: chain.filter((b) => b.month !== AUG), spend: [] } })
+    // Sep: limit 1000, spent 1400 -> carry -400, Oct limit 600
+    expect(d.attention.find((l) => l.categoryId === 'food')).toMatchObject({ carryIn: -400, budget: 600, status: 'normal' })
+    const z = buildDashboard({ ...base, budgets: month, spend: [exp('food', 2000, '2026-09-05')], carry: { budgets: chain.filter((b) => b.month !== AUG), spend: [] } })
+    expect(z.attention.find((l) => l.categoryId === 'food')).toMatchObject({ budget: 0, status: 'exceeded', over: true, percentUsed: null })
+    expect(z.attention[0]!.categoryId).toBe('food') // no-percentage lines come first
+  })
+  it('without rollover data (a snapshot from before the feature) the carry is unavailable, not zero', () => {
+    const d = buildDashboard({ ...base, budgets: month, spend: [] })
+    expect(d.carryAvailable).toBe(false)
+    expect(d.totalBudgeted).toBe(1500) // amounts only; the page says the carry is unavailable
+  })
+  it('a budget with rollover off in the previous month brings no carry', () => {
+    const d = buildDashboard({ ...base, budgets: month, spend: [], carry: { budgets: [bud('food', 1000, SEP, false), ...month], spend: [] } })
+    expect(d.attention.find((l) => l.categoryId === 'food')).toMatchObject({ carryIn: 0, budget: 1000 })
+  })
+
+  const range = vi.fn<(w: string, from: string, to: string) => Promise<never[]>>(async () => [])
+  const rsDeps = (budgets: Budget[]) => ({
+    transactions: { existingIds: async () => [] },
+    categories: { list: async () => cats },
+    budgets: { listAll: async () => budgets, spendingRange: range, spending: async () => [], income: async () => [] },
+    accounts: { list: async () => [] },
+  })
+  it('loads every budget and the expense range from the chain start up to the month', async () => {
+    range.mockClear()
+    const d = await createDashboardService(rsDeps(chain) as never).load('w', M)
+    expect(range).toHaveBeenCalledWith('w', AUG, M)
+    expect(d.budgets).toEqual(month)
+    expect(d.carry?.budgets).toEqual(chain)
+  })
+  it('does not read earlier months when no carry chain reaches the month', async () => {
+    range.mockClear()
+    const d = await createDashboardService(rsDeps(month) as never).load('w', M)
+    expect(range).not.toHaveBeenCalled()
+    expect(d.carry).toEqual({ budgets: month, spend: [] })
+  })
+  it('a failed chain read fails the whole load (never a silent zero carry)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    range.mockRejectedValueOnce(new Error('boom'))
+    await expect(createDashboardService(rsDeps(chain) as never).load('w', M)).rejects.toThrow("We couldn't load your financial summary")
   })
 })

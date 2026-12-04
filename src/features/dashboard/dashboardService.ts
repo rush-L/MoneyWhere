@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAccountService } from '../accounts/accountService'
+import { budgetsOfMonth, loadCarry } from '../budgets/carry'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createTransactionService } from '../transactions/transactionService'
@@ -11,7 +12,7 @@ export class DashboardError extends Error {}
 type Deps = {
   accounts: Pick<ReturnType<typeof createAccountService>, 'list'>
   categories: Pick<ReturnType<typeof createCategoryService>, 'list'>
-  budgets: Pick<ReturnType<typeof createBudgetService>, 'list' | 'spending' | 'income'>
+  budgets: Pick<ReturnType<typeof createBudgetService>, 'listAll' | 'spendingRange' | 'spending' | 'income'>
   transactions: Pick<ReturnType<typeof createTransactionService>, 'existingIds'>
 }
 
@@ -26,15 +27,15 @@ export function createDashboardService(d: Deps) {
   return {
     async load(walletId: string, month: string, pendingIds: readonly string[] = []): Promise<DashboardInputs> {
       try {
-        const [accounts, categories, budgets, spend, income, confirmed] = await Promise.all([
+        const [accounts, categories, carry, spend, income, confirmed] = await Promise.all([
           d.accounts.list(walletId),
           d.categories.list(walletId),
-          d.budgets.list(walletId, month),
+          loadCarry(d.budgets, walletId, month), // every budget + the earlier months' spending a carry chain needs (spec 12.1)
           d.budgets.spending(walletId, month),
           d.budgets.income(walletId, month),
           d.transactions.existingIds(pendingIds),
         ])
-        return { month, accounts, budgets, spend, income, categories, confirmed }
+        return { month, accounts, budgets: budgetsOfMonth(carry.budgets, month), spend, income, carry, categories, confirmed }
       } catch (e) {
         console.error('[dashboard]', e)
         throw new DashboardError("We couldn't load your financial summary. Please try again.")

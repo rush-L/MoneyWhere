@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculateBudgetStatus, spendingByBudgetCategory, type Transaction } from './index'
+import { calculateBudgetStatus, incomeByCategory, monthlyIncome, spendingByBudgetCategory, type Transaction } from './index'
 
 const P = (pesos: number) => pesos * 100
 const OCT = '2026-10-01'
@@ -35,7 +35,7 @@ describe('calculateBudgetStatus', () => {
     expect(calculateBudgetStatus(9007199254740991, 9007199254740991).status).toBe('exceeded')
   })
   it('unrounded percentage', () => expect(calculateBudgetStatus(P(8000), P(5500)).percentUsed).toBe(68.75))
-  it('rejects non-positive budget', () => expect(() => calculateBudgetStatus(0, 0)).toThrow())
+  it('a limit of zero or below is exceeded with no percentage (carry-over, spec 12.1)', () => expect(calculateBudgetStatus(0, 0)).toMatchObject({ percentUsed: null, status: 'exceeded', over: true }))
 })
 
 describe('spendingByBudgetCategory', () => {
@@ -54,4 +54,21 @@ describe('spendingByBudgetCategory', () => {
     expect([m.get('food'), m.get('transport')]).toEqual([P(10), P(20)])
   })
   it('unknown category ignored', () => expect(spendingByBudgetCategory([tx('expense', 'zzz', 5)], cats, OCT).size).toBe(0))
+})
+
+describe('incomeByCategory', () => {
+  const rows = [
+    tx('income', 'salary', 100), tx('income', 'salary', 50), tx('income', 'gift', 5), tx('income', null, 7),
+    tx('expense', 'food', 999), tx('transfer', null, 888), tx('income', 'salary', 1000, '2026-09-30'),
+  ]
+  it('splits per income category with a separate uncategorized bucket; other types and months ignored', () => {
+    const r = incomeByCategory(rows, OCT)
+    expect([...r.byCategory]).toEqual([['salary', P(150)], ['gift', P(5)]])
+    expect(r.uncategorized).toBe(P(7))
+  })
+  it('byCategory + uncategorized equals monthlyIncome', () => {
+    const r = incomeByCategory(rows, OCT)
+    expect([...r.byCategory.values()].reduce((a, b) => a + b, r.uncategorized)).toBe(monthlyIncome(rows, OCT))
+  })
+  it('empty month', () => expect(incomeByCategory([], OCT)).toEqual({ byCategory: new Map(), uncategorized: 0 }))
 })

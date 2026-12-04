@@ -12,6 +12,7 @@ import { DashboardPage } from '../features/dashboard/DashboardPage'
 import { Button } from '../ui/Button'
 import { State } from '../ui/State'
 import { ProfilePage } from '../features/profile/ProfilePage'
+import { ReportsPage } from '../features/reports/ReportsPage'
 import { WalletsPage } from '../features/wallets/WalletsPage'
 import { JoinInvitation } from '../features/wallets/JoinInvitation'
 import { parseInviteHash } from '../features/wallets/membership'
@@ -21,6 +22,7 @@ import { TermsOfServicePage } from '../features/legal/TermsOfServicePage'
 const NAV = {
   dashboard: { label: 'Dashboard', icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
   wallets: { label: 'Wallets', icon: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-1zM16 14h2' },
+  reports: { label: 'Reports', icon: 'M5 20V11M12 20V4M19 20v-6' },
   profile: { label: 'Profile', icon: 'M20 21a8 8 0 0 0-16 0M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
 } as const
 
@@ -28,7 +30,7 @@ const NAV = {
 function Shell() {
   const { state, service } = useAuth()
   const [signOutError, setSignOutError] = useState<string | null>(null)
-  const [page, setPage] = useState<'dashboard' | 'wallets' | 'profile'>('dashboard')
+  const [page, setPage] = useState<'dashboard' | 'wallets' | 'reports' | 'profile'>('dashboard')
   // Sign-out privacy: whenever a user leaves this device (any sign-out path, another tab, expiry), drop their cached
   // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
   const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
@@ -70,7 +72,7 @@ function Shell() {
       <div className="app-shell">
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand">MoneyWhere</strong>
-          {(['dashboard', 'wallets', 'profile'] as const).map((p) => (
+          {(['dashboard', 'wallets', 'reports', 'profile'] as const).map((p) => (
             <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
@@ -85,11 +87,12 @@ function Shell() {
               Sign out
             </Button>
           </header>
-          <main className={`page${page === 'dashboard' && !inviteToken ? ' page-wide' : ''}`}>
+          <main className={`page${(page === 'dashboard' || page === 'reports') && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
             {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w) => { setQuickAdd(w); setPage('wallets') }} />}
             {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} onQuickAddHandled={() => setQuickAdd(null)} />}
+            {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}
           </main>
         </div>
