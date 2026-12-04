@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { supabase } from '../../../lib/supabase'
 import type { NewTransaction, TransactionRow } from '../../transactions/transaction'
-import { createTransactionService, TransactionError } from '../../transactions/transactionService'
+import { ARCHIVED_MESSAGE } from '../../wallets/wallet'
+import { CATEGORY_KIND_MESSAGE, createTransactionService, isCategoryKindError, isWalletArchivedError, TransactionError } from '../../transactions/transactionService'
 import { createCache, type Cache } from '../db/cache'
 import { openOfflineDb } from '../db/idb'
 import { createOutbox, type Outbox, type OutboxItem } from '../outbox/outbox'
@@ -146,7 +147,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
         } catch (e) {
           if (classifyFailure(e) !== 'network') {
             console.error('[transactions]', e)
-            throw new Error('Could not save the transaction. Please try again.', { cause: e })
+            throw new Error(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', { cause: e })
           }
           // Browser said online but Supabase is unreachable: fall through to the queue (same id, so a lost response is safe).
         }

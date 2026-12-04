@@ -4,7 +4,7 @@ import type { Budget } from '../budgets/budget'
 import type { SpendRow } from '../budgets/budgetService'
 import type { Category } from '../categories/category'
 import { syncCounts } from '../offline/syncLabels'
-import type { Wallet } from '../wallets/wallet'
+import { activeWallets, type Wallet } from '../wallets/wallet'
 
 export const ATTENTION_COUNT = 3
 
@@ -55,9 +55,13 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>): Dashboard
   }
 }
 
-/** Saved wallet if still present, else the first; null when there are none. */
-export const pickWallet = (wallets: readonly Wallet[], savedId: string | null): Wallet | null =>
-  wallets.find((w) => w.id === savedId) ?? wallets[0] ?? null
+export const ALL_ARCHIVED_MESSAGE = 'All your wallets are archived. Open Wallets to view or unarchive them.'
+
+/** Saved wallet if still present and active, else the first active one; null when there is none. Archived wallets are never selectable (spec section 5). */
+export const pickWallet = (wallets: readonly Wallet[], savedId: string | null): Wallet | null => {
+  const active = activeWallets(wallets)
+  return active.find((w) => w.id === savedId) ?? active[0] ?? null
+}
 
 export type AttentionLine = DashboardData['attention'][number]
 export type Alert =

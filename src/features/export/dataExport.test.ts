@@ -16,15 +16,15 @@ const account = (o: Partial<Account> & { id: string }): Account => ({
   walletId: 'w1', name: 'Cash', type: 'cash', openingBalanceMinor: 1000, holder: 'Me', currency: 'PHP', currentBalanceMinor: 5000, hasTransactions: true, ...o,
 })
 const wallet: WalletExportInput = {
-  wallet: { id: 'w1', name: 'Home', currency: 'PHP', mode: 'shared_log', role: 'owner', createdAt: '2026-01-01T00:00:00Z' },
+  wallet: { id: 'w1', name: 'Home', currency: 'PHP', mode: 'shared_log', role: 'owner', createdAt: '2026-01-01T00:00:00Z', archivedAt: null },
   members: [
     { userId: ME, role: 'owner', displayName: 'Me Myself' },
     { userId: BELLA, role: 'member', displayName: 'Bella' },
   ],
   accounts: [account({ id: 'a1' }), account({ id: 'a2', name: 'Bank', type: 'bank', holder: null })],
   categories: [
-    { id: 'c1', walletId: 'w1', parentId: null, name: 'Food' },
-    { id: 'c2', walletId: 'w1', parentId: 'c1', name: 'Groceries' },
+    { id: 'c1', walletId: 'w1', parentId: null, name: 'Food', kind: 'expense' },
+    { id: 'c2', walletId: 'w1', parentId: 'c1', name: 'Groceries', kind: 'expense' },
   ],
   budgets: [{ id: 'b1', walletId: 'w1', categoryId: 'c1', month: '2026-10-01', amountMinor: 50000 }],
   transactions: [
@@ -59,8 +59,10 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'members', 'accounts', 'categories', 'budgets', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'transactions'])
     expect(w.your_role).toBe('owner')
+    expect(w.archived).toBe(false)
+    expect(w.archived_at).toBeNull()
     expect(w.members).toEqual([
       { user_id: ME, display_name: 'Me Myself', role: 'owner' },
       { user_id: BELLA, display_name: 'Bella', role: 'member' },
@@ -73,10 +75,13 @@ describe('data shape (exact keys)', () => {
     })
     expect(w.accounts[1]!.holder).toBeNull()
   })
+  it('categories carry their kind (expense by default for a kind-less snapshot)', () => {
+    expect(w.categories.map((c) => c.kind)).toEqual(['expense', 'expense'])
+  })
   it('categories keep the hierarchy; budgets keep YYYY-MM-01 and add the currency', () => {
     expect(w.categories).toEqual([
-      { id: 'c1', name: 'Food', parent_id: null },
-      { id: 'c2', name: 'Groceries', parent_id: 'c1' },
+      { id: 'c1', name: 'Food', parent_id: null, kind: 'expense' },
+      { id: 'c2', name: 'Groceries', parent_id: 'c1', kind: 'expense' },
     ])
     expect(w.budgets).toEqual([{ id: 'b1', category_id: 'c1', month: '2026-10-01', amount_minor: 50000, currency: 'PHP' }])
   })
@@ -152,5 +157,15 @@ describe('privacy exclusions', () => {
     const d = buildExport({ userId: ME, exportedAt: NOW, profile: { displayName: null, avatarUrl: null }, wallets: [] })
     expect(d.counts.wallets).toBe(0)
     expect(JSON.parse(JSON.stringify(d)).wallets).toEqual([])
+  })
+})
+
+describe('archived wallets', () => {
+  it('are exported like any other, flagged with their archived state', () => {
+    const archived = { ...wallet, wallet: { ...wallet.wallet, archivedAt: '2026-10-01T00:00:00Z' } }
+    const out = buildExport({ ...input, wallets: [archived] })
+    expect(out.wallets[0]).toMatchObject({ archived: true, archived_at: '2026-10-01T00:00:00Z', your_role: 'owner' })
+    expect(out.wallets[0]!.transactions.length).toBe(wallet.transactions.length)
+    expect(out.schema_version).toBe(1)
   })
 })

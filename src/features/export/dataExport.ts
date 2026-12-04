@@ -6,7 +6,7 @@
  */
 import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
-import type { Category } from '../categories/category'
+import { kindOf, type Category } from '../categories/category'
 import type { Profile } from '../profile/profile'
 import type { TransactionRow } from '../transactions/transaction'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
@@ -51,6 +51,8 @@ export function buildExport(input: ExportInput) {
       mode: wallet.mode,
       created_at: wallet.createdAt,
       your_role: wallet.role,
+      archived: !!wallet.archivedAt,
+      archived_at: wallet.archivedAt ?? null, // additive: schema_version stays 1 (income categories' `kind` was added the same way)
       members: members.map((m) => ({ user_id: m.userId, display_name: m.displayName, role: m.role })),
       accounts: accounts.map((a) => ({
         id: a.id,
@@ -61,7 +63,7 @@ export function buildExport(input: ExportInput) {
         opening_balance_minor: a.openingBalanceMinor,
         balance: { amount_minor: a.currentBalanceMinor, currency: a.currency, derived: true },
       })),
-      categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId })),
+      categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c) })),
       budgets: budgets.map((b) => ({ id: b.id, category_id: b.categoryId, month: b.month, amount_minor: b.amountMinor, currency: wallet.currency })),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)

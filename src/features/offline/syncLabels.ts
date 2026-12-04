@@ -1,4 +1,6 @@
+import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import type { OutboxStatus } from './outbox/outbox'
+import { WALLET_ARCHIVED_CODE } from './sync/errors'
 
 /** Shown whenever data comes from this device's snapshot instead of the server. */
 export const staleNote = (revalidating: boolean) =>
@@ -20,8 +22,9 @@ export type SyncTone = 'info' | 'warn' | 'error'
  * What the user is told about a transaction the server has not confirmed. Plain language only: raw error text
  * never reaches the screen. `editable` = safe to change on this device (never sent, so nothing can be in doubt).
  * `attempted`: a send was already tried, so the server may already have the row (a lost response).
+ * `lastError`: the stored error of the item; a BLOCKED item rejected because the wallet was archived says so (spec section 5).
  */
-export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted: boolean): { text: string; tone: SyncTone; editable: boolean } {
+export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted: boolean, lastError?: string | null): { text: string; tone: SyncTone; editable: boolean } {
   switch (status) {
     case 'PENDING':
       return attempted
@@ -32,6 +35,7 @@ export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted:
     case 'FAILED':
       return { text: '⚠ Not synced yet. It is saved on this device and will be retried automatically.', tone: 'warn', editable: false }
     case 'BLOCKED':
+      if (lastError?.includes(WALLET_ARCHIVED_CODE)) return { text: `⚠ Not synced: ${ARCHIVED_MESSAGE} It exists only on this device. Dismiss it, or ask the owner to unarchive and enter it again.`, tone: 'error', editable: false }
       return { text: "⚠ Not synced: the server rejected this change. It exists only on this device and isn't counted by the server.", tone: 'error', editable: false }
     case 'CONFLICT':
       return { text: "⚠ Your offline change wasn't applied: someone changed this transaction first. The server version is shown.", tone: 'error', editable: false }

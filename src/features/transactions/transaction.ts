@@ -1,4 +1,5 @@
 import { assertMinor, parseMinor, type Minor, type Transaction } from '../../domain/finance'
+import { kindForType, kindOf, type Category } from '../categories/category'
 
 export type TxType = 'income' | 'expense' | 'transfer'
 
@@ -60,9 +61,35 @@ export function parseTransaction(i: TransactionInput): { ok: true; value: NewTra
   if (note && note.length > 500) return { ok: false, error: 'Note must be 500 characters or fewer.' }
   return {
     ok: true,
-    value: { type: i.type, account_id: i.accountId, destination_account_id: transfer ? i.destinationAccountId : null, category_id: i.type === 'expense' ? i.categoryId : null, amount_minor, date: i.date, note, paid_by_user_id: transfer ? null : i.paidByUserId || null },
+    value: { type: i.type, account_id: i.accountId, destination_account_id: transfer ? i.destinationAccountId : null, category_id: i.type === 'transfer' ? null : i.categoryId || null, amount_minor, date: i.date, note, paid_by_user_id: transfer ? null : i.paidByUserId || null },
   }
 }
+
+/**
+ * Changing the type in the form clears the category: an expense category is not valid for an income and vice versa, and
+ * a transfer has none. Re-selecting the same type keeps it.
+ */
+export const categoryAfterTypeChange = (prevType: string, nextType: string, categoryId: string) => (prevType === nextType ? categoryId : '')
+
+/**
+ * UX-only mirror of the server rule (spec 11.1; the database trigger is the real guard): an expense needs an expense
+ * category, an income may have an income category, a transfer none. A category id this list does not know is left to the
+ * server. Returns an error message, or null when fine.
+ */
+export function categoryKindError(type: string, categoryId: string, categories: readonly Category[]): string | null {
+  if (!categoryId || type === 'transfer') return null
+  const c = categories.find((x) => x.id === categoryId)
+  if (!c) return null
+  return kindOf(c) === kindForType(type) ? null : type === 'income' ? 'Choose an income category, or none.' : 'Choose an expense category.'
+}
+
+/**
+ * The category to show when opening an existing transaction for edit. A row saved before income categories can be an
+ * income that points at an expense category; the form cannot offer that value, so it opens as "none" and the user sees
+ * it. Everything else is kept as is.
+ */
+export const editableCategoryId = (t: Pick<TransactionRow, 'type' | 'category_id'>, categories: readonly Category[]) =>
+  t.category_id && categoryKindError(t.type, t.category_id, categories) ? '' : (t.category_id ?? '')
 
 /** Local calendar day as YYYY-MM-DD (not UTC, so late-evening entries don't land on tomorrow). */
 export const todayLocal = (d = new Date()) =>

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { categoryCounts, categoryFromRow, countLine, groupCategories, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category } from './category'
+import { budgetableCategories, categoriesOfKind, categoryCounts, categoryFromRow, countLine, groupCategories, incomeCategories, kindForType, kindOf, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category } from './category'
 
 describe('categoryFromRow', () => {
   it('maps snake_case columns and keeps a null parent', () => {
-    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food' })).toEqual({ id: 'c', walletId: 'w', parentId: null, name: 'Food' })
-    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: 'p', name: 'Coffee' })).toMatchObject({ parentId: 'p' })
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense' })).toEqual({ id: 'c', walletId: 'w', parentId: null, name: 'Food', kind: 'expense' })
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: 'p', name: 'Coffee', kind: 'expense' })).toMatchObject({ parentId: 'p' })
   })
 })
 
@@ -21,7 +21,7 @@ describe('parseCategoryName', () => {
 })
 
 describe('groupCategories', () => {
-  const c = (id: string, name: string, parentId: string | null = null) => ({ id, walletId: 'w', parentId, name })
+  const c = (id: string, name: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name, kind: 'expense' })
   it('nests children under parents, each sorted by name', () => {
     const g = groupCategories([c('2', 'Food'), c('3', 'Coffee', '2'), c('1', 'Bills'), c('4', 'Groceries', '2')])
     expect(g.map((x) => x.category.name)).toEqual(['Bills', 'Food'])
@@ -30,7 +30,7 @@ describe('groupCategories', () => {
   })
 })
 
-const cat = (id: string, name: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name })
+const cat = (id: string, name: string, parentId: string | null = null, kind: Category['kind'] = 'expense'): Category => ({ id, walletId: 'w', parentId, name, kind })
 const DEFAULTS = [
   cat('food', 'Food'), cat('g', 'Groceries', 'food'), cat('r', 'Restaurants', 'food'), cat('c', 'Coffee', 'food'),
   cat('tr', 'Transportation'), cat('f', 'Fuel', 'tr'), cat('p', 'Public Transportation', 'tr'), cat('s', 'Ride Sharing', 'tr'),
@@ -75,5 +75,40 @@ describe('pendingDeleteBlock', () => {
   it('explains each case, and never promises the delete will work', () => {
     expect(PENDING_DELETE_MESSAGE.self).toBe("This category is used by a transaction that hasn't synced yet. Sync or discard the pending transaction before deleting this category.")
     expect(PENDING_DELETE_MESSAGE.subcategory).toMatch(/^A subcategory of this category is used by a transaction that hasn't synced yet\./)
+  })
+})
+
+describe('category kinds', () => {
+  const mixed: Category[] = [
+    cat('food', 'Food'), cat('coffee', 'Coffee', 'food'), cat('exOther', 'Other'),
+    cat('sal', 'Salary', null, 'income'), cat('biz', 'Business', null, 'income'), cat('inOther', 'Other', null, 'income'),
+  ]
+  it('maps the kind from the row, and a row without one is expense', () => {
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Salary', kind: 'income' }).kind).toBe('income')
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Old' } as never).kind).toBe('expense')
+    expect(kindOf({})).toBe('expense')
+  })
+  it('groupCategories is expense-only; income is a flat sorted list', () => {
+    expect(groupCategories(mixed).map((g) => g.category.name)).toEqual(['Food', 'Other'])
+    expect(incomeCategories(mixed).map((c) => c.name)).toEqual(['Business', 'Other', 'Salary'])
+  })
+  it('the same name can exist once per kind', () => {
+    expect(categoriesOfKind(mixed, 'expense').filter((c) => c.name === 'Other')).toHaveLength(1)
+    expect(categoriesOfKind(mixed, 'income').filter((c) => c.name === 'Other')).toHaveLength(1)
+  })
+  it('the expense counts ignore income categories', () => {
+    expect(categoryCounts(categoriesOfKind(mixed, 'expense'))).toEqual({ categories: 2, subcategories: 1 })
+  })
+  it('budgets may use top-level expense categories only', () => {
+    expect(budgetableCategories(mixed).map((c) => c.id)).toEqual(['food', 'exOther'])
+  })
+  it('which category kind each transaction type may use', () => {
+    expect(kindForType('expense')).toBe('expense')
+    expect(kindForType('income')).toBe('income')
+    expect(kindForType('transfer')).toBeNull()
+  })
+  it('a pending income blocks deleting its income category', () => {
+    expect(pendingDeleteBlock(mixed[3]!, mixed, new Set(['sal']))).toBe('self')
+    expect(pendingDeleteBlock(mixed[3]!, mixed, new Set(['biz']))).toBeNull()
   })
 })

@@ -2,6 +2,8 @@
 // It never saves: the user reviews the form and presses Add. Amount stays a string so parseTransaction/parseMinor remain the only parser.
 
 export interface Named { id: string; name: string }
+/** A category as the recognizer sees it. A missing kind (a snapshot saved before income categories) is an expense category. */
+export interface NamedCategory extends Named { kind?: 'expense' | 'income' }
 export interface VoiceFill {
   type: 'income' | 'expense' | 'transfer'
   amount: string // '' when no number was heard
@@ -30,7 +32,7 @@ function find(text: string, items: Named[]) {
   return best
 }
 
-export function parseVoice(spoken: string, accounts: Named[], categories: Named[]): VoiceFill {
+export function parseVoice(spoken: string, accounts: Named[], categories: NamedCategory[]): VoiceFill {
   let rest = spoken.trim()
   const type = TRANSFER.test(rest) ? 'transfer' : INCOME.test(rest) ? 'income' : 'expense'
   rest = rest.replace(TRANSFER, ' ').replace(INCOME, ' ')
@@ -51,9 +53,12 @@ export function parseVoice(spoken: string, accounts: Named[], categories: Named[
   }
   picked.sort((a, b) => spokenAt(spoken, a) - spokenAt(spoken, b))
 
+  // Expense takes an expense category, income an (optional) income category. Only categories of the matching kind are candidates.
   let categoryId = ''
-  if (type === 'expense') {
-    const hit = find(rest, categories)
+  if (type === 'expense' || type === 'income') {
+    const pool = categories.filter((c) => (c.kind === 'income' ? 'income' : 'expense') === type)
+    // "salary 20000": the income keyword is itself the name of the default Salary category, so it may name the category too.
+    const hit = find(rest, pool) ?? (type === 'income' ? find(INCOME.exec(spoken)?.[0] ?? '', pool) : null)
     if (hit) {
       categoryId = hit.item.id
       rest = rest.replace(wordRe(hit.item.name.trim()), ' ')

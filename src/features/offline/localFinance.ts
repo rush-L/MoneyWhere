@@ -73,15 +73,15 @@ export function pendingAccountUse(s: { confirmed: readonly string[] }, items: re
 }
 
 /**
- * Categories used by this wallet's pending expenses. Income and transfers carry no category and never count, even if a
- * payload had one. Same live rows as the balances (PENDING, SYNCING, FAILED; never BLOCKED or CONFLICT). This reads only
+ * Categories used by this wallet's pending expenses and incomes (an income may carry an income category). Transfers carry
+ * no category and never count, even if a payload had one. Same live rows as the balances (PENDING, SYNCING, FAILED; never BLOCKED or CONFLICT). This reads only
  * this device's outbox: a queued expense on another member's device cannot be seen from here.
  * `confirmed`: ids the server already has (none are known on the Categories page, so a send that actually succeeded
  * but is still queued counts as pending: that can only block a delete the server would refuse anyway).
  */
 export function pendingCategoryUse(s: { confirmed: readonly string[] }, items: readonly OutboxItem[], walletId: string): Set<string> {
   const ids = new Set<string>()
-  for (const t of livePendingRows(s.confirmed, items, walletId)) if (t.type === 'expense' && t.category_id) ids.add(t.category_id)
+  for (const t of livePendingRows(s.confirmed, items, walletId)) if (t.type !== 'transfer' && t.category_id) ids.add(t.category_id)
   return ids
 }
 

@@ -76,7 +76,7 @@ Expenses split between wallet members using one method per transaction: equal, e
 
 ## Wallet Archive
 
-A reversible read-only wallet state (no new transactions, hidden from the default list). Needs an archived-state design. Until then wallets are active or deleted.
+Promoted into the spec (section 5, "Wallet archive") and built (see `03-CHANGELOG.md`). Possible follow-ups, not requirements: a realtime push of the archived state to members whose app is open (today they see it on the next load), and a per-user "hide from my list" that is separate from the wallet-wide archive.
 
 ## Budget Rollover
 
@@ -94,9 +94,9 @@ Offline creation and edits for wallets, accounts, categories, budgets and member
 
 In-app notification centre and alerts for upcoming bills, credit-card due dates, loan payments and new shared-wallet transactions, alongside Push Notifications below.
 
-## Income Categories and Custom Categories
+## Custom Categories
 
-Categories are expense-only today with owner-managed defaults. Income categories and user-defined category creation need a type model.
+Income categories were promoted into the spec (section 11.1) and built (see `03-CHANGELOG.md`). What remains here: user-defined category creation beyond the owner-managed defaults (for example members proposing categories, icons or colours, or income subcategories).
 
 ## Recurring and Planned Purchases
 

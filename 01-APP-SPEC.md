@@ -170,8 +170,29 @@ Every wallet is a **Shared Log**:
 
 ## Wallet lifecycle
 
-- Wallets are active. A wallet can be created, renamed and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets and transactions for all members.
-- **Wallet Archive is Deferred** (section 25). There is no archived state, no archive column and no archive UI.
+- A wallet is **active** or **archived**. A wallet can be created, renamed, archived, unarchived and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets and transactions for all members.
+
+### Wallet archive
+
+Archiving is a reversible, **wallet-wide** read-only state for transactions. It applies to every member, not only to the owner.
+
+- **Who:** the owner only archives and unarchives. Both actions need a connection and are never queued in the offline outbox. The server records the state as `wallets.archived_at` (null means active).
+- **Blocked while archived (server-enforced):**
+  - creating, editing or deleting transactions, online or replayed from the offline outbox
+  - creating invitations and accepting them. Archiving revokes every open invitation in the same server transaction. Unarchiving does not restore them; the owner creates new ones.
+- **Still allowed while archived:**
+  - viewing everything, for all members
+  - data export (17.1)
+  - owner management of accounts, categories and budgets, and renaming
+  - removing a member, leaving, transferring ownership (the new owner may unarchive) and deleting the wallet
+  - unarchiving
+- **No financial effect:** archiving changes no transaction, balance, budget or dashboard figure. Unarchiving restores transaction writes exactly as before.
+- **Archive precondition on this device:** archiving is refused while this device's outbox holds any item for the wallet, in any status. This is the same guard that wallet delete uses. Pending changes are never discarded by archiving.
+- **Rejection:** a blocked write fails with a distinct server error. The UI shows *"This wallet is archived. The owner can unarchive it to add or change transactions."*
+- **Where archived wallets appear:**
+  - the Wallets list, in a collapsed **Archived** section below the active wallets, with an *Archived* badge
+  - export and the account-deletion plan, like any other wallet
+  - not in the Dashboard wallet selector or the voice-add wallet picker
 
 ---
 
@@ -193,10 +214,13 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
 | Transfer ownership | Yes | No |
+| Archive / unarchive wallet (section 5) | Yes | No |
 | Delete wallet | Yes | No |
 | Leave wallet | No (transfer ownership or delete the wallet first) | Yes |
 
 Members cannot modify another member's transactions unless a future permission system grants it.
+
+While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5). Every other row of the table is unchanged.
 
 ## 6.2 Invitations
 
@@ -212,6 +236,7 @@ Owner creates invite → secure random token → link shared by owner
 - A user who is already a member accepting a valid link is a harmless no-op that does not consume the token.
 - Invite creation and acceptance attempts are **rate limited**.
 - All invitation logic is server-enforced.
+- An archived wallet cannot be invited to or joined; archiving revokes its open invitations (section 5).
 
 ## 6.3 Removing and leaving
 
@@ -315,7 +340,7 @@ Transaction fields:
 ```text
 Type
 Amount
-Category                  (required for expense; income and transfers have none)
+Category                  (required for expense; optional for income; transfers have none)
 Account                   (a transfer also has a destination account)
 Date
 Note
@@ -352,7 +377,7 @@ These are independent fields.
 
 Search and filtering operate over the wallet's **already-loaded** transactions, so they work offline and include pending offline rows.
 
-- **Search** (case-insensitive substring): note, account name, category name (including its parent category), payer/member name, transaction type.
+- **Search** (case-insensitive substring): note, account name, category name (expense or income, including its parent category), payer/member name, transaction type.
 - **Filters:** date (single day or range), category, payer/member, account, transaction type.
 - Different filters combine with **AND**. Multiple values selected within one filter combine with **OR**. Search combines with filters by AND.
 - A transfer matches an account filter on either its source or its destination account.
@@ -414,7 +439,30 @@ Examples:
 - Shopping
 - Hobbies
 
-Categories are expense-only. **Income categories** and **custom categories beyond the owner-managed defaults** are not required now (section 25).
+## 11.1 Category kinds
+
+Every category has a **kind**: `expense` or `income`. The kind is set at creation and can never change.
+
+- **Expense categories** are two levels (category → subcategory), as listed above.
+- **Income categories** are **flat**: top level only, no subcategories.
+- **Default income categories**, seeded into every new wallet and every existing wallet: Salary, Business, Freelance, Gifts, Interest, Other.
+- Names are unique within a wallet **per kind** (case-insensitive): an expense "Other" and an income "Other" may both exist. Pickers and filters show the kind wherever both could appear.
+- Owners manage categories of both kinds; members can view them (section 6.1). A category that transactions or budgets use cannot be deleted. The same rule already applies to expense categories.
+
+The server enforces category use, not only the UI:
+
+| Transaction type | Category |
+|---|---|
+| Expense | Required; must be an **expense** category of the same wallet |
+| Income | Optional; if set, must be an **income** category of the same wallet |
+| Transfer | None |
+
+- Existing income transactions without a category stay valid. Nothing is backfilled.
+- Changing a transaction's type in the form clears its category.
+- A queued offline transaction that breaks these rules is rejected when it syncs. It is shown as failed and is never changed or dropped silently (section 14).
+- Income categories do not affect any balance, budget or Dashboard figure. Monthly Income stays the sum of all income in the month (section 13).
+
+**Custom categories beyond the owner-managed defaults** are not required now (section 25).
 
 ---
 
@@ -434,6 +482,8 @@ Budgets support:
 - Category
 - Wallet
 - Monthly limit, which must be **greater than zero**
+
+A budget uses a top-level **expense** category. Income categories cannot have budgets.
 
 **Rollover is Deferred** (section 25): budgets do not carry over between months.
 
@@ -459,7 +509,7 @@ If a user wants to move money between budgets, they must explicitly do so.
 
 # 13. Dashboard
 
-The dashboard provides a simple financial overview for the **selected wallet and month**.
+The dashboard provides a simple financial overview for the **selected wallet and month**. Only active wallets can be selected. Archived wallets are left out of the selector (section 5). If every wallet is archived, the dashboard shows an empty state that points to the Wallets list.
 
 Display:
 
@@ -504,6 +554,8 @@ Synced
 ```
 
 Transactions must not be silently lost.
+
+**Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
 The UI should communicate sync status.
 
@@ -569,7 +621,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to with their role; memberships (member id, display name, role); accounts, categories, budgets and all transactions of those wallets; computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets and all transactions of those wallets; computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -586,6 +638,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
 | Profile and avatar data | Deleted. |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
+| Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
 | Shared wallets afterwards | Always have exactly one owner; a deletion that would leave a shared wallet without an owner is refused. |
 
 Deleting the authentication identity is a privileged server-side operation. It must re-verify the caller and re-check the blockers on the server rather than trust the client.
@@ -799,7 +852,6 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
-| Wallet Archive | No archived state, column or UI |
 | Budget rollover | Budgets do not carry over |
 | Net Worth | Needs credit-card/loan semantics |
 | Credit-card / loan special semantics | Account types exist without special behavior |
@@ -810,5 +862,5 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Events | |
 | Recurring and planned purchases | |
 | Offline writes for non-transaction data | Offline writes are transactions only |
-| Income categories and custom categories | Expense-only default categories |
+| Custom categories | Owner-managed categories only (income categories: section 11.1) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

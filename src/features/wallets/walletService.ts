@@ -15,7 +15,7 @@ export function createWalletService(client: SupabaseClient) {
     async list(userId: string): Promise<Wallet[]> {
       const { data, error } = await client
         .from('wallets')
-        .select('id, name, currency, mode, created_at, wallet_members!inner(role)')
+        .select('id, name, currency, mode, created_at, archived_at, wallet_members!inner(role)')
         .eq('wallet_members.user_id', userId)
         .order('created_at', { ascending: true })
         .returns<WalletRow[]>()
@@ -32,6 +32,16 @@ export function createWalletService(client: SupabaseClient) {
       const { data, error } = await client.from('wallets').update({ name }).eq('id', walletId).select('id')
       if (error) fail('Could not rename the wallet. Please try again.', error)
       if (data.length === 0) fail('Could not rename the wallet. Only the wallet owner can rename it.', 'no rows updated')
+    },
+    /** Owner only, enforced by the RPC. Needs a connection; never queued. Revokes the wallet's open invitations on the server. Idempotent. */
+    async archive(walletId: string): Promise<void> {
+      const { error } = await client.rpc('archive_wallet', { p_wallet_id: walletId })
+      if (error) fail(error.code === '42501' ? 'Only the wallet owner can archive it.' : 'Could not archive the wallet. Nothing was changed. Please try again.', error)
+    },
+    /** Owner only, enforced by the RPC. Restores transaction writes; revoked invitations are not restored. Idempotent. */
+    async unarchive(walletId: string): Promise<void> {
+      const { error } = await client.rpc('unarchive_wallet', { p_wallet_id: walletId })
+      if (error) fail(error.code === '42501' ? 'Only the wallet owner can unarchive it.' : 'Could not unarchive the wallet. Nothing was changed. Please try again.', error)
     },
     /**
      * Owner only, enforced by RLS. Cascades to accounts, categories, budgets, transactions and memberships, for every member.

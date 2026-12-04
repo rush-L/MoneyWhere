@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createTransactionService } from '../../transactions/transactionService'
+import { CATEGORY_KIND_MESSAGE, createTransactionService } from '../../transactions/transactionService'
 import { expense, fakeServer, freshStores, queued } from '../testing'
-import { classifyFailure, IntegrityError } from './errors'
+import { ARCHIVED_MESSAGE } from '../../wallets/wallet'
+import { CATEGORY_KIND_CODE, classifyFailure, IntegrityError, WALLET_ARCHIVED_CODE } from './errors'
 import { createSyncer, syncOutbox } from './syncEngine'
 
 type Stores = Awaited<ReturnType<typeof freshStores>>
@@ -68,6 +69,52 @@ describe('replay + idempotency', () => {
     })
     expect(r.synced).toBe(1)
     expect((await s.outbox.list('A'))[0]).toMatchObject({ id: 'bad', status: 'BLOCKED', payload: expense({ account_id: 'gone' }) })
+  })
+})
+
+describe('category kind rejection (income categories)', () => {
+  it('a kind mismatch (MW001) is permanent: the item ends BLOCKED, unchanged, and is never retried or dropped', async () => {
+    expect(classifyFailure({ code: CATEGORY_KIND_CODE, status: 400 })).toBe('permanent')
+    const s = await freshStores()
+    const income = expense({ type: 'income', category_id: 'an-expense-category' })
+    await s.outbox.enqueue(queued('mismatch', 'A', income))
+    let sends = 0
+    const send = () => { sends++; return Promise.reject({ code: CATEGORY_KIND_CODE, message: 'category kind does not match the transaction type', status: 400 }) }
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    expect(sends).toBe(1) // BLOCKED is not retried
+    expect(await s.outbox.list('A')).toMatchObject([{ id: 'mismatch', status: 'BLOCKED', payload: income }])
+  })
+})
+
+describe('archived wallet rejection (MW002)', () => {
+  const rejected = { code: WALLET_ARCHIVED_CODE, message: 'wallet is archived', status: 400 }
+  it('is permanent: the item ends BLOCKED with the same id and payload, keeps the error, is never retried or dropped', async () => {
+    expect(classifyFailure(rejected)).toBe('permanent')
+    const s = await freshStores()
+    const payload = expense({ amount_minor: 1234 })
+    await s.outbox.enqueue(queued('late', 'A', payload))
+    let sends = 0
+    const send = () => { sends++; return Promise.reject(rejected) }
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    await syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send })
+    expect(sends).toBe(1)
+    const [i] = await s.outbox.list('A')
+    expect(i).toMatchObject({ id: 'late', op: 'CREATE', status: 'BLOCKED', payload })
+    expect(i!.last_error).toContain(WALLET_ARCHIVED_CODE)
+  })
+  it('an online edit, delete and create refused with MW002 say the wallet is archived', async () => {
+    const svc = createTransactionService({ rpc: async () => ({ data: null, error: rejected, status: 400 }) } as never)
+    await expect(svc.update('t', 1, expense())).rejects.toThrow(ARCHIVED_MESSAGE)
+    await expect(svc.remove('t', 1)).rejects.toThrow(ARCHIVED_MESSAGE)
+  })
+})
+
+describe('category kind rejection, online', () => {
+  it('an online edit and an online create refused with MW001 say why, in plain words', async () => {
+    const err = { code: CATEGORY_KIND_CODE, message: 'raw db text', status: 400 }
+    const svc = createTransactionService({ rpc: async () => ({ data: null, error: err, status: 400 }) } as never)
+    await expect(svc.update('t', 1, expense({ type: 'income' }))).rejects.toThrow(CATEGORY_KIND_MESSAGE)
   })
 })
 

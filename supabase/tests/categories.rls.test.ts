@@ -69,7 +69,7 @@ describe('default categories', () => {
   it('a new wallet gets exactly the starter set, under the right parents', async () => {
     const rows = (
       await db.query<{ name: string; parent: string | null }>(
-        `select c.name, p.name as parent from public.categories c left join public.categories p on p.id = c.parent_id where c.wallet_id = $1`,
+        `select c.name, p.name as parent from public.categories c left join public.categories p on p.id = c.parent_id where c.wallet_id = $1 and c.kind = 'expense'`,
         [WA],
       )
     ).rows
@@ -77,10 +77,10 @@ describe('default categories', () => {
     for (const [parent, kids] of Object.entries(DEFAULTS)) {
       expect(rows.filter((r) => r.parent === parent).map((r) => r.name).sort()).toEqual([...kids].sort())
     }
-    expect(rows.length).toBe(17)
+    expect(rows.length).toBe(17) // expense set; the income defaults are covered in income_categories.rls.test.ts
   })
   it('each wallet gets its own copy', async () => {
-    expect((await names(C, WC)).length).toBe(17)
+    expect((await names(C, WC)).length).toBe(23)
   })
   it('clients cannot call the seed function', async () => {
     await expect(as(A, () => db.query(`select public.seed_default_categories($1)`, [WA]))).rejects.toThrow(/permission denied/)
@@ -108,7 +108,7 @@ describe('categories RLS', () => {
     expect((await as(C, () => db.query(`update public.categories set name = 'x' where wallet_id = $1`, [WA]))).affectedRows).toBe(0)
     expect((await as(C, () => db.query(`delete from public.categories where wallet_id = $1`, [WA]))).affectedRows).toBe(0)
     expect(await names(A, WC)).toEqual([])
-    expect((await names(A, WA)).length).toBeGreaterThanOrEqual(17)
+    expect((await names(A, WA)).length).toBeGreaterThanOrEqual(23)
   })
   it('anon can neither read nor create', async () => {
     await expect(as(null, () => db.query(`select * from public.categories`))).rejects.toThrow(/permission denied/)

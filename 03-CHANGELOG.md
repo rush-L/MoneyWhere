@@ -2,6 +2,90 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Wallet archive (2026-12-05)
+
+Spec section 5 "Wallet archive" (promoted from the roadmap), with 6.1, 6.2, 13, 14, 17.1 and 17.2. A wallet-wide, owner-only, reversible read-only state for transactions. New migration `20261029000000_wallet_archive.sql`. No balance, budget or Dashboard figure changes.
+
+- **Behavior:**
+  - The owner archives or unarchives from an **Archive wallet** card in the Members tab. Both need a connection. Archiving is also refused while this device's outbox holds any item for that wallet; it reuses `hasPendingForWallet`, the wallet-delete guard.
+  - The confirmation dialog says transactions become read-only for everyone, open invite links are revoked, nothing is deleted, and the wallet can be unarchived.
+  - While archived, every member sees an *Archived* notice. Add, edit, delete and voice-add are hidden, and so is *Create invite link*.
+  - Accounts, categories, budgets, rename, revoking invites, removing a member, leaving, ownership transfer, wallet delete and export all still work.
+  - The Wallets list shows archived wallets in a collapsed **Archived (n)** section with an *Archived* badge.
+  - The Dashboard selector and the voice-add picker offer active wallets only. If every wallet is archived, the Dashboard shows an empty state pointing to Wallets.
+  - The JSON export adds `archived` and `archived_at` per wallet. These are additive fields, so `schema_version` stays 1.
+- **Server rules:** `wallets.archived_at` has no column grant. It changes only through `archive_wallet` / `unarchive_wallet`, which are `security definer`, owner only and idempotent. Archiving revokes every open invitation in the same transaction. While archived, the following raise SQLSTATE `MW002` ("wallet is archived"):
+  - a transaction INSERT or UPDATE, through a `BEFORE` trigger, so direct insert and every update path are covered
+  - `apply_transaction_mutation` UPDATE and DELETE, through an explicit check after the idempotency lookup, so no ledger row is written
+  - `create_wallet_invitation`
+
+  `accept_wallet_invitation` returns the generic invalid-link result and does not consume the token. DELETE is not guarded by a trigger, so the wallet-delete cascade keeps working.
+- **Edge cases handled:**
+  - A replayed INSERT whose id already exists passes the guard. It ends in the existing duplicate handling, not BLOCKED.
+  - The anonymizing update inside `delete_my_account` is exempt, using the same proof as D9's payer rule.
+  - Guarded writes take the wallet row `FOR SHARE`, so a concurrent archive either waits for them or is seen by them.
+  - Archive locks open invitations before the wallet, the same order as `accept_wallet_invitation`.
+- **Offline:** the client classes `MW002` as a permanent failure. A queued item the server refuses ends **BLOCKED** with its id and payload unchanged. It is never retried, dropped or rewritten, and it shows the archived-wallet message. An online save refused with it shows the same message.
+- **Code:**
+  - `wallets/wallet.ts`: `isArchived`, `activeWallets`, `splitByArchive`, `ARCHIVED_MESSAGE` and the archive guard. Snapshots cached before this release have no `archived_at` and read as active.
+  - `walletService.ts`: `archive` and `unarchive`.
+  - New `ArchiveWalletSection.tsx`.
+  - `WalletsPage.tsx`, `MembersPanel.tsx`, `TransactionsPage.tsx`, `dashboard/dashboard.ts`, `DashboardPage.tsx`, `export/dataExport.ts`, `offline/sync/errors.ts`, `offline/syncLabels.ts`, `transactionService.ts`.
+- **Verified:**
+  - New `supabase/tests/wallet_archive.rls.test.ts` (26 tests on PGlite with the real migrations):
+    - owner allowed; denied for a member, a non-member, a removed member, a member who left, the owner of another wallet, and anon
+    - no direct write to `archived_at`
+    - every blocked write, for owner and member
+    - accept of an old or planted token
+    - no figure changed by archiving, compared with `account_summaries`
+    - every still-allowed action, including transfer then unarchive by the new owner, the wallet-delete cascade, and `delete_my_account` with archived wallets
+    - another wallet unaffected
+    - unarchive restores writes, with no ledger row left by a rejection
+  - `account_deletion.rls.test.ts` was updated for the second reader of `app.account_deletion`.
+  - Unit tests: wallet, walletService, dashboard, dataExport, sync and syncLabels.
+  - `npm test` 819 pass (50 files); typecheck, lint and build clean.
+- **DEV (2026-12-05):** migration applied to the approved DEV project only. The guard passed, the dry run listed only this file, and it was pushed with the owner's explicit OK. Browser check against DEV in the T3 preview: Vite dev server, a test account signed in without the password entering the chat, and a throwaway wallet with made-up amounts, deleted afterwards. Results:
+  - Archive and unarchive work from the Members card.
+  - The archived notice shows, and add, edit, delete and the FAB are hidden.
+  - With the signed-in client, the server returned `MW002` for insert, update, delete and invite creation, and `42501` for a direct `archived_at` write. Rename still worked.
+  - After unarchive, insert and delete succeeded again.
+  - An open invite was revoked by archive.
+  - The Archived section starts collapsed with a 44px summary.
+  - The Dashboard left out the archived wallet.
+  - Wallets list (Archived open), archived Transactions, archived Members and Dashboard at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no horizontal overflow, no element past the viewport, no control under 44px. The archive dialog was measured at 320 px only.
+  - The check found one bug: the Members panel kept showing the revoked invite and the one-time link until reload. Fixed, and re-checked in the browser.
+- **Not verified:**
+  - A BLOCKED `MW002` outbox item in a real browser, from a second device syncing after an archive. Reason: unit and sync tests only; offline and a second device were not simulated.
+  - The member (non-owner) view of an archived wallet, and the voice-add launch path. Reason: not exercised by the check.
+  - Real concurrency between archive and simultaneous writes. Reason: PGlite is single-session; this is reasoned, not tested.
+  - React component tests for the new UI. Reason: none exist in the repo's pattern; logic is covered by pure tests.
+  - Physical devices, Safari, Firefox, notched safe areas. Reason: preview browser only.
+  - Production. Reason: not pushed or deployed.
+
+## Income categories (2026-12-05)
+
+Spec section 11.1 (promoted from the roadmap). Categories get an immutable `kind` (expense or income); income may carry an optional income category. New migration `20261028000000_income_categories.sql`; Monthly Income, balances, budgets and the Dashboard are unchanged.
+
+- **Behavior:** the Categories page has **Expense** and **Income** sections; the owner adds, renames and deletes income categories (flat: no subcategories, no budgets), members view them. Six defaults (Salary, Business, Freelance, Gifts, Interest, Other) are seeded into every new and every existing wallet. Names are unique per wallet and kind, so an expense "Other" and an income "Other" can coexist. The transaction form offers an optional income category on income (changing the type clears the category; the recent-category chips and voice entry cover income too). The list and detail show it, search matches its name, and the category filter lists income categories, labelled by kind when both kinds exist. The budget picker offers top-level expense categories only. The JSON export lists each category's `kind` (an additive field, so `schema_version` stays 1 as for earlier additions).
+- **Server rules (trigger, so every write path is covered: direct insert and `apply_transaction_mutation`, online and offline replay):** an expense needs an expense category of its wallet; an income may have none or an income category of its wallet; a transfer none. A violation raises SQLSTATE `MW001` (message "category kind does not match the transaction type"). The client maps it to a plain message online; a queued item the server refuses with it is classified permanent, so it ends BLOCKED with its payload unchanged, never retried, never dropped. Income categories cannot have a parent or be a parent; a budget cannot use one; `kind` is in the insert grant and not in the update grant.
+- **Existing data:** no backfill and no change to any transaction. The category rule runs only on insert, and on an update that changes `category_id` or `type`, so an old income row that already points at an expense category stays valid, can still be edited (amount, note) and the migration cannot fail on it. If its category or type is changed, the new value is checked. The edit form opens such a row with the category shown as none. The column default `expense` keeps a stale cached app (which sends no kind) creating expense categories. `create_wallet` is unchanged: it already calls `seed_default_categories`, which now also seeds the income set via the internal `seed_income_categories` (idempotent, not callable by clients).
+- **Offline:** the outbox payload already carried `category_id`; a pending income now counts as a use of its income category, so deleting that category is blocked on this device until it syncs. Snapshots saved before this release have no `kind` and read as expense.
+- **Code:** `categories/category.ts` (kind helpers, grouping, budgetable list), `transactions/transaction.ts` (`categoryAfterTypeChange`, `categoryKindError`, `editableCategoryId`), `transactionFilter.ts` (`categoryFilterOptions`), `voiceEntry.ts`, `CategoriesPage.tsx`, `BudgetsPage.tsx`, `TransactionsPage.tsx`, error classification in `offline/sync/errors.ts`.
+- **Verified:** new `supabase/tests/income_categories.rls.test.ts` (28 tests on PGlite with the real migrations: seed for new and pre-existing wallets, owner/member/non-member/former member, kind immutable, per-kind names, flat income, every category/type combination on insert and through the mutation RPC, cross-wallet category, transfer with a category, budget on an income category, delete of an income category in use, legacy row untouched and editable) plus extended unit tests. `npm test` 782 pass (49 files); typecheck, lint and build clean.
+- **DEV (2026-12-05):** migration applied to the approved DEV project only (guard passed; dry run listed only this file; pushed with the owner's explicit `--yes`). Browser check against DEV in the T3 preview (Vite dev server, a throwaway test account signed in without the password entering the chat, a temporary wallet with made-up amounts, deleted afterwards):
+  - the new wallet got the six income defaults;
+  - switching Expense → Income cleared a chosen category, and the income picker lists only income categories, labelled "Category (optional)" and "Received by";
+  - income with and without a category, and an expense, saved and synced;
+  - the list shows the income category, search "salary" and the "Income · Salary" filter each return only that row;
+  - the budget picker lists only top-level expense categories;
+  - Dashboard Monthly Income counts both income rows.
+  - Categories, Transactions, Transactions with Filters open, and the add dialog with Income selected, at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no horizontal overflow, no element past the viewport, no control under 44px. The Budgets add dialog was measured explicitly only at 320 px; at the other widths the Budgets page itself was measured.
+- **Not verified:**
+  - Offline entry of an income with a category, and a BLOCKED `MW001` item in a real browser. Reason: unit tests only; going offline was not simulated in the preview.
+  - A member (non-owner) view, edit and delete states, a legacy income row pointing at an expense category. Reason: not exercised by the check.
+  - Physical devices, Safari, Firefox, notched safe areas. Reason: preview browser only.
+  - Production. Reason: not pushed or deployed.
+
 ## Sign-out clears cached snapshots (2026-12-04)
 
 Resolves the follow-up "cached snapshots are not cleared on ordinary sign-out" (D9, and the Phase 9 note "clear it if that is not acceptable"). Decision by the owner: clear the cache, keep the outbox. Client-only: no migration, RPC, RLS or dependency change.

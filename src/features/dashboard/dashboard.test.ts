@@ -9,7 +9,7 @@ import { attentionAlerts, buildDashboard, pickWallet } from './dashboard'
 import { createDashboardService } from './dashboardService'
 
 const M = '2026-10-01'
-const cat = (id: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name: id })
+const cat = (id: string, parentId: string | null = null): Category => ({ id, walletId: 'w', parentId, name: id, kind: 'expense' })
 const cats = [cat('food'), cat('groceries', 'food'), cat('coffee', 'food'), cat('transport'), cat('bills')]
 const bud = (categoryId: string, amountMinor: number): Budget => ({ id: categoryId, walletId: 'w', categoryId, month: M, amountMinor })
 let n = 0
@@ -152,6 +152,12 @@ describe('current month and wallet selection', () => {
     expect(pickWallet(ws, 'gone')?.id).toBe('a')
     expect(pickWallet(ws, null)?.id).toBe('a')
     expect(pickWallet([], 'a')).toBeNull()
+  })
+  it('never picks an archived wallet: a saved archived id falls back to the first active; all archived gives null', () => {
+    const arch = (id: string) => ({ id, archivedAt: '2026-10-01T00:00:00Z' }) as Wallet
+    expect(pickWallet([arch('a'), wallet('b'), wallet('c')], 'a')?.id).toBe('b')
+    expect(pickWallet([wallet('a'), arch('b')], 'b')?.id).toBe('a')
+    expect(pickWallet([arch('a'), arch('b')], 'a')).toBeNull()
   })
 })
 
