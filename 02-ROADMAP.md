@@ -76,7 +76,7 @@ Expenses split between wallet members using one method per transaction: equal, e
 
 ## Wallet Archive
 
-A reversible read-only wallet state (no new transactions, hidden from the default list). Needs an archived-state design. Until then wallets are active or deleted.
+Promoted into the spec (section 5, "Wallet archive") and built (see `03-CHANGELOG.md`). Possible follow-ups, not requirements: a realtime push of the archived state to members whose app is open (today they see it on the next load), and a per-user "hide from my list" that is separate from the wallet-wide archive.
 
 ## Budget Rollover
 
