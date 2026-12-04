@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, IntegrityError, WALLET_ARCHIVED_CODE, type SendFailure } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, IntegrityError, OCCURRENCE_KEY, OccurrenceTakenError, WALLET_ARCHIVED_CODE, type SendFailure } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
-import { TRANSACTION_COLUMNS, type NewTransaction, type TransactionRow } from './transaction'
+import { TRANSACTION_COLUMNS, withoutLink, type NewTransaction, type TransactionRow } from './transaction'
 
 /** Message is always safe to show to the user. */
 export class TransactionError extends Error {}
@@ -51,11 +51,15 @@ export function createTransactionService(client: SupabaseClient) {
      * Idempotent insert under a client UUID (the same one used locally and in the outbox). created_by,
      * paid_by_user_id and wallet_id are not sent: the database sets them. Throws the raw failure for the sync
      * engine to classify. A duplicate id (23505) means an earlier attempt may have committed: it counts as
-     * success only if the row is visible to us and was created by `userId`; otherwise IntegrityError.
+     * success only if the row is visible to us and was created by `userId`; otherwise IntegrityError. A 23505 on the
+     * (recurring rule, occurrence) key instead means ANOTHER transaction already confirmed that occurrence (spec 9.3):
+     * OccurrenceTakenError, which the sync engine turns into BLOCKED. The id's own key is checked first by the database,
+     * so a same-id replay is never mistaken for it.
      */
     async send(id: string, userId: string, t: NewTransaction): Promise<void> {
       const { error, status } = await client.from('transactions').insert({ id, ...t })
       if (!error) return
+      if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(OCCURRENCE_KEY)) throw new OccurrenceTakenError()
       if (error.code !== '23505') throw { code: error.code, message: error.message, status } satisfies SendFailure
       const { data, error: e2, status: s2 } = await client.from('transactions').select('id, created_by').eq('id', id).maybeSingle()
       if (e2) throw { code: e2.code, message: e2.message, status: s2 } satisfies SendFailure
@@ -81,7 +85,7 @@ export function createTransactionService(client: SupabaseClient) {
      */
     async mutate(m: { mutationId: string; op: 'UPDATE' | 'DELETE'; id: string; expectedVersion: number | null; payload: NewTransaction | null; ownOnly: boolean }): Promise<MutationOutcome> {
       const { data, error, status } = await client.rpc('apply_transaction_mutation', {
-        p_mutation_id: m.mutationId, p_op: m.op, p_transaction_id: m.id, p_expected_version: m.expectedVersion, p_payload: m.payload, p_own_only: m.ownOnly,
+        p_mutation_id: m.mutationId, p_op: m.op, p_transaction_id: m.id, p_expected_version: m.expectedVersion, p_payload: m.payload && withoutLink(m.payload), p_own_only: m.ownOnly,
       })
       if (error) throw { code: error.code, message: error.message, status } satisfies SendFailure
       return data as MutationOutcome

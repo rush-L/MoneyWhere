@@ -23,13 +23,17 @@ export const queued = (id: string, user_id: string, payload = expense(), wallet_
  */
 export function fakeServer(me: () => string, opts: { down?: () => boolean; loseResponse?: () => boolean; visible?: (id: string, createdBy: string) => boolean } = {}) {
   const rows = new Map<string, string>()
+  const occurrences = new Map<string, string>() // "rule|date" -> transaction id (the unique key on (recurring_rule_id, occurrence_date))
   const sent: string[] = []
   const offline = { error: { message: 'TypeError: Failed to fetch' }, status: 0 }
   const client = {
     from: () => ({
-      insert: async (row: { id: string }) => {
+      insert: async (row: { id: string; recurring_rule_id?: string | null; occurrence_date?: string | null }) => {
         if (opts.down?.()) return offline
         if (rows.has(row.id)) return { error: { code: '23505', message: 'duplicate key' }, status: 409 }
+        const occ = row.recurring_rule_id ? `${row.recurring_rule_id}|${row.occurrence_date}` : null
+        if (occ && occurrences.has(occ)) return { error: { code: '23505', message: 'duplicate key value violates unique constraint "transactions_recurring_occurrence_key"' }, status: 409 }
+        if (occ) occurrences.set(occ, row.id)
         rows.set(row.id, me()) // created_by = session user, never client-supplied
         sent.push(row.id)
         if (opts.loseResponse?.()) return offline
@@ -46,5 +50,5 @@ export function fakeServer(me: () => string, opts: { down?: () => boolean; loseR
       }),
     }),
   } as unknown as SupabaseClient
-  return { rows, sent, client }
+  return { rows, occurrences, sent, client }
 }

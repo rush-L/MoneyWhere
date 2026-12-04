@@ -1,4 +1,4 @@
-import type { NewTransaction, TransactionRow } from '../../transactions/transaction'
+import { withoutLink, type NewTransaction, type TransactionRow } from '../../transactions/transaction'
 import { OUTBOX, committed, request } from '../db/idb'
 
 /**
@@ -143,7 +143,11 @@ export function createOutbox(db: IDBDatabase) {
         tx.abort()
         await committed(tx).catch(() => {})
         throw busy(cur!)
-      } else os.put({ ...cur, payload: a.payload })
+      } else {
+        // Folding an edit into an unsent CREATE must not lose its recurring link (spec 9.3): the link is set once, at creation.
+        const link = cur.op === 'CREATE' && cur.payload?.recurring_rule_id ? { recurring_rule_id: cur.payload.recurring_rule_id, occurrence_date: cur.payload.occurrence_date ?? null } : {}
+        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link } })
+      }
       await committed(tx)
       notify()
     },

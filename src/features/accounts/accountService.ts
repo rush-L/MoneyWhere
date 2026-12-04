@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createRecurringService } from '../recurring/recurringService'
 import { accountFromSummary, accountUpdatePatch, type Account, type AccountSummaryRow, type NewAccount } from './account'
 
 /** Message is always safe to show to the user. */
@@ -37,7 +38,11 @@ export function createAccountService(client: SupabaseClient) {
     },
     async remove(a: Account): Promise<void> {
       const { data, error } = await client.from('accounts').delete().eq('id', a.id).select('id')
-      if (error) fail('Could not delete the account. Please try again.', error)
+      if (error) {
+        // 23503: a recurring rule still uses it. Name the rule (spec 9.3); any other failure keeps the generic message.
+        const named = error.code === '23503' ? await createRecurringService(client).inUseMessage('account', a.id) : null
+        fail(named ?? 'Could not delete the account. Please try again.', error)
+      }
       if (data.length === 0) fail('Could not delete the account. It may have transactions, or you are not the wallet owner.', 'no rows deleted')
     },
   }
