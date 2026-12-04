@@ -55,7 +55,7 @@ export const occurrenceKey = (ruleId: string, date: string) => `${ruleId}|${date
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 
 const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
-const daysInMonth = (y: number, m: number) => (m === 2 ? (isLeap(y) ? 29 : 28) : [4, 6, 9, 11].includes(m) ? 30 : 31)
+export const daysInMonth = (y: number, m: number) => (m === 2 ? (isLeap(y) ? 29 : 28) : [4, 6, 9, 11].includes(m) ? 30 : 31)
 
 /** True for a real calendar day in the 4-digit-year range. */
 export function isCalendarDate(s: string): boolean {
@@ -174,4 +174,23 @@ export function classifyOccurrences(
   due.sort(order)
   upcoming.sort(order)
   return { due, upcoming, earlier, earlierTotal }
+}
+
+/** Whole days from `from` to `to` (negative when `to` is earlier). */
+export function daysBetween(from: string, to: string): number {
+  const [fy, fm, fd] = parts(from)
+  const [ty, tm, td] = parts(to)
+  return toDayNumber(ty, tm, td) - toDayNumber(fy, fm, fd)
+}
+
+/** Last calendar day of a month given as "YYYY-MM-01" (or any day of it). */
+export function monthEndDate(month: string): string {
+  const [y, m] = parts(`${month.slice(0, 7)}-01`)
+  return fmt(y, m, daysInMonth(y, m))
+}
+
+/** The day of month `day` (1 to 31) in the month of `anchor`; 29 to 31 fall on the month's last day, as for a monthly rule. */
+export function dayInMonthOf(anchor: string, day: number): string {
+  const [y, m] = parts(anchor)
+  return fmt(y, m, Math.min(day, daysInMonth(y, m)))
 }
