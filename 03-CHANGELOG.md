@@ -12,7 +12,19 @@ Spec section 11.1 (promoted from the roadmap). Categories get an immutable `kind
 - **Offline:** the outbox payload already carried `category_id`; a pending income now counts as a use of its income category, so deleting that category is blocked on this device until it syncs. Snapshots saved before this release have no `kind` and read as expense.
 - **Code:** `categories/category.ts` (kind helpers, grouping, budgetable list), `transactions/transaction.ts` (`categoryAfterTypeChange`, `categoryKindError`, `editableCategoryId`), `transactionFilter.ts` (`categoryFilterOptions`), `voiceEntry.ts`, `CategoriesPage.tsx`, `BudgetsPage.tsx`, `TransactionsPage.tsx`, error classification in `offline/sync/errors.ts`.
 - **Verified:** new `supabase/tests/income_categories.rls.test.ts` (28 tests on PGlite with the real migrations: seed for new and pre-existing wallets, owner/member/non-member/former member, kind immutable, per-kind names, flat income, every category/type combination on insert and through the mutation RPC, cross-wallet category, transfer with a category, budget on an income category, delete of an income category in use, legacy row untouched and editable) plus extended unit tests. `npm test` 782 pass (49 files); typecheck, lint and build clean.
-- **Not verified:** the migration on the hosted DEV project. Reason: the Supabase CLI refused to push without a human confirmation (`--yes`), because it labels that project "production"; it was not forced. The screens in a browser at 320 to 1440 px (overflow, 44px tap targets). Reason: it needs the migration on DEV plus a confirmed throwaway user, and `playwright-core` is not installed (no new dependencies).
+- **DEV (2026-12-05):** migration applied to the approved DEV project only (guard passed; dry run listed only this file; pushed with the owner's explicit `--yes`). Browser check against DEV in the T3 preview (Vite dev server, a throwaway test account signed in without the password entering the chat, a temporary wallet with made-up amounts, deleted afterwards):
+  - the new wallet got the six income defaults;
+  - switching Expense → Income cleared a chosen category, and the income picker lists only income categories, labelled "Category (optional)" and "Received by";
+  - income with and without a category, and an expense, saved and synced;
+  - the list shows the income category, search "salary" and the "Income · Salary" filter each return only that row;
+  - the budget picker lists only top-level expense categories;
+  - Dashboard Monthly Income counts both income rows.
+  - Categories, Transactions, Transactions with Filters open, and the add dialog with Income selected, at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no horizontal overflow, no element past the viewport, no control under 44px. The Budgets add dialog was measured explicitly only at 320 px; at the other widths the Budgets page itself was measured.
+- **Not verified:**
+  - Offline entry of an income with a category, and a BLOCKED `MW001` item in a real browser. Reason: unit tests only; going offline was not simulated in the preview.
+  - A member (non-owner) view, edit and delete states, a legacy income row pointing at an expense category. Reason: not exercised by the check.
+  - Physical devices, Safari, Firefox, notched safe areas. Reason: preview browser only.
+  - Production. Reason: not pushed or deployed.
 
 ## Sign-out clears cached snapshots (2026-12-04)
 
