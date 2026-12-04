@@ -4,6 +4,8 @@ import { ARCHIVED_MESSAGE, DEFAULT_CURRENCY, isArchived, parseWalletName, splitB
 import { AccountsPage } from '../accounts/AccountsPage'
 import { BudgetsPage } from '../budgets/BudgetsPage'
 import { CategoriesPage } from '../categories/CategoriesPage'
+import { RecurringPage } from '../recurring/RecurringPage'
+import type { ConfirmPrefill } from '../recurring/recurring'
 import { TransactionsPage } from '../transactions/TransactionsPage'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
@@ -25,10 +27,11 @@ const SECTIONS = [
   ['accounts', 'Accounts'],
   ['categories', 'Categories'],
   ['budgets', 'Budgets'],
+  ['recurring', 'Recurring'],
   ['members', 'Members'],
 ] as const
 
-export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { userId: string; quickAdd?: Wallet | null; onQuickAddHandled?: () => void }) {
+export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAddHandled }: { userId: string; quickAdd?: Wallet | null; confirm?: ConfirmPrefill | null; onQuickAddHandled?: () => void }) {
   const service = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -40,7 +43,7 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
   const [renameName, setRenameName] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'members' } | null>(() => (quickAdd ? { wallet: quickAdd, page: 'transactions' } : null)) // Dashboard "+ Add transaction": straight to that wallet's Transactions
+  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'recurring' | 'members' } | null>(() => (quickAdd ? { wallet: quickAdd, page: 'transactions' } : null)) // Dashboard "+ Add transaction": straight to that wallet's Transactions
 
   const load = useCallback(
     (initial = false) => {
@@ -113,8 +116,9 @@ export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { us
     // Presentation only: exactly one section is mounted at a time, so switching tabs remounts and reloads it like before.
     const { wallet } = selected
     const section =
-      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} onQuickAddHandled={onQuickAddHandled} />
+      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} confirm={confirm} onQuickAddHandled={onQuickAddHandled} />
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} />
+      : selected.page === 'recurring' ? <RecurringPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />
       : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} onArchiveChanged={(archived) => { setSelected({ wallet: { ...wallet, archivedAt: archived ? new Date().toISOString() : null }, page: 'members' }); void load() }} />
       : <CategoriesPage wallet={wallet} userId={userId} />

@@ -353,3 +353,27 @@ button:disabled { opacity: 0.6; cursor: default; }
 @media (min-width: 640px) {
   .report-table th, .report-table td { padding: var(--s-2) var(--s-4); }
 }
+
+/* Recurring transactions (spec 9.3): Dashboard "Upcoming & due" card and the wallet's Recurring page. Phone layout first. */
+.tx-badges, .rec-badges { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.due-heading { font-size: var(--t-sm); color: var(--c-muted); }
+.due-list, .rec-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.due-item { display: grid; gap: var(--s-2); padding-bottom: var(--s-3); border-bottom: 1px solid var(--c-border); }
+.due-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.due-top, .rec-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-1) var(--s-3); } /* phone: the amount sits under the text so the text keeps the full width */
+.due-body, .rec-body { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.due-title, .rec-title { font-weight: 600; overflow-wrap: anywhere; }
+.due-amount, .rec-amount { font-size: var(--t-lg); font-weight: 700; white-space: nowrap; }
+.rec { display: grid; gap: var(--s-3); }
+.rec-skip { grid-template-columns: minmax(0, 1fr); align-items: center; }
+.rec-repeat { display: grid; grid-template-columns: 1fr; gap: var(--s-3); }
+.due-item .actions .btn, .rec .actions .btn { flex: 1 1 auto; }
+@media (min-width: 420px) {
+  .due-top, .rec-top { grid-template-columns: minmax(0, 1fr) auto; }
+  .due-amount, .rec-amount { text-align: right; }
+  .rec-repeat { grid-template-columns: 2fr 1fr; }
+}
+@media (min-width: 640px) {
+  .due-item .actions .btn, .rec .actions .btn { flex: 0 0 auto; }
+  .rec-skip { grid-template-columns: minmax(0, 1fr) auto; }
+}
