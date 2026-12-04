@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createAccountService } from '../accounts/accountService'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createTransactionService } from '../transactions/transactionService'
@@ -11,6 +12,7 @@ type Deps = {
   transactions: Pick<ReturnType<typeof createTransactionService>, 'list' | 'existingIds'>
   categories: Pick<ReturnType<typeof createCategoryService>, 'list'>
   budgets: Pick<ReturnType<typeof createBudgetService>, 'listAll'>
+  accounts: Pick<ReturnType<typeof createAccountService>, 'list'>
 }
 
 /**
@@ -23,14 +25,22 @@ export function createReportsService(d: Deps) {
   return {
     async load(walletId: string, pendingIds: readonly string[] = []): Promise<ReportInputs> {
       try {
-        const [transactions, categories, budgets, confirmed] = await Promise.all([
+        const [transactions, categories, budgets, accounts, confirmed] = await Promise.all([
           d.transactions.list(walletId),
           d.categories.list(walletId),
           d.budgets.listAll(walletId),
+          d.accounts.list(walletId),
           d.transactions.existingIds(pendingIds),
         ])
-        // Allowlist: only the five fields the reports read are kept (and cached); notes, payers and creators are dropped.
-        return { transactions: transactions.map(({ id, type, amount_minor, category_id, date }) => ({ id, type, amount_minor, category_id, date })), categories, budgets, confirmed }
+        // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account and
+        // destination account, and each account's id, name, type and opening balance (Net Worth). Notes, payers, creators and holders are dropped.
+        return {
+          transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null })),
+          categories,
+          budgets,
+          accounts: accounts.map(({ id, name, type, openingBalanceMinor }) => ({ id, name, type, openingBalanceMinor })),
+          confirmed,
+        }
       } catch (e) {
         console.error('[reports]', e)
         throw new ReportsError("We couldn't load your reports. Please try again.")
@@ -40,4 +50,4 @@ export function createReportsService(d: Deps) {
 }
 
 export const createReportsServiceFor = (c: SupabaseClient) =>
-  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c) })
+  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c) })

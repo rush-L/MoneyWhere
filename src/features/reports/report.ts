@@ -1,6 +1,6 @@
 import {
-  add, carryInByCategory, computeRollover, incomeByCategory, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
-  type BudgetLine, type Currency, type Minor, type Transaction,
+  add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
+  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import type { Category } from '../categories/category'
@@ -12,6 +12,11 @@ export interface ReportInputs {
   transactions: ReportRow[]
   categories: Category[]
   budgets: Budget[]
+  /**
+   * The wallet's accounts, allowlisted (id, name, type, opening balance) for the Net Worth report. Absent in a snapshot
+   * saved before the report existed: the report then names the wallet and leaves it out (see hasNetWorthData).
+   */
+  accounts?: ReportAccount[]
   /** Unsynced outbox ids the server already has (counted once). */
   confirmed: string[]
 }
@@ -22,8 +27,23 @@ export interface ReportInputs {
  */
 export const lacksRollover = (budgets: readonly Budget[]): boolean => budgets.some((b) => typeof (b as { rollover?: unknown }).rollover !== 'boolean')
 
-/** What the domain functions read from a row (the Dashboard's rows after the pending projection). */
-export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'>
+/** What the Net Worth report needs from an account. No holder, notes or creators. */
+export interface ReportAccount {
+  id: string
+  name: string
+  type: string
+  openingBalanceMinor: Minor
+}
+
+/**
+ * What the domain functions read from a row (the Dashboard's rows after the pending projection). The account fields are
+ * only for Net Worth; a snapshot saved before it lacks them (see hasNetWorthData).
+ */
+export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>>
+
+/** True when the saved data carries what Net Worth needs: the accounts, and the account of every transaction. Never counted as zero otherwise. */
+export const hasNetWorthData = (accounts: readonly ReportAccount[] | undefined, rows: readonly ReportRow[]): accounts is readonly ReportAccount[] =>
+  Array.isArray(accounts) && rows.every((r) => typeof r.account_id === 'string')
 
 export const WINDOW_SIZE = 6
 export const UNCATEGORIZED_INCOME = 'Uncategorized income'
@@ -116,6 +136,24 @@ export interface WalletReport {
   income: RawSeries[]
   /** Per window month, every budget set that month with its result (most urgent first). */
   budgets: BudgetResult[][]
+  /** Month-end balances (spec 8.1); null when the wallet's data predates the report. */
+  netWorth: WalletNetWorth | null
+}
+
+export interface WalletNetWorth {
+  /** One entry per window month: the wallet's totals and every account's month-end balance. */
+  months: { month: string; totals: WalletTotals; accounts: AccountMonthEnd<ReportAccount>[] }[]
+}
+
+/** Month-end Total Balance, Owed and Net Worth of one wallet. Same walletTotals and accountBalance as the Dashboard: no second formula. */
+export function buildWalletNetWorth(accounts: readonly ReportAccount[], rows: readonly ReportRow[], months: readonly string[]): WalletNetWorth {
+  const txs = rows as readonly (ReportRow & Pick<Transaction, 'account_id'>)[]
+  return {
+    months: months.map((month) => {
+      const list = monthEndBalances(accounts, txs, month)
+      return { month, totals: monthEndTotals(list), accounts: list }
+    }),
+  }
 }
 
 /**
@@ -123,7 +161,7 @@ export interface WalletReport {
  * (spendingByBudgetCategory, monthlyIncome, computeRollover, summarizeBudgets); this only loops over months and adds.
  * `rows` must already be this wallet's rows with pending outbox items applied (see projectReportRows).
  */
-export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[]): WalletReport {
+export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[], accounts?: readonly ReportAccount[]): WalletReport {
   const nameOf = new Map(categories.map((c) => [c.id, c.name]))
   const expense = new Map<string, RawSeries>()
   const income = new Map<string, RawSeries>()
@@ -159,7 +197,8 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
       budgetCount: sum.lines.length,
     }
   })
-  return { wallet, months: figures, expense: [...expense.values()], income: [...income.values()], budgets: budgetsByMonth }
+  const netWorth = hasNetWorthData(accounts, rows) ? buildWalletNetWorth(accounts, rows, months) : null
+  return { wallet, months: figures, expense: [...expense.values()], income: [...income.values()], budgets: budgetsByMonth, netWorth }
 }
 
 // ---- several wallets ----------------------------------------------------------------------------------------
@@ -172,6 +211,23 @@ export interface Series {
   total: Minor
 }
 
+export interface NetWorthMonth extends WalletTotals { month: string }
+export interface NetWorthWalletDetail {
+  walletId: string
+  walletName: string
+  /** Per window month, every account's month-end balance. */
+  byMonth: AccountMonthEnd<ReportAccount>[][]
+}
+export interface NetWorthReport {
+  /** Sums of the per-wallet figures over the wallets that could be included. */
+  months: NetWorthMonth[]
+  wallets: NetWorthWalletDetail[]
+  /** Names of selected wallets left out because their saved data predates this report. Never counted as zero. */
+  omitted: string[]
+  hasAccounts: boolean
+  hasCredit: boolean
+}
+
 export interface CombinedReport {
   kind: 'ok'
   currency: Currency
@@ -179,6 +235,7 @@ export interface CombinedReport {
   expense: Series[]
   income: Series[]
   budgets: BudgetResult[][]
+  netWorth: NetWorthReport
   multiWallet: boolean
   hasTransactions: boolean
   hasBudgets: boolean
@@ -206,6 +263,20 @@ function toSeries(raw: readonly RawSeries[], multi: boolean): Series[] {
   }))
 }
 
+function combineNetWorth(reports: readonly WalletReport[], months: readonly string[]): NetWorthReport {
+  const included = reports.filter((r): r is WalletReport & { netWorth: WalletNetWorth } => r.netWorth !== null)
+  const zero: WalletTotals = { totalBalance: 0, owed: 0, netWorth: 0 }
+  const rows = months.map((month, i): NetWorthMonth => ({ month, ...included.reduce((t, r) => addTotals(t, r.netWorth.months[i]?.totals ?? zero), zero) }))
+  const all = included.flatMap((r) => r.netWorth.months.flatMap((m) => m.accounts))
+  return {
+    months: rows,
+    wallets: included.map((r) => ({ walletId: r.wallet.id, walletName: r.wallet.name, byMonth: r.netWorth.months.map((m) => m.accounts) })),
+    omitted: reports.filter((r) => r.netWorth === null).map((r) => r.wallet.name),
+    hasAccounts: all.length > 0,
+    hasCredit: hasCreditAccount(all),
+  }
+}
+
 /** Sum of per-wallet figures (never a second formula). Different currencies are never added. */
 export function combineReports(reports: readonly WalletReport[]): Combined {
   const [first, ...rest] = reports
@@ -222,6 +293,7 @@ export function combineReports(reports: readonly WalletReport[]): Combined {
     expense: toSeries(reports.flatMap((r) => r.expense), multi),
     income: toSeries(reports.flatMap((r) => r.income), multi),
     budgets,
+    netWorth: combineNetWorth(reports, months.map((m) => m.month)),
     multiWallet: multi,
     hasTransactions: months.some((m) => m.income !== 0 || m.spent !== 0),
     hasBudgets: budgets.some((b) => b.length > 0),

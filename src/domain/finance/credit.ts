@@ -113,16 +113,15 @@ export interface OpeningAccount {
   type: string
   openingBalanceMinor: Minor
 }
-export interface AccountMonthEnd extends OpeningAccount {
-  balanceMinor: Minor
-}
+/** An account (with whatever else the caller carries, such as its name) and its balance at a month end. */
+export type AccountMonthEnd<A extends OpeningAccount = OpeningAccount> = A & { balanceMinor: Minor }
 
 /**
  * Every account's balance at the end of `month` ("YYYY-MM-01"): opening balance plus each transaction dated on or before
  * that month's last day, with the same accountBalance formula as the Dashboard. The opening balance has no date, so an
  * account counts with it in every month. `txs` are one wallet's rows with account ids.
  */
-export function monthEndBalances(accounts: readonly OpeningAccount[], txs: readonly (Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'account_id' | 'date'> & { destination_account_id?: string | null })[], month: string): AccountMonthEnd[] {
+export function monthEndBalances<A extends OpeningAccount>(accounts: readonly A[], txs: readonly (Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'account_id' | 'date'> & { destination_account_id?: string | null })[], month: string): AccountMonthEnd<A>[] {
   const end = monthEndDate(month)
   const upTo = txs.filter((t) => t.date <= end) as Transaction[]
   return accounts.map((a) => ({ ...a, balanceMinor: accountBalance(a.id, a.openingBalanceMinor, upTo) }))
