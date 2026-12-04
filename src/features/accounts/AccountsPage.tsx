@@ -7,7 +7,7 @@ import { loadAccounts, pendingAccountUse, projectAccounts, type AccountsSnapshot
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createTransactionService } from '../transactions/transactionService'
 import type { Wallet } from '../wallets/wallet'
-import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, accountLock, canManageAccounts, CREDIT_GROUP_NOTE, DELETE_NOTE, lockNote, ACCOUNT_GROUP_LABELS, groupAccounts, isCreditType, parseNewAccount, type Account } from './account'
+import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, accountLock, allowsCreditLimit, allowsDueDay, canManageAccounts, creditFormValues, CREDIT_GROUP_NOTE, DELETE_NOTE, lockNote, ACCOUNT_GROUP_LABELS, groupAccounts, isCreditType, parseNewAccount, type Account, type AccountType } from './account'
 import { AccountCard } from './AccountCard'
 import { createAccountService } from './accountService'
 import { Button } from '../../ui/Button'
@@ -16,7 +16,7 @@ import { Field } from '../../ui/Field'
 import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 
-const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '' }
+const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '', creditLimit: '', dueDay: '' }
 
 export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
   const service = useMemo(() => (supabase ? createAccountService(supabase) : null), [])
@@ -102,7 +102,7 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
     setEditing(a)
     setFormError(null)
     setFormOpen(true)
-    setForm({ name: a.name, type: a.type, openingBalance: formatMinor(a.openingBalanceMinor), holder: a.holder ?? '' })
+    setForm({ name: a.name, type: a.type, openingBalance: formatMinor(a.openingBalanceMinor), holder: a.holder ?? '', ...creditFormValues(a) })
   }
   function cancelEdit() {
     setEditing(null)
@@ -207,8 +207,18 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
               <input className="amount-input" inputMode="decimal" value={form.openingBalance} placeholder="0.00" onChange={set('openingBalance')} disabled={creating || locked} />
             </Field>
             <Field label="Holder (optional)"><input value={form.holder} maxLength={50} onChange={set('holder')} disabled={creating} /></Field>
+            {allowsCreditLimit(form.type as AccountType) && (
+              <Field label="Credit limit (₱, optional)">
+                <input className="amount-input" inputMode="decimal" value={form.creditLimit} placeholder="e.g. 50000" onChange={set('creditLimit')} disabled={creating} />
+              </Field>
+            )}
+            {allowsDueDay(form.type as AccountType) && (
+              <Field label="Due day of the month (1 to 31, optional)">
+                <input className="amount-input" inputMode="numeric" value={form.dueDay} maxLength={2} placeholder="e.g. 15" onChange={set('dueDay')} disabled={creating} />
+              </Field>
+            )}
             <small>Currency: {wallet.currency} (same as the wallet)</small>
-            {locked && <small>{lockNote(!!lock?.pendingOnly)} Name and holder can still be changed.</small>}
+            {locked && <small>{lockNote(!!lock?.pendingOnly)} Name and holder{isCreditType(form.type as AccountType) ? ' (and the credit limit and due day)' : ''} can still be changed.</small>}
             {formError && <p role="alert" className="error">{formError}</p>}
             <Button type="submit" disabled={creating}>{creating ? 'Saving…' : editing ? 'Save Changes' : 'Create Account'}</Button>
           </form>

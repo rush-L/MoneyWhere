@@ -27,13 +27,15 @@ export function createAccountService(client: SupabaseClient) {
         type: a.type,
         opening_balance_minor: a.openingBalanceMinor,
         holder: a.holder,
+        credit_limit_minor: a.creditLimitMinor,
+        due_day: a.dueDay,
       })
       if (error) fail('Could not create the account. Please try again.', error)
     },
     /** RLS hides rows from non-owners, so "no row updated" is reported as a permission problem. */
     async update(a: Account, v: NewAccount): Promise<void> {
       const { data, error } = await client.from('accounts').update(accountUpdatePatch(a, v)).eq('id', a.id).select('id')
-      if (error) fail('Could not save the account. Its type and opening balance cannot change once it has transactions.', error)
+      if (error) fail('Could not save the account. Its type and opening balance cannot change once it has transactions', error)
       if (data.length === 0) fail('Could not save the account. Only the wallet owner can edit it.', 'no rows updated')
     },
     async remove(a: Account): Promise<void> {
