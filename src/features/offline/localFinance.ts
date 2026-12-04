@@ -2,6 +2,8 @@ import type { Account } from '../accounts/account'
 import type { createAccountService } from '../accounts/accountService'
 import { buildDashboard, type DashboardData, type DashboardInputs } from '../dashboard/dashboard'
 import type { createDashboardServiceFor } from '../dashboard/dashboardService'
+import type { ReportInputs, ReportRow } from '../reports/report'
+import type { createReportsServiceFor } from '../reports/reportsService'
 import type { createTransactionService } from '../transactions/transactionService'
 import { readThrough, type Cache, type ReadResult } from './db/cache'
 import type { OutboxItem } from './outbox/outbox'
@@ -103,3 +105,24 @@ export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[
     spend: localSpend([...s.spend, ...(s.income ?? [])], s.confirmed.map((id) => ({ id })), items, walletId),
     income: [], // already merged into spend above; avoids counting it twice
   })
+
+export const reportsKey = (userId: string, walletId: string) => `${userId}:reports:${walletId}`
+
+/** Reports baseline of one wallet: network first, else this device's snapshot (purged on sign-out like the others). */
+export function loadReports(
+  cache: Cache | null,
+  svc: ReturnType<typeof createReportsServiceFor>,
+  userId: string,
+  walletId: string,
+  items: readonly OutboxItem[],
+  onSettled?: (r: ReadResult<ReportInputs>) => void,
+) {
+  return readThrough<ReportInputs>(cache, reportsKey(userId, walletId), () => svc.load(walletId, pendingIds(items, walletId)), onSettled)
+}
+
+/**
+ * One wallet's rows for Reports: the whole history plus pending outbox items, through the SAME localSpend the Dashboard
+ * uses (BLOCKED and CONFLICT never count, synced rows count once). The domain functions then pick each month.
+ */
+export const projectReportRows = (s: ReportInputs, items: readonly OutboxItem[], walletId: string): ReportRow[] =>
+  localSpend(s.transactions, s.confirmed.map((id) => ({ id })), items, walletId)
