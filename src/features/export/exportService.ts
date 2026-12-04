@@ -3,6 +3,7 @@ import { createAccountService } from '../accounts/accountService'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createProfileService } from '../profile/profileService'
+import { createRecurringService } from '../recurring/recurringService'
 import { createTransactionService } from '../transactions/transactionService'
 import { createMembershipService } from '../wallets/membershipService'
 import { createWalletService } from '../wallets/walletService'
@@ -30,20 +31,23 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
   const categories = createCategoryService(client)
   const budgets = createBudgetService(client)
   const transactions = createTransactionService(client)
+  const recurring = createRecurringService(client)
   try {
     onProgress({ done: 0, total: 1, label: 'Loading your profile and wallets…' })
     const [profile, mine] = await Promise.all([profiles.get(userId), wallets.list(userId)])
     const out: WalletExportInput[] = []
     for (const [i, wallet] of mine.entries()) {
       onProgress({ done: i + 1, total: mine.length + 1, label: `Loading wallet ${i + 1} of ${mine.length}: ${wallet.name}…` })
-      const [m, a, c, b, t] = await Promise.all([
+      const [m, a, c, b, t, rules, skips] = await Promise.all([
         members.listMembers(wallet.id),
         accounts.list(wallet.id),
         categories.list(wallet.id),
         budgets.listAll(wallet.id),
         transactions.list(wallet.id),
+        recurring.list(wallet.id),
+        recurring.listSkips(wallet.id),
       ])
-      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, transactions: t })
+      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, transactions: t, recurringRules: rules, recurringSkips: skips })
     }
     onProgress({ done: mine.length + 1, total: mine.length + 1, label: 'Building the file…' })
     return buildExport({ userId, exportedAt: new Date(), profile, wallets: out })

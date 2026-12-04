@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account } from '../accounts/account'
+import type { RecurringRule } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
 import { buildExport, exportFilename, type ExportInput, type WalletExportInput } from './dataExport'
 
@@ -11,6 +12,10 @@ const NOW = new Date('2026-10-08T12:34:56.000Z')
 const tx = (o: Partial<TransactionRow> & { id: string }): TransactionRow => ({
   account_id: 'a1', destination_account_id: null, category_id: 'c1', type: 'expense', amount_minor: 12345, date: '2026-10-01',
   note: null, created_by: ME, paid_by_user_id: ME, version: 7, ...o,
+})
+const rule = (o: Partial<RecurringRule> & { id: string }): RecurringRule => ({
+  wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent',
+  frequency: 'monthly', interval_count: 1, start_date: '2026-10-01', end_date: null, paused_at: null, created_by: ME, ...o,
 })
 const account = (o: Partial<Account> & { id: string }): Account => ({
   walletId: 'w1', name: 'Cash', type: 'cash', openingBalanceMinor: 1000, holder: 'Me', currency: 'PHP', currentBalanceMinor: 5000, hasTransactions: true, ...o,
@@ -33,7 +38,15 @@ const wallet: WalletExportInput = {
     tx({ id: 't3', created_by: GONE, paid_by_user_id: GONE }),
     tx({ id: 't4', type: 'transfer', category_id: null, destination_account_id: 'a2', paid_by_user_id: null }),
     tx({ id: 't5', type: 'income', category_id: null, created_by: ME, paid_by_user_id: GONE }),
+    tx({ id: 't6', recurring_rule_id: 'r1', occurrence_date: '2026-10-01' }),
+    tx({ id: 't7', recurring_rule_id: null, occurrence_date: '2026-09-01' }),
   ],
+  recurringRules: [
+    rule({ id: 'r1', paid_by_user_id: BELLA }),
+    rule({ id: 'r2', type: 'transfer', category_id: null, destination_account_id: 'a2', created_by: null, paused_at: '2026-10-05T00:00:00Z', frequency: 'weekly', interval_count: 2, end_date: '2027-01-01' }),
+    rule({ id: 'r3', created_by: GONE, paid_by_user_id: GONE }),
+  ],
+  recurringSkips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }],
 }
 const input: ExportInput = { userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet] }
 const doc = buildExport(input)
@@ -46,7 +59,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 5 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 7, recurring_rules: 3, recurring_skips: 1 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -59,7 +72,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -88,7 +101,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)
@@ -96,6 +109,38 @@ describe('data shape (exact keys)', () => {
     }
     expect(t('t1')).toMatchObject({ amount_minor: 12345, created_by: ME, created_by_label: 'Me Myself', paid_by_user_id: ME })
     expect(t('t2')).toMatchObject({ created_by: BELLA, paid_by_label: 'Bella' })
+  })
+})
+
+describe('recurring rules and skips (spec 9.3)', () => {
+  const r = (id: string) => w.recurring_rules.find((x) => x.id === id)!
+  it('rules: exact allowlisted keys, integer amounts and the currency', () => {
+    expect(Object.keys(r('r1'))).toEqual([
+      'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'frequency', 'interval', 'start_date', 'end_date',
+      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label',
+    ])
+    expect(r('r1')).toMatchObject({ amount_minor: 150000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-10-01', end_date: null, paused: false, note: 'Rent', created_by: ME, paid_by_user_id: BELLA, paid_by_label: 'Bella' })
+    expect(r('r2')).toMatchObject({ type: 'transfer', destination_account_id: 'a2', paused: true, frequency: 'weekly', interval: 2, end_date: '2027-01-01', paid_by_user_id: null, paid_by_label: null })
+  })
+  it('an anonymized or former creator or payer is null + "Former member", and the raw id never appears; no payer has no label', () => {
+    expect(r('r2')).toMatchObject({ created_by: null, created_by_label: 'Former member' })
+    expect(r('r3')).toMatchObject({ created_by: null, created_by_label: 'Former member', paid_by_user_id: null, paid_by_label: 'Former member' })
+    expect(JSON.stringify(doc)).not.toContain(GONE)
+    expect(r('r1').paid_by_label).toBe('Bella')
+  })
+  it('skips carry the rule and the date only', () => {
+    expect(w.recurring_skips).toEqual([{ rule_id: 'r1', occurrence_date: '2026-11-01' }])
+  })
+  it('transactions carry the link; a deleted rule leaves the date with a null rule id; others have both null', () => {
+    expect(t('t6')).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-10-01' })
+    expect(t('t7')).toMatchObject({ recurring_rule_id: null, occurrence_date: '2026-09-01' })
+    expect(t('t1')).toMatchObject({ recurring_rule_id: null, occurrence_date: null })
+  })
+  it('drops fields it does not name, even when the input carries them', () => {
+    const dirty = { ...input, wallets: [{ ...wallet, recurringRules: [{ ...rule({ id: 'r9' }), secret_field: 'leak-me', paused_at: '2026-10-05T00:00:00Z' }], recurringSkips: [{ rule_id: 'r9', occurrence_date: '2026-11-01', created_by: 'leak-me-too' }] }] } as unknown as ExportInput
+    const json = JSON.stringify(buildExport(dirty))
+    expect(json).not.toContain('leak-me')
+    expect(json).not.toContain('paused_at')
   })
 })
 

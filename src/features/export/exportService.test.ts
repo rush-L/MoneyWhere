@@ -36,6 +36,8 @@ const base = (extra: Tables = {}): Tables => ({
   categories: [],
   budgets: [],
   transactions: [],
+  recurring_rules: [],
+  recurring_skips: [],
   ...extra,
 })
 const txRows = (n: number) =>
@@ -47,6 +49,15 @@ const budgetRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ id: `b${i}`, wallet_id: 'w1', category_id: 'c1', month: '2026-10-01', amount_minor: i + 1 }))
 
 describe('loadExport', () => {
+  it('includes the wallet recurring rules, their skips and the transaction link fields', async () => {
+    const rule = { id: 'r1', wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent', frequency: 'monthly', interval_count: 1, start_date: '2026-10-01', end_date: null, paused_at: null, created_by: ME }
+    const linked = { ...txRows(1)[0]!, recurring_rule_id: 'r1', occurrence_date: '2026-10-01' }
+    const doc = await loadExport(fakeClient(base({ recurring_rules: [rule], recurring_skips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }], transactions: [linked] })).client, ME)
+    expect(doc.counts).toMatchObject({ recurring_rules: 1, recurring_skips: 1, transactions: 1 })
+    expect(doc.wallets[0]!.recurring_rules[0]).toMatchObject({ id: 'r1', amount_minor: 150000, frequency: 'monthly', interval: 1, created_by: ME })
+    expect(doc.wallets[0]!.recurring_skips).toEqual([{ rule_id: 'r1', occurrence_date: '2026-11-01' }])
+    expect(doc.wallets[0]!.transactions[0]).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-10-01' })
+  })
   it('exports every one of 2,500 transactions and 1,200 budgets (paged past the 1000-row cap)', async () => {
     const { client, calls } = fakeClient(base({ transactions: txRows(2500), budgets: budgetRows(1200) }))
     const doc = await loadExport(client, ME)
