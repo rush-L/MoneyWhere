@@ -1,23 +1,26 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
 import { Button } from './Button'
 
 /**
  * Container only. Children stay mounted while closed, so a parent that owns form state never loses it.
+ * `sheet`: on phones the dialog is a bottom sheet (centred modal from 640px). `initialFocusRef`: focused when the dialog opens.
  * `dismissible` false (e.g. while saving) blocks Esc, backdrop click and the Close button.
  */
-export function Dialog({ open, onClose, title, dismissible = true, children }: { open: boolean; onClose: () => void; title: string; dismissible?: boolean; children: ReactNode }) {
+export function Dialog({ open, onClose, title, dismissible = true, sheet = false, initialFocusRef, children }: { open: boolean; onClose: () => void; title: string; dismissible?: boolean; sheet?: boolean; initialFocusRef?: RefObject<HTMLElement | null>; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) d.showModal()
-    else if (!open && d.open) d.close()
-  }, [open])
+    if (open && !d.open) {
+      d.showModal()
+      initialFocusRef?.current?.focus() // otherwise the browser focuses the first control, the Close button
+    } else if (!open && d.open) d.close()
+  }, [open, initialFocusRef])
   return (
     <dialog
       ref={ref}
-      className="dialog"
+      className={sheet ? 'dialog dialog-sheet' : 'dialog'}
       aria-labelledby={id}
       onCancel={(e) => { if (!dismissible) e.preventDefault() }}
       onClose={() => { if (open) onClose() }} // a programmatic close() after `open` went false must not call back

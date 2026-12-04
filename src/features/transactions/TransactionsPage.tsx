@@ -15,6 +15,8 @@ import type { Wallet } from '../wallets/wallet'
 import { canManage, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
 import { ANONYMIZED_PAYER, applyFilters, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
+import { defaultStorage, readLastAccount, writeLastAccount } from './lastUsed'
+import { recentCategories } from './recentCategories'
 import { useSpeech } from './useSpeech'
 import { parseVoice } from './voiceEntry'
 import { Badge } from '../../ui/Badge'
@@ -41,10 +43,12 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
   )
 }
 
+const SAVED = 'Saved'
 type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[] }
-const blank = () => ({ type: 'expense', accountId: '', destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false }) // paidByUserId '' = the signed-in user
+// paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
+const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
-export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void }) {
+export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, onQuickAddHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; onQuickAddHandled?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem } = useOffline()
   useWatchWallet(wallet.id)
@@ -69,6 +73,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   }
   const [formOpen, setFormOpen] = useState(false) // dialog visibility only; the form state above stays on this page
   const [formError, setFormError] = useState<string | null>(null)
+  const amountRef = useRef<HTMLInputElement>(null) // focused when the add form opens
+  const lastType = useRef('expense') // the type of the last saved new transaction, kept for the next open
   const isOwner = wallet.role === 'owner' // UX only; RLS enforces it
 
   const itemsRef = useRef(items)
@@ -76,6 +82,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   useEffect(() => {
     itemsRef.current = items
   }, [items])
+
+  useEffect(() => {
+    if (notice !== SAVED) return
+    const t = setTimeout(() => setNotice((n) => (n === SAVED ? null : n)), 3000)
+    return () => clearTimeout(t)
+  }, [notice])
 
   const load = useCallback(
     (initial = false) => {
@@ -198,6 +210,15 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     onVoiceHandled?.()
   }, [voice, accounts.length, editing, speech, lang, onVoiceHandled])
 
+  const quickHandled = useRef(false)
+  useEffect(() => {
+    // Launched from the Dashboard's "+ Add transaction": open the empty add form once this wallet's data has loaded.
+    if (!quickAdd || quickHandled.current || txs === null) return
+    quickHandled.current = true
+    if (accounts.length > 0 && !editing) openAdd()
+    onQuickAddHandled?.()
+  })
+
   async function save(ev: FormEvent) {
     ev.preventDefault()
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
@@ -207,10 +228,16 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setNotice(null)
     try {
       if (editing) {
-        if ((await editTransaction(wallet.id, editing, parsed.value)) === 'queued') setNotice('Saved to device · Pending sync')
-      } else if ((await saveTransaction(wallet.id, parsed.value)) === 'queued') setNotice('Saved to device · Pending sync')
+        setNotice((await editTransaction(wallet.id, editing, parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setForm(blank(lastType.current))
+      } else {
+        // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
+        setNotice((await saveTransaction(wallet.id, parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
+        lastType.current = parsed.value.type
+        setForm(blank(parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
+      }
       setEditing(null)
-      setForm(blank())
       setFormOpen(false)
       await load() // offline this falls back to the saved snapshot; the queued item is merged in by `shown`
     } catch (e) {
@@ -240,6 +267,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   function openAdd() {
     setFormError(null)
+    if (!editing) {
+      // Pre-fill the remembered account only if this wallet still has it; the destination of a transfer is never pre-filled.
+      const ids = accounts.map((a) => a.id)
+      setForm((f) => (f.accountId && ids.includes(f.accountId) ? f : { ...f, accountId: readLastAccount(defaultStorage(), userId, wallet.id, ids) }))
+    }
     setFormOpen(true)
   }
 
@@ -252,7 +284,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   function cancelEdit() {
     setEditing(null)
     setFormError(null)
-    setForm(blank())
+    setForm(blank(lastType.current))
     setFormOpen(false)
   }
   // Closing the dialog cancels an edit (as Cancel did); a half-typed new transaction is kept, as the inline form kept it.
@@ -262,6 +294,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   }
 
   const groups = groupCategories(categories)
+  const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
   // The other side's account is left out so the same account cannot be picked twice.
   const accountOptions = (exclude: string) =>
@@ -377,7 +410,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} title={editing ? 'Edit transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
             {!editing && speech.supported && (
               <div className="actions">
@@ -403,7 +436,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               ))}
             </fieldset>
             <Field label="Amount (₱)">
-              <input className="amount-input" inputMode="decimal" value={form.amount} placeholder="0.00" onChange={set('amount')} disabled={busy} />
+              <input ref={amountRef} className="amount-input" inputMode="decimal" enterKeyHint="done" value={form.amount} placeholder="0.00" onChange={set('amount')} disabled={busy} />
             </Field>
             <Field label={transfer ? 'From Account' : 'Account'}>
               <select value={form.accountId} onChange={set('accountId')} disabled={busy}>
@@ -418,6 +451,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   {accountOptions(form.accountId)}
                 </select>
               </Field>
+            )}
+            {form.type === 'expense' && recent.length > 0 && (
+              <div className="chips" role="group" aria-label="Recent categories">
+                {recent.map((c) => (
+                  <button key={c.id} type="button" className="chip" aria-pressed={form.categoryId === c.id} disabled={busy} onClick={() => setForm({ ...form, categoryId: c.id })}>{c.name}</button>
+                ))}
+              </div>
             )}
             {form.type === 'expense' && (
               <Field label="Category">
@@ -449,7 +489,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               </Field>
             )}
             {formError && <p role="alert" className="error">{formError}</p>}
-            <Button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+            <div className="sheet-actions">
+              <Button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+            </div>
           </form>
         </Dialog>
       )}

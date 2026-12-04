@@ -159,6 +159,13 @@ button:disabled { opacity: 0.6; cursor: default; }
 
 /* ---- dialog ---- */
 .dialog { box-sizing: border-box; width: min(480px, calc(100vw - 2 * var(--s-4))); max-height: calc(100dvh - 2 * var(--s-4)); overflow-y: auto; overscroll-behavior: contain; padding: var(--s-5); color: inherit; background: var(--c-surface); border: 0; border-radius: var(--r-2); }
+/* Phone: the transaction form is a bottom sheet (Dialog `sheet`); the action row sticks to its bottom edge. From 640px it is the centred modal again. */
+.dialog-sheet { width: 100%; max-width: none; max-height: 92dvh; margin: auto 0 0; padding-bottom: 0; border-radius: var(--r-2) var(--r-2) 0 0; }
+.sheet-actions { position: sticky; bottom: 0; display: grid; padding: var(--s-3) 0 calc(var(--s-3) + env(safe-area-inset-bottom)); background: var(--c-surface); }
+@media (min-width: 640px) { .dialog-sheet { width: min(480px, calc(100vw - 2 * var(--s-4))); max-height: calc(100dvh - 2 * var(--s-4)); margin: auto; padding-bottom: var(--s-5); border-radius: var(--r-2); } .sheet-actions { padding-bottom: var(--s-3); } }
+.chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.chip { max-width: 100%; padding: 0 var(--s-3); font-size: var(--t-sm); color: inherit; background: var(--c-surface-2); border: 1px solid var(--c-border-strong); border-radius: var(--r-pill); overflow-wrap: anywhere; }
+.chip[aria-pressed='true'] { color: var(--c-brand); background: var(--c-brand-soft); border-color: var(--c-brand); }
 .dialog::backdrop { background: #0f172a80; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-3); }
 
@@ -189,9 +196,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 .tx-transfer .tx-icon { background: var(--c-brand-soft); color: var(--c-brand); }
 .tx-transfer .tx-amount { color: var(--c-brand); }
 .add-desktop { display: none; }
+.fab.fab-label { width: auto; min-width: 56px; padding: 0 var(--s-5); border-radius: var(--r-pill); font-size: var(--t-base); white-space: nowrap; }
+.fab-clear { height: var(--s-8); }
 .fab { position: fixed; right: max(var(--s-4), env(safe-area-inset-right)); bottom: calc(var(--nav-h) + var(--s-4) + env(safe-area-inset-bottom)); z-index: 9; width: 56px; height: 56px; padding: 0; border-radius: 50%; font-size: 28px; line-height: 1; box-shadow: 0 4px 12px #1e293b40; }
 .tx-day:last-of-type { padding-bottom: 64px; } /* keep the last row clear of the add button */
-@media (min-width: 1024px) { .add-desktop { display: inline-flex; } .fab { display: none; } .tx-day:last-of-type { padding-bottom: 0; } }
+@media (min-width: 1024px) { .add-desktop { display: inline-flex; } .fab { display: none; } .fab-clear { display: none; } .tx-day:last-of-type { padding-bottom: 0; } }
 
 /* Budgets */
 .month-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }

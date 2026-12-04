@@ -28,7 +28,7 @@ const SECTIONS = [
   ['members', 'Members'],
 ] as const
 
-export function WalletsPage({ userId }: { userId: string }) {
+export function WalletsPage({ userId, quickAdd = null, onQuickAddHandled }: { userId: string; quickAdd?: Wallet | null; onQuickAddHandled?: () => void }) {
   const service = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -40,7 +40,7 @@ export function WalletsPage({ userId }: { userId: string }) {
   const [renameName, setRenameName] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'members' } | null>(null)
+  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'members' } | null>(() => (quickAdd ? { wallet: quickAdd, page: 'transactions' } : null)) // Dashboard "+ Add transaction": straight to that wallet's Transactions
 
   const load = useCallback(
     (initial = false) => {
@@ -112,7 +112,7 @@ export function WalletsPage({ userId }: { userId: string }) {
     // Presentation only: exactly one section is mounted at a time, so switching tabs remounts and reloads it like before.
     const { wallet } = selected
     const section =
-      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} />
+      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} onQuickAddHandled={onQuickAddHandled} />
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />
       : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} />
