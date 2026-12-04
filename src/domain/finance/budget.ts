@@ -66,6 +66,33 @@ export function monthlyIncome(txs: readonly Pick<Transaction, 'type' | 'amount_m
   return total
 }
 
+export interface IncomeByCategory {
+  /** Income per income category id (flat: no roll-up). */
+  byCategory: Map<string, Minor>
+  /** Income with no category, kept in its own bucket. */
+  uncategorized: Minor
+}
+
+/**
+ * Income of one month ("YYYY-MM-01") split per income category, with income that has no category in `uncategorized`.
+ * byCategory + uncategorized always equals monthlyIncome for the same rows. Expenses and transfers never count.
+ * `txs` must already be one wallet's.
+ */
+export function incomeByCategory(
+  txs: readonly Pick<Transaction, 'type' | 'amount_minor' | 'category_id' | 'date'>[],
+  month: string,
+): IncomeByCategory {
+  const prefix = month.slice(0, 7)
+  const byCategory = new Map<string, Minor>()
+  let uncategorized: Minor = 0
+  for (const t of txs) {
+    if (t.type !== 'income' || !t.date.startsWith(prefix)) continue
+    if (t.category_id) byCategory.set(t.category_id, add(byCategory.get(t.category_id) ?? 0, t.amount_minor))
+    else uncategorized = add(uncategorized, t.amount_minor)
+  }
+  return { byCategory, uncategorized }
+}
+
 export interface BudgetLine extends BudgetStatus {
   categoryId: string
 }
