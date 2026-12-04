@@ -220,7 +220,16 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
         </div>
       )}
 
-      {isOwner && <ArchiveWalletSection wallet={wallet} onChanged={onArchiveChanged} />}
+      {isOwner && (
+        <ArchiveWalletSection
+          wallet={wallet}
+          onChanged={(nowArchived) => {
+            if (nowArchived) setCreated(null) // the server revoked every open link: never keep showing one
+            void load() // refresh the invitation list so revoked links disappear at once
+            onArchiveChanged(nowArchived)
+          }}
+        />
+      )}
 
       {isOwner && <DeleteWalletSection wallet={wallet} userId={userId} otherMembers={others.length} onDeleted={onDeleted} />}
 
