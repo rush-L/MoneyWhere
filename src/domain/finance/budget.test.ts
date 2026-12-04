@@ -35,7 +35,7 @@ describe('calculateBudgetStatus', () => {
     expect(calculateBudgetStatus(9007199254740991, 9007199254740991).status).toBe('exceeded')
   })
   it('unrounded percentage', () => expect(calculateBudgetStatus(P(8000), P(5500)).percentUsed).toBe(68.75))
-  it('rejects non-positive budget', () => expect(() => calculateBudgetStatus(0, 0)).toThrow())
+  it('a limit of zero or below is exceeded with no percentage (carry-over, spec 12.1)', () => expect(calculateBudgetStatus(0, 0)).toMatchObject({ percentUsed: null, status: 'exceeded', over: true }))
 })
 
 describe('spendingByBudgetCategory', () => {

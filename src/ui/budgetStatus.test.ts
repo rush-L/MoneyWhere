@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calculateBudgetStatus } from '../domain/finance'
-import { percentLabel, statusBadge } from './budgetStatus'
+import { carryLabel, percentLabel, statusBadge } from './budgetStatus'
 
 describe('statusBadge', () => {
   it.each([
@@ -43,4 +43,23 @@ describe('percentLabel', () => {
     expect(shown(10001)).toBe('100.0%')
     expect(shown(11666)).toBe('116.6%')
   })
+})
+
+describe('limit of zero or below', () => {
+  it('is Over budget even when nothing is spent, and has no percentage', () => {
+    for (const limit of [0, -5000]) {
+      const s = calculateBudgetStatus(limit, 0)
+      expect(statusBadge(s)).toEqual({ tone: 'over', label: 'Over budget' })
+      expect(percentLabel(s.percentUsed, s.status)).toBeNull()
+    }
+  })
+})
+
+describe('carryLabel', () => {
+  it('shows the signed carry and nothing when there is none', () => {
+    expect(carryLabel(80000)).toBe('+ ₱800.00 carried')
+    expect(carryLabel(-30000)).toBe('− ₱300.00 carried')
+    expect(carryLabel(0)).toBeNull()
+  })
+  it('never uses the word Available', () => expect(`${carryLabel(5)}${carryLabel(-5)}`).not.toMatch(/available/i))
 })

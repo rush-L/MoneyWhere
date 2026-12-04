@@ -8,10 +8,12 @@ export interface CategoryRef {
 }
 
 export interface BudgetStatus {
+  /** The limit: the budget amount plus any carry-over (spec 12.1). */
   budget: Minor
   spent: Minor
   remaining: Minor // negative when over budget
-  percentUsed: number // unrounded; 68.75 means 68.75%. Round only for display.
+  /** Unrounded; 68.75 means 68.75%. Round only for display. null when the limit is zero or below: no percentage exists. */
+  percentUsed: number | null
   /** normal < 80% used, warning 80% to < 100%, exceeded >= 100% (exactly 100% is exceeded). */
   status: BudgetThreshold
   over: boolean // status === 'exceeded'
@@ -25,9 +27,10 @@ function thresholdOf(budget: Minor, spent: Minor): BudgetThreshold {
   return BigInt(spent) * 5n >= BigInt(budget) * 4n ? 'warning' : 'normal'
 }
 
+/** `budget` is the limit (amount + carry-over). A limit of zero or below is Exceeded from the start, with no percentage. */
 export function calculateBudgetStatus(budget: Minor, spent: Minor): BudgetStatus {
   assertMinor(budget)
-  if (budget <= 0) throw new RangeError('Budget must be positive')
+  if (budget <= 0) return { budget, spent, remaining: sub(budget, spent), percentUsed: null, status: 'exceeded', over: true }
   const status = thresholdOf(budget, spent)
   return { budget, spent, remaining: sub(budget, spent), percentUsed: (spent * 100) / budget, status, over: status === 'exceeded' }
 }
@@ -95,9 +98,13 @@ export function incomeByCategory(
 
 export interface BudgetLine extends BudgetStatus {
   categoryId: string
+  /** The budget's own amount; `budget` (from BudgetStatus) is the limit = amount + carryIn. */
+  amount: Minor
+  carryIn: Minor
 }
 
 export interface BudgetSummary {
+  /** Sum of the month's limits (amount + carry-over). */
   totalBudgeted: Minor
   /** ALL expense spending in the month (budgeted or not), per spendingByBudgetCategory. */
   totalSpent: Minor
@@ -105,25 +112,40 @@ export interface BudgetSummary {
   budgetedSpent: Minor
   /** Budget capacity left: totalBudgeted - budgetedSpent (unbudgeted spending never reduces it). Negative when over. */
   totalRemaining: Minor
-  /** Every budget with its status, most urgent first: highest percentUsed (so over-budget first), then larger overage, then id. */
+  /** Every budget with its status, most urgent first: no-percentage (limit <= 0) first, then highest percentUsed, then larger overage, then id. */
   lines: BudgetLine[]
+}
+
+/** Most urgent first: no percentage (limit <= 0) before any percentage, then higher percentUsed, then larger overage, then id. */
+function byUrgency(a: BudgetLine, b: BudgetLine): number {
+  if (a.percentUsed !== b.percentUsed) {
+    if (a.percentUsed === null) return -1
+    if (b.percentUsed === null) return 1
+    if (a.percentUsed !== b.percentUsed) return b.percentUsed - a.percentUsed
+  }
+  return a.remaining - b.remaining || a.categoryId.localeCompare(b.categoryId)
 }
 
 /** Month summary from budgets and the per-category spend map. Reuses calculateBudgetStatus; no second percentage formula. */
 export function summarizeBudgets(
   budgets: readonly { categoryId: string; amountMinor: Minor }[],
   spentByCategory: ReadonlyMap<string, Minor>,
+  /** Carry-in per category (spec 12.1, see computeRollover); a category not listed has none. */
+  carryIn: ReadonlyMap<string, Minor> = new Map(),
 ): BudgetSummary {
   let totalBudgeted: Minor = 0
   let totalSpent: Minor = 0
   let budgetedSpent: Minor = 0
   for (const b of budgets) {
-    totalBudgeted = add(totalBudgeted, b.amountMinor)
+    totalBudgeted = add(totalBudgeted, add(b.amountMinor, carryIn.get(b.categoryId) ?? 0)) // the limit
     budgetedSpent = add(budgetedSpent, spentByCategory.get(b.categoryId) ?? 0)
   }
   for (const s of spentByCategory.values()) totalSpent = add(totalSpent, s)
   const lines = budgets
-    .map((b) => ({ categoryId: b.categoryId, ...calculateBudgetStatus(b.amountMinor, spentByCategory.get(b.categoryId) ?? 0) }))
-    .sort((a, b) => b.percentUsed - a.percentUsed || a.remaining - b.remaining || a.categoryId.localeCompare(b.categoryId))
+    .map((b) => {
+      const carry = carryIn.get(b.categoryId) ?? 0
+      return { categoryId: b.categoryId, amount: b.amountMinor, carryIn: carry, ...calculateBudgetStatus(add(b.amountMinor, carry), spentByCategory.get(b.categoryId) ?? 0) }
+    })
+    .sort(byUrgency)
   return { totalBudgeted, totalSpent, budgetedSpent, totalRemaining: sub(totalBudgeted, budgetedSpent), lines }
 }
