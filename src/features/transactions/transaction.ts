@@ -11,9 +11,12 @@ export interface TransactionRow extends Transaction {
   paid_by_user_id: string | null // null for transfers, and for an income/expense whose payer deleted their account (Former member)
   /** Optimistic-concurrency version from the server. Absent only in snapshots saved before Phase 11B (those rows cannot be edited offline). */
   version?: number
+  /** Set only on a transaction that confirmed a recurring occurrence (spec 9.3); never changed. The rule id goes null when the rule is deleted, the date stays ("From a deleted recurring rule"). Absent in older snapshots. */
+  recurring_rule_id?: string | null
+  occurrence_date?: string | null
 }
 
-export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version'
+export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date'
 
 export interface TransactionInput {
   type: string
@@ -37,6 +40,17 @@ export interface NewTransaction {
   note: string | null
   /** Who paid / received. null = server default; always null for a transfer. Optional: outbox items queued before D7 have none. */
   paid_by_user_id?: string | null
+  /** Confirming a recurring occurrence (spec 9.3): set together, only on CREATE, never sent by an edit. Absent on older outbox items. */
+  recurring_rule_id?: string | null
+  occurrence_date?: string | null
+}
+
+/** A payload without the recurring link. Edits never carry it: the link is set once, when the transaction is created. */
+export const withoutLink = (t: NewTransaction): NewTransaction => {
+  const rest = { ...t }
+  delete rest.recurring_rule_id
+  delete rest.occurrence_date
+  return rest
 }
 
 const isRealDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s

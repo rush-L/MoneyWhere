@@ -6,6 +6,8 @@ import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
+import { UpcomingDueCard } from '../recurring/UpcomingDueCard'
+import type { ConfirmPrefill } from '../recurring/recurring'
 import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
@@ -39,7 +41,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickAdd: (wallet: Wallet) => void }) {
+export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickAdd: (wallet: Wallet, confirm?: ConfirmPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -78,13 +80,13 @@ export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickA
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onConfirm={(p) => onQuickAdd(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets }: { wallet: Wallet; userId: string; onBudgets: () => void }) {
+function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onConfirm: (p: ConfirmPrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()
@@ -135,6 +137,7 @@ function DashboardView({ wallet, userId, onBudgets }: { wallet: Wallet; userId: 
           {data.accountCount === 0 ? '—' : <Money minor={data.totalBalance} />}
         </SummaryCard>
       </div>
+      <UpcomingDueCard wallet={wallet} userId={userId} onConfirm={onConfirm} />
       <div className={`dash-cols${alerts.length ? '' : ' solo'}`}>
         {data.budgetCount > 0 && (
           <div className="card">

@@ -1,6 +1,17 @@
 /** The UUID already exists but is not this user's row (or is invisible to them). Never retried. */
 export class IntegrityError extends Error {}
 
+/** Shown for a confirmation the server rejected because that occurrence already has a transaction (spec 9.3). */
+export const OCCURRENCE_TAKEN_MESSAGE = 'This occurrence was already recorded.'
+/** A second confirmation of the same recurring occurrence hit the (rule, occurrence) unique key. A rule violation: BLOCKED, never retried, dropped or rewritten. Its message is what the outbox item shows. */
+export class OccurrenceTakenError extends IntegrityError {
+  constructor() {
+    super(OCCURRENCE_TAKEN_MESSAGE)
+  }
+}
+/** The unique constraint on transactions (recurring_rule_id, occurrence_date). The id's own primary key is a different constraint, so the idempotent same-id replay is never confused with it. */
+export const OCCURRENCE_KEY = 'transactions_recurring_occurrence_key'
+
 /** SQLSTATE the database raises when a category's kind does not match the transaction type (income categories, spec 11.1). A rule violation: never retried. */
 export const CATEGORY_KIND_CODE = 'MW001'
 

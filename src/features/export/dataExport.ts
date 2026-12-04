@@ -8,6 +8,7 @@ import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
 import { kindOf, type Category } from '../categories/category'
 import type { Profile } from '../profile/profile'
+import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
@@ -22,6 +23,8 @@ export interface WalletExportInput {
   categories: readonly Category[]
   budgets: readonly Budget[]
   transactions: readonly TransactionRow[]
+  recurringRules: readonly RecurringRule[]
+  recurringSkips: readonly RecurringSkip[]
 }
 
 export interface ExportInput {
@@ -42,7 +45,7 @@ function person(id: string | null, names: ReadonlyMap<string, string | null>, no
 }
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -65,6 +68,31 @@ export function buildExport(input: ExportInput) {
       })),
       categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c) })),
       budgets: budgets.map((b) => ({ id: b.id, category_id: b.categoryId, month: b.month, amount_minor: b.amountMinor, rollover: b.rollover === true, currency: wallet.currency })),
+      // Recurring rules (spec 9.3), field by field. A null payer is "whoever confirms" (or an anonymized payer): no label for it.
+      recurring_rules: recurringRules.map((r) => {
+        const by = person(r.created_by, names)
+        const paid = person(r.paid_by_user_id, names, true)
+        return {
+          id: r.id,
+          type: r.type,
+          account_id: r.account_id,
+          destination_account_id: r.destination_account_id,
+          category_id: r.category_id,
+          amount_minor: r.amount_minor,
+          currency: wallet.currency,
+          frequency: r.frequency,
+          interval: r.interval_count,
+          start_date: r.start_date,
+          end_date: r.end_date,
+          paused: r.paused_at !== null,
+          note: r.note,
+          created_by: by.id,
+          created_by_label: by.label,
+          paid_by_user_id: paid.id,
+          paid_by_label: paid.label,
+        }
+      }),
+      recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -82,6 +110,8 @@ export function buildExport(input: ExportInput) {
           created_by_label: by.label,
           paid_by_user_id: paid.id,
           paid_by_label: paid.label,
+          recurring_rule_id: t.recurring_rule_id ?? null, // null with a date = from a deleted recurring rule
+          occurrence_date: t.occurrence_date ?? null,
         }
       }),
     }
@@ -105,6 +135,8 @@ export function buildExport(input: ExportInput) {
       categories: sum((w) => w.categories.length),
       budgets: sum((w) => w.budgets.length),
       transactions: sum((w) => w.transactions.length),
+      recurring_rules: sum((w) => w.recurring_rules.length),
+      recurring_skips: sum((w) => w.recurring_skips.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     wallets,

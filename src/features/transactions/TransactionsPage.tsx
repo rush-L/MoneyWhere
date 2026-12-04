@@ -9,6 +9,7 @@ import { readThrough, walletKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { countedPending, localBalances, mergeLocal, reconcile, type LocalTransaction } from '../offline/outbox/projection'
 import { describeSync, staleNote } from '../offline/syncLabels'
+import { confirmPayer, recurringMarker, withLink, type ConfirmPrefill } from '../recurring/recurring'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -48,7 +49,7 @@ type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[] }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
-export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, onQuickAddHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; onQuickAddHandled?: () => void }) {
+export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: ConfirmPrefill | null; onQuickAddHandled?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem } = useOffline()
@@ -73,6 +74,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setFilters(EMPTY_FILTERS)
   }
   const [formOpen, setFormOpen] = useState(false) // dialog visibility only; the form state above stays on this page
+  const [link, setLink] = useState<ConfirmPrefill | null>(null) // set while the form confirms a recurring occurrence (spec 9.3): the transaction is created with its link
   const [formError, setFormError] = useState<string | null>(null)
   const amountRef = useRef<HTMLInputElement>(null) // focused when the add form opens
   const lastType = useRef('expense') // the type of the last saved new transaction, kept for the next open
@@ -186,7 +188,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // An anonymized payer (null) is kept as "Former member (unchanged)" until a member is explicitly chosen; it is never reassigned to the editor.
   // (keepFormer lives in the form state, set by startEdit; the helper is memoized because the React compiler lint rejects a bare call here.)
   const keepFormer = form.keepFormer
-  const payerId = useMemo(() => resolvePayer(keepFormer, form.paidByUserId, userId), [keepFormer, form.paidByUserId, userId])
+  // Confirming a recurring occurrence: the rule's payer is the default while still a current member, else the person confirming.
+  const defaultPayer = useMemo(() => (link ? confirmPayer(link.rulePayer, labels ? new Set(labels.keys()) : null) : '') || userId, [link, labels, userId])
+  const payerId = useMemo(() => resolvePayer(keepFormer, form.paidByUserId, defaultPayer), [keepFormer, form.paidByUserId, defaultPayer])
   const payerIds = [...new Set([userId, ...(labels?.keys() ?? []), payerId])].filter(Boolean)
 
   // Voice entry: only PREFILLS the form; the user reviews and presses Add. English or Tagalog (the parser understands both; lang is the recognizer's).
@@ -215,8 +219,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   useEffect(() => {
     // Launched from the Dashboard's "+ Add transaction": open the empty add form once this wallet's data has loaded.
     if (!quickAdd || quickHandled.current || txs === null) return
+    // A saved snapshot can predate this wallet's accounts: wait for the background refresh before deciding there are none.
+    if (accounts.length === 0 && checking && !loadError) return
     quickHandled.current = true
-    if (accounts.length > 0 && !editing && !archived) openAdd()
+    if (accounts.length > 0 && !editing && !archived) {
+      if (confirm) openConfirm(confirm)
+      else openAdd()
+    }
     onQuickAddHandled?.()
   })
 
@@ -235,10 +244,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, link ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
-        lastType.current = parsed.value.type
-        setForm(blank(parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
+        if (!link) lastType.current = parsed.value.type
+        setForm(blank(link ? lastType.current : parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
+        setLink(null)
       }
       setEditing(null)
       setFormOpen(false)
@@ -278,13 +288,24 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setFormOpen(true)
   }
 
+  // Confirm on the Dashboard: the add form pre-filled from the rule. The type is fixed; amount, date, account, category, payer and note can change.
+  function openConfirm(c: ConfirmPrefill) {
+    setEditing(null)
+    setFormError(null)
+    setLink(c)
+    setForm({ type: c.type, accountId: c.accountId, destinationAccountId: c.destinationAccountId, categoryId: c.categoryId, amount: c.amount, date: c.date, note: c.note, paidByUserId: '', keepFormer: false })
+    setFormOpen(true)
+  }
+
   function startEdit(t: TransactionRow) {
+    setLink(null)
     setEditing(t)
     setFormError(null)
     setFormOpen(true)
     setForm({ type: t.type, accountId: t.account_id, destinationAccountId: t.destination_account_id ?? '', categoryId: editableCategoryId(t, categories), amount: formatMinor(t.amount_minor), date: t.date, note: t.note ?? '', paidByUserId: t.paid_by_user_id ?? '', keepFormer: hasFormerPayer(t) })
   }
   function cancelEdit() {
+    setLink(null)
     setEditing(null)
     setFormError(null)
     setForm(blank(lastType.current))
@@ -293,7 +314,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // Closing the dialog cancels an edit (as Cancel did); a half-typed new transaction is kept, as the inline form kept it.
   function closeForm() {
     if (editing) cancelEdit()
-    else setFormOpen(false)
+    else if (link) {
+      setLink(null) // a confirmation that was not saved leaves nothing behind: the next new transaction must not carry its link
+      setForm(blank(lastType.current))
+      setFormOpen(false)
+    } else setFormOpen(false)
   }
 
   const groups = groupCategories(categories) // expense categories, two levels
@@ -376,7 +401,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <div className="tx-body">
                     <strong className="tx-title">{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
-                    <span><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge></span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -415,9 +440,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
-            {!editing && speech.supported && (
+            {!editing && !link && speech.supported && (
               <div className="actions">
                 <Button variant="secondary" onClick={() => (speech.listening ? speech.stop() : speech.start(lang))} disabled={busy}>
                   {speech.listening ? '■ Stop' : '🎤 Speak'}
@@ -431,7 +456,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {speech.listening && <p role="status" className="note">Listening… e.g. “coffee 120 cash”</p>}
             {heard && !speech.listening && <p role="status" className="note">Heard: “{heard}” · check the fields below.</p>}
             {speech.error && <p role="alert" className="error">{speech.error}</p>}
-            <fieldset className="segmented" disabled={busy}>
+            {link && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            <fieldset className="segmented" disabled={busy || !!link}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
                 <label key={v} className={`seg-${v}`}>

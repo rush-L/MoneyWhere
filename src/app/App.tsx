@@ -5,6 +5,7 @@ import { departedUserId } from '../features/auth/authState'
 import { purgeUserSnapshots } from '../features/offline/db/cache'
 import { clearLastAccounts, defaultStorage } from '../features/transactions/lastUsed'
 import type { Wallet } from '../features/wallets/wallet'
+import type { ConfirmPrefill } from '../features/recurring/recurring'
 import { SyncStatus } from '../features/offline/SyncStatus'
 import { AuthScreen } from '../features/auth/components/AuthScreen'
 import { ResetPasswordScreen } from '../features/auth/components/ResetPasswordScreen'
@@ -34,6 +35,7 @@ function Shell() {
   // Sign-out privacy: whenever a user leaves this device (any sign-out path, another tab, expiry), drop their cached
   // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
   const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
+  const [confirm, setConfirm] = useState<ConfirmPrefill | null>(null) // ...pre-filled from a recurring occurrence (Dashboard "Upcoming & due" > Confirm)
   const prevAuth = useRef(state)
   useEffect(() => {
     const departed = departedUserId(prevAuth.current, state)
@@ -73,7 +75,7 @@ function Shell() {
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand">MoneyWhere</strong>
           {(['dashboard', 'wallets', 'reports', 'profile'] as const).map((p) => (
-            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setPage(p) }}>
+            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
             </button>
@@ -90,8 +92,8 @@ function Shell() {
           <main className={`page${(page === 'dashboard' || page === 'reports') && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
-            {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w) => { setQuickAdd(w); setPage('wallets') }} />}
-            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} onQuickAddHandled={() => setQuickAdd(null)} />}
+            {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} />}
+            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} />}
             {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}
           </main>

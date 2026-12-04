@@ -102,7 +102,7 @@ Income categories were promoted into the spec (section 11.1) and built (see `03-
 
 ## Recurring and Planned Purchases
 
-Recurring transactions and upcoming-bill awareness, and planned purchases, as part of the planning features below.
+Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). What remains here: planned purchases, as part of the planning features below. Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports or forecasts.
 
 ## Custom Domain, SMTP and Production Google Sign-in
 

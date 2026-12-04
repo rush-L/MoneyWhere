@@ -211,6 +211,10 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Edit / delete **another member's** transaction | Yes | No |
 | Edit / delete a transaction whose `created_by` is anonymized (former account) | Yes | No |
 | Manage accounts, categories, budgets (including budget rollover, section 12.1) | Yes | No |
+| Create recurring rules (section 9.3) | Yes | Yes |
+| Edit / pause / delete **own** recurring rules | Yes | Yes |
+| Edit / pause / delete **another member's** or an anonymized recurring rule | Yes | No |
+| Confirm or skip any rule's occurrence | Yes | Yes |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -347,6 +351,8 @@ Date
 Note
 Who Paid / Received by    (income and expense only)
 created_by                (system-set audit and authorization identity)
+recurring_rule_id         (optional; set only when confirming a recurring occurrence, never changed, section 9.3)
+occurrence_date           (set together with recurring_rule_id)
 ```
 
 **Receipts are Deferred** (section 25).
@@ -383,6 +389,72 @@ Search and filtering operate over the wallet's **already-loaded** transactions, 
 - Different filters combine with **AND**. Multiple values selected within one filter combine with **OR**. Search combines with filters by AND.
 - A transfer matches an account filter on either its source or its destination account.
 - **Empty state:** when nothing matches, show a "no matching transactions" state with a *Clear filters* action. A wallet with no transactions at all keeps its normal empty state.
+
+## 9.3 Recurring transactions
+
+A **recurring rule** describes a transaction that repeats, such as rent, a salary or a monthly savings transfer. A rule never moves money by itself. When an occurrence falls due, the app shows it, and a person **confirms** it, which records a normal transaction, or **skips** it. Nothing is created automatically, on the device or on the server.
+
+**Rule fields**
+
+```text
+Type                      income, expense or transfer
+Amount                    greater than zero, integer minor units
+Account                   (a transfer also has a distinct destination account in the same wallet)
+Category                  required for expense; optional for income; none for a transfer
+Who Paid / Received by    income and expense only; optional (empty = whoever confirms)
+Note                      optional
+Frequency                 weekly, monthly or yearly
+Interval                  every 1 to 12 weeks, months or years
+Start date                the first occurrence
+End date                  optional, on or after the start date; the last possible occurrence
+Paused                    a paused rule produces no due occurrences
+created_by                system-set, as for transactions
+```
+
+Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a current member when it is set or changed (section 9.1).
+
+**Schedule**
+
+- *Weekly:* every N weeks on the start date's weekday.
+- *Monthly:* every N months on the start date's day of the month. When a month has no such day (29, 30 or 31), the occurrence falls on that month's last day. The next month goes back to the original day, so Jan 31 gives Feb 28 (or 29), then Mar 31.
+- *Yearly:* every N years on the start date. Feb 29 falls on Feb 28 in non-leap years.
+- Occurrences are calendar dates (YYYY-MM-DD) with no timezone conversion, like transaction dates. "Today" is the device's local date.
+- Occurrences are computed by one pure domain function. They are never stored in advance.
+
+**Occurrence states**
+
+- **Handled:** a transaction linked to the occurrence exists on the server or in this device's outbox, or the occurrence was skipped.
+- **Due:** not handled, and its date is today or earlier. A paused rule, or a date after the end date, never produces one.
+- **Upcoming:** not handled, and its date is within the next 7 days.
+- Due occurrences are listed separately, one per date, oldest first. At most the 12 most recent due occurrences per rule are listed. Older ones stay due and are counted in a note (*"and 3 earlier"*). They are never skipped silently.
+
+**Confirm**
+
+- Confirm opens the add-transaction form pre-filled from the rule, with the occurrence date as the date. The person can change the amount, date, account, category, payer and note before saving. Confirm is also allowed on an upcoming occurrence, for example to pay a bill early.
+- Saving records a **normal transaction** through the offline outbox, so it works offline (section 14). It carries two link fields: `recurring_rule_id` and `occurrence_date`. These are set when the transaction is created and can never be changed. Afterwards the transaction is edited and deleted like any other, with the same permissions (section 6.1).
+- `created_by` is whoever confirms. The payer is the one chosen in the form. It defaults to the rule's payer when that payer is still a member, otherwise to the person confirming.
+- **At most one transaction per occurrence.** The server enforces it with a unique key on (`recurring_rule_id`, `occurrence_date`). If a second confirmation reaches the server, for example from another member or a second device, it is rejected and never creates a duplicate. That outbox item becomes **BLOCKED** with *"This occurrence was already recorded."* It stays visible until the person dismisses it (section 14).
+- Deleting a confirmed transaction makes its occurrence due again. The person can confirm it again or skip it.
+
+**Skip**
+
+- Skip marks one occurrence as handled without recording money. It is stored on the server, needs a connection, and can be undone (*Unskip*) while the occurrence is not linked to a transaction.
+- An occurrence cannot be both skipped and confirmed. A skip is refused when a linked transaction exists. Confirming a skipped occurrence is refused in the UI, and the person unskips it first. If a confirmation still reaches the server for a skipped occurrence (for example one queued offline before the skip), the server removes the skip, so the recorded transaction wins.
+- While a wallet is archived, Skip and Unskip are both refused.
+
+**Permissions** (section 6.1): the Owner and Members can create rules. A Member edits, pauses and deletes only their own rules. The Owner can manage every rule in the wallet, including rules whose creator is anonymized. Any current member can confirm or skip any rule's occurrence. The server enforces all of this. While a wallet is archived, nothing can be confirmed (it is a transaction write, section 5), and skips are refused too. Rule management follows the same rules as budgets for an archived wallet.
+
+**Editing and deleting rules**
+
+- Changing a rule's schedule, start date or end date affects only occurrences that are not yet handled. Linked transactions and skips stay as they are.
+- Deleting a rule never deletes or changes a transaction. Linked transactions keep their link fields and display *From a deleted recurring rule* (no link). The rule's skips are deleted with it.
+- An account or category that a rule uses cannot be deleted until the rule is changed or deleted. The error names the rule.
+
+**Where it appears**
+
+- **Dashboard:** an *Upcoming & due* card for the selected wallet lists due occurrences first, with an overdue marker, then upcoming ones. Each shows the rule's note or category, account, amount and date, with *Confirm* and *Skip*. An empty card is hidden; a wallet with no rules shows nothing.
+- **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount and creator (or *Former member*). It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
+- Due and upcoming counts are not notifications. Reminders by push or email stay deferred (section 16).
 
 ---
 
@@ -543,7 +615,9 @@ Transfers are excluded from both income and spending.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
-**Deferred** dashboard items (section 25): Net Worth, upcoming recurring transactions, planned purchases, reserved funds, and an "available to spend" figure.
+- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3)
+
+**Deferred** dashboard items (section 25): Net Worth, planned purchases, reserved funds, and an "available to spend" figure.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -624,6 +698,13 @@ Transactions must not be silently lost.
 
 **Budget rollover (section 12.1):** changing the setting needs a connection, like every other budget change. Carry-over is computed on the device from the server's budgets and transactions plus pending outbox items, counted as on the Dashboard, so a queued expense moves the carry at once. The Budgets page and the Dashboard load the earlier months a carry chain needs together with the month itself, and the saved snapshot includes them. If the earlier months cannot be loaded, the carry is shown as unavailable and is never treated as zero.
 
+**Recurring transactions (section 9.3):**
+
+- *Confirm* works offline. It queues a normal transaction CREATE in the outbox with a new client UUID and the two link fields. The occurrence counts as handled on this device at once, so it cannot be confirmed twice here.
+- Creating, editing, pausing and deleting rules, *Skip* and *Unskip* need a connection, like other non-transaction data. They are never queued.
+- The due and upcoming lists are computed on the device from a per-user, per-wallet snapshot of the wallet's rules and skips, saved when they were last loaded, plus server transactions and outbox items. Outbox items in every status count as handling their occurrence, BLOCKED and CONFLICT included, so a rejected confirmation is resolved through its visible sync warning rather than by confirming again. Dismissing that item makes the occurrence due again unless the server has a linked transaction. The snapshot is removed on sign-out, like every other snapshot.
+- Replay is idempotent like any CREATE (same UUID). A replay that hits the (rule, occurrence) unique key from another confirmation becomes **BLOCKED** with *"This occurrence was already recorded."* It is never retried, never dropped and never turned into a different transaction. A replay for a rule that was deleted in the meantime still records the transaction, without a link to a rule. Archived-wallet and payer rejections behave as for any other transaction.
+
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
 The UI should communicate sync status.
@@ -692,7 +773,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets and all transactions of those wallets; computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), and all transactions of those wallets (with their recurring link fields); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -707,6 +788,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Owns a wallet where they are the **only** member | The wallet and its accounts, categories, budgets and transactions are deleted with the account. The confirmation names each affected wallet, and export is offered first. No other user's data is affected. |
 | Member of shared wallets | Membership ends automatically; no prior "leave" step is required. |
 | Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
+| Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
 | Profile and avatar data | Deleted. |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -842,6 +924,17 @@ At minimum test:
 - Duplicate prevention
 - Conflict handling
 
+### Recurring transactions
+
+- Schedule: weekly, monthly and yearly with intervals; day 29-31 and Feb 29 fall to the month's last day and return to the original day; end date; paused rules; year change
+- Due, upcoming and handled states; 12-per-rule cap with the "earlier" count; nothing created automatically
+- Confirm records a normal transaction with the link fields, from the server path and from outbox replay; the link fields cannot be changed by an edit
+- Duplicate prevention: a second confirmation of the same occurrence (another member, another device, replay) is rejected by the server and becomes BLOCKED, never a second transaction; replay of the same UUID stays idempotent
+- Outbox items in every status mark their occurrence as handled; dismissing a blocked item makes it due again
+- Skip and Unskip; skip refused when a linked transaction exists; deleting a linked transaction makes the occurrence due again; deleting a rule keeps its transactions
+- RLS: owner and member create rules; member edits/deletes own only; owner manages all including anonymized; any member confirms and skips; non-member, former member and anon denied on rules, skips and linked inserts; archived wallet refuses confirm and skip; account or category used by a rule cannot be deleted
+- Account deletion anonymizes rules; export includes rules and skips
+
 ### Financial calculations
 
 Test:
@@ -941,7 +1034,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |
 | Wishlist / Purchase Goals | |
 | Events | |
-| Recurring and planned purchases | |
+| Planned purchases | Recurring transactions are built (section 9.3); reminders by push or email stay with notifications |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Custom categories | Owner-managed categories only (income categories: section 11.1) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |
