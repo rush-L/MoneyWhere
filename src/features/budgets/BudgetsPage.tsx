@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { carryInByCategory, computeRollover, formatMinor, spendingByBudgetCategory, spentLookup, summarizeBudgets, type BudgetLine } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { budgetableCategories, colorOf, type Category } from '../categories/category'
@@ -14,6 +14,8 @@ import { budgetRows, currentMonth, defaultRollover, monthLabel, notCarriedNote, 
 import { createBudgetService, type SpendRow } from './budgetService'
 import { budgetsOfMonth, loadCarry, type CarryData } from './carry'
 import { RolloverCheck } from './RolloverCheck'
+import { EventPage } from '../events/EventPage'
+import { EventsView } from '../events/EventsView'
 import { Badge } from '../../ui/Badge'
 import { BudgetProgress } from '../../ui/BudgetProgress'
 import { Button } from '../../ui/Button'
@@ -21,14 +23,28 @@ import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
 import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
+import { Segmented } from '../../ui/Segmented'
 import { State } from '../../ui/State'
 import { SummaryCard } from '../../ui/SummaryCard'
 
 /** `carry` (rollover data, spec 12.1) is optional only so snapshots saved before the feature still load; without it the carry is unavailable. */
 type BudgetSnapshot = { cats: Category[]; budgets: Budget[]; spend: SpendRow[]; carry?: CarryData }
 
-/** `onBack` is only passed when the Dashboard opens this page outside the wallet shell; inside the shell the tabs are the navigation. */
+/**
+ * The Budgets tab has two views: Monthly (spec 12) and Events (spec 12.2). `onBack` is only passed when the Dashboard opens this
+ * page outside the wallet shell; inside the shell the tabs are the navigation.
+ */
 export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId: string; onBack?: () => void }) {
+  const [view, setView] = useState<'monthly' | 'events'>('monthly')
+  const [openEvent, setOpenEvent] = useState<string | null>(null)
+  if (openEvent) return <EventPage wallet={wallet} userId={userId} eventId={openEvent} onBack={() => setOpenEvent(null)} level={onBack ? 1 : 2} />
+  const viewSwitch = <Segmented label="Budget view" value={view} options={[['monthly', 'Monthly'], ['events', 'Events']] as const} onChange={setView} />
+  return view === 'events'
+    ? <EventsView wallet={wallet} userId={userId} onOpen={setOpenEvent} viewSwitch={viewSwitch} onBack={onBack} />
+    : <MonthlyBudgets wallet={wallet} userId={userId} onBack={onBack} viewSwitch={viewSwitch} />
+}
+
+function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet; userId: string; onBack?: () => void; viewSwitch: ReactNode }) {
   const { items, syncedTick, online, cache } = useOffline()
   const tick0 = useRef(syncedTick) // the first load may show the saved snapshot while revalidating; reloads after a sync or write may not
   const [stale, setStale] = useState(false) // showing the saved snapshot (not confirmed by the server)
@@ -180,6 +196,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
         actions={isOwner ? <Button className="add-desktop" onClick={openAdd}>+ Add budget</Button> : undefined}
       />
       {isOwner && <button type="button" className="fab" aria-label="Add budget" onClick={openAdd}>+</button>}
+      {viewSwitch}
       <nav aria-label="Budget month" className="month-nav">
         <Button variant="secondary" aria-label={`Previous month, ${monthLabel(shiftMonth(month, -1))}`} onClick={() => setMonth(shiftMonth(month, -1))}>‹</Button>
         <div className="month-current">

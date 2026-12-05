@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { BudgetsPage } from '../budgets/BudgetsPage'
 import { currentMonth, monthLabel } from '../budgets/budget'
+import { ActiveEventCard } from '../events/ActiveEventCard'
+import { EventPage } from '../events/EventPage'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
@@ -50,6 +52,7 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
   const [walletId, setWalletId] = useState<string | null>(() => initialWalletId ?? saved())
   const [error, setError] = useState(false)
   const [budgetsOpen, setBudgetsOpen] = useState(false)
+  const [eventOpen, setEventOpen] = useState<string | null>(null)
 
   const load = useCallback(
     () => {
@@ -72,6 +75,7 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
   if (!wallet && wallets.length > 0) return <><PageHeader title="Dashboard" /><State kind="empty">{ALL_ARCHIVED_MESSAGE}</State></>
   if (!wallet) return <><PageHeader title="Dashboard" /><State kind="empty">No wallets yet.<br />Create a wallet to get started.</State></>
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
+  if (eventOpen) return <EventPage wallet={wallet} userId={userId} eventId={eventOpen} onBack={() => setEventOpen(null)} backLabel="Dashboard" />
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
 
   return (
@@ -85,13 +89,13 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onConfirm={(p) => onQuickAdd(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onConfirm: (p: DuePrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()
@@ -151,6 +155,7 @@ function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Walle
           </>
         )}
       </div>
+      <ActiveEventCard wallet={wallet} userId={userId} onOpen={onEvent} />
       <UpcomingDueCard wallet={wallet} userId={userId} onConfirm={onConfirm} />
       <div className={`dash-cols${alerts.length ? '' : ' solo'}`}>
         {data.budgetCount > 0 && (

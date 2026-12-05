@@ -208,7 +208,7 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     if (confirmDelete === c.id) {
       return (
         <>
-          <small>{childCount > 0 ? `Also deletes its ${childCount} ${childCount === 1 ? 'subcategory' : 'subcategories'}. ` : ''}A category with transactions or a budget can't be deleted. Delete?</small>
+          <small>{childCount > 0 ? `Also deletes its ${childCount} ${childCount === 1 ? 'subcategory' : 'subcategories'}. ` : ''}A category with transactions, a budget or an event limit can't be deleted. Delete?</small>
           <div className="actions">
             <Button variant="danger" onClick={() => confirmRemove(c)}>Confirm delete</Button>
             <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>

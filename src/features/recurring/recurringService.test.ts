@@ -125,7 +125,7 @@ describe('deleting an account or category that a rule uses (spec 9.3)', () => {
   })
   it('without a rule (history or a budget) the earlier messages stay', async () => {
     const none = { data: [], error: null }
-    await expect(createCategoryService(fakeClient({ categories: { data: null, error: fk }, recurring_rules: none }).client).remove({ id: 'c1' } as never)).rejects.toThrow(/transaction history, a budget or a recurring rule/)
+    await expect(createCategoryService(fakeClient({ categories: { data: null, error: fk }, recurring_rules: none }).client).remove({ id: 'c1' } as never)).rejects.toThrow(/transaction history, a budget, an event limit or a recurring rule/)
     await expect(createAccountService(fakeClient({ accounts: { data: null, error: fk }, recurring_rules: none }).client).remove({ id: 'a1' } as never)).rejects.toThrow('Could not delete the account. Please try again.')
   })
 })
