@@ -96,7 +96,7 @@ describe('profiles', () => {
     expect(t.rows).toEqual([{ g: 'authenticated', p: 'SELECT' }])
     const c = await db.query<{ column_name: string }>(
       `select column_name from information_schema.column_privileges where table_schema='public' and table_name='profiles' and grantee='authenticated' and privilege_type='UPDATE' order by 1`)
-    expect(c.rows.map((r) => r.column_name)).toEqual(['avatar_url', 'display_name'])
+    expect(c.rows.map((r) => r.column_name)).toEqual(['avatar_url', 'display_name', 'net_monthly_income_minor', 'work_hours_per_week']) // the last two: the wishlist income declaration (own row only)
     await expect(as(A, () => db.query('truncate public.profiles'))).rejects.toThrow(/permission denied/)
   })
 
