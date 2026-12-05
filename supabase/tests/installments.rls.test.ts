@@ -272,6 +272,9 @@ describe('create: refusals and atomicity', () => {
     await createPlan(A, { existing: ok, principal: null })
     await expect(createPlan(B, { existing: ok, principal: null })).rejects.toMatchObject({ code: 'MW006' }) // already in a plan
     await expect(createPlan(A, { existing: crypto.randomUUID(), principal: null })).rejects.toMatchObject({ code: 'MW006' }) // unknown
+    // another plan's fee expense cannot start a plan of its own
+    const { feeId } = await createPlan(A, { fee: 500 })
+    await expect(createPlan(A, { existing: feeId!, principal: null })).rejects.toMatchObject({ code: 'MW006' })
   })
   it('a wrong principal for an existing expense is refused', async () => {
     const e = await addExpense(A, { amount: 12300 })

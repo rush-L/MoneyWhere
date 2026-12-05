@@ -360,7 +360,8 @@ begin
          or v_existing.account_id <> p_account_id then
         raise exception 'only an expense on this card can start a plan' using errcode = 'MW006';
       end if;
-      if exists (select 1 from public.installment_plans where purchase_transaction_id = p_existing_purchase_id) then
+      if exists (select 1 from public.installment_plans
+                 where purchase_transaction_id = p_existing_purchase_id or fee_transaction_id = p_existing_purchase_id) then
         raise exception 'this expense is already in an installment plan' using errcode = 'MW006';
       end if;
       if p_principal_minor is not null and p_principal_minor <> v_existing.amount_minor then
