@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Archived categories and colours (2026-12-05)
 
-New spec section 11.2 "Archived categories and colours" (from the roadmap item "Custom Categories"), with changes to sections 6.1, 14, 21 and 25. New migration `20261102000000_category_archive.sql`. It is applied to DEV and **not yet applied to production**.
+New spec section 11.2 "Archived categories and colours" (from the roadmap item "Custom Categories"), with changes to sections 6.1, 14, 21 and 25. New migration `20261102000000_category_archive.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - The owner can archive and unarchive a category. Archived categories leave every new-entry picker and quick suggestion (recent chips, voice entry), the budget form and the recurring rule form. History, filters and Reports still show them, marked *Archived*, after active ones. Figures are unchanged.
