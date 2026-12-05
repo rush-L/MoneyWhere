@@ -2,7 +2,7 @@
  * Reserved funds (spec 12.3): types, rules and the projection over the outbox. No React, no Supabase. Everything is computed on
  * the device from server rows plus this device's pending outbox items, so a queued linked expense lowers Reserved at once.
  */
-import { assertMinor, fundBalances, fundProgress, formatMinor, isCalendarDate, parseMinor, reservedByAccount, walletReserved, type EntryKind, type FundProgress, type Minor } from '../../domain/finance'
+import { assertMinor, fundBalances, fundProgress, formatMinor, formatPeso, isCalendarDate, parseMinor, reservedByAccount, walletReserved, type EntryKind, type FundProgress, type Minor } from '../../domain/finance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { localSpend } from '../offline/outbox/projection'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
@@ -205,7 +205,7 @@ export interface NewEntry {
 }
 
 export const capMessage = (kind: EntryKind | 'spend', cap: Minor): string => {
-  const peso = `₱${formatMinor(Math.max(0, cap))}`
+  const peso = formatPeso(Math.max(0, cap))
   if (cap <= 0) return kind === 'reserve' ? 'This account has no free money to reserve.' : kind === 'release' ? 'This fund has nothing reserved to release.' : 'This fund has nothing reserved to spend.'
   return kind === 'reserve' ? `You can reserve at most ${peso}: the free money on this account.` : kind === 'release' ? `You can release at most ${peso}: what is reserved in this fund.` : `You can spend at most ${peso}: what is reserved in this fund.`
 }

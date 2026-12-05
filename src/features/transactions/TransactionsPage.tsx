@@ -561,7 +561,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               <input ref={amountRef} className="amount-input" inputMode="decimal" enterKeyHint="done" value={form.amount} placeholder="0.00" onChange={set('amount')} disabled={busy} />
             </Field>
             <Field label={transfer ? 'From Account' : 'Account'}>
-              <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked}>
+              <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked || (!editing && !!link && isFundPrefill(link))}>
                 <option value="">Choose…</option>
                 {accountOptions(form.destinationAccountId)}
               </select>
