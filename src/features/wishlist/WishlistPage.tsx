@@ -10,6 +10,7 @@ import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 import { CategoryPicker } from '../categories/CategoryPicker'
+import { buildFunds, type FundView } from '../reserved/reserved'
 import { projectAccounts } from '../offline/localFinance'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { describeSync, staleNote } from '../offline/syncLabels'
@@ -18,7 +19,7 @@ import { participantLabel } from '../wallets/membership'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import {
   blankItem, boughtIds, canManageItem, capabilities, coversLeft, fundingChoices, hasLinked, HINT_COVERS, HINT_NOTE, itemFigures, itemStatus, itemToInput, linkedView, NEEDS_CONNECTION,
-  parseItem, PRIVATE_LABEL, sectionItems, STATUS_LABEL, WAIT_LABEL, wishlistPrefill, workTime, workTimeText,
+  parseItem, PRIVATE_LABEL, sectionItems, STATUS_LABEL, WAIT_LABEL, wishlistPrefill, withItemFund, workTime, workTimeText,
   type ItemInput, type ItemStatus, type QuickPrefill, type WaitChoice, type WishlistItem, type WishlistMode, type WishlistWalletData,
 } from './wishlist'
 import { createWishlistService, LINKED_MESSAGE } from './wishlistService'
@@ -32,6 +33,8 @@ interface Row {
   figures: ReturnType<typeof itemFigures>
   wd: WishlistWalletData | undefined
   totalBalance: number | null
+  /** The item's linked reserved fund (spec 12.3), when the wallet's funds are known. */
+  fund: FundView | undefined
 }
 
 export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: string; onPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; onOpenProfile: () => void }) {
@@ -55,10 +58,14 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     if (!data || !view) return []
     const bought = boughtIds(view)
     const totals = new Map<string, number>()
-    for (const wd of data.wallets) totals.set(wd.wallet.id, walletTotals(projectAccounts({ accounts: wd.accounts, confirmed: wd.confirmed }, outbox, wd.wallet.id)).totalBalance)
+    const funds = new Map<string, FundView[]>()
+    for (const wd of data.wallets) {
+      totals.set(wd.wallet.id, walletTotals(projectAccounts({ accounts: wd.accounts, confirmed: wd.confirmed }, outbox, wd.wallet.id)).totalBalance)
+      if (wd.funds) funds.set(wd.wallet.id, buildFunds(wd.funds, outbox, wd.wallet.id).funds)
+    }
     return data.items.map((item) => {
       const wd = item.wallet_id ? data.wallets.find((w) => w.wallet.id === item.wallet_id) : undefined
-      return { item, status: itemStatus(item, bought.has(item.id), today), figures: itemFigures(item, view.counted), wd, totalBalance: wd ? (totals.get(wd.wallet.id) ?? null) : null }
+      return { item, status: itemStatus(item, bought.has(item.id), today), figures: itemFigures(item, view.counted), wd, totalBalance: wd ? (totals.get(wd.wallet.id) ?? null) : null, fund: wd ? funds.get(wd.wallet.id)?.find((f) => f.fund.wishlist_item_id === item.id) : undefined }
     })
   }, [data, view, outbox, today])
   const sections = useMemo(() => sectionItems(rows), [rows])
@@ -123,7 +130,7 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
 
   function startMoney(r: Row, mode: WishlistMode) {
     if (!r.wd) return openEdit(r.item, 'Choose a wallet for this item first, then you can mark it bought.')
-    onPrefill(r.wd.wallet, wishlistPrefill(r.item, mode, r.figures, today))
+    onPrefill(r.wd.wallet, withItemFund(wishlistPrefill(r.item, mode, r.figures, today), r.fund?.fund))
   }
 
   const creatorLabel = (r: Row) =>
@@ -150,6 +157,7 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
           <span>Target <Money minor={item.target_minor} /></span>
           <span>{figures.complete ? <strong>Funded</strong> : <>Funded <Money minor={figures.funded} /> · {figures.percent}%</>}</span>
           <span>Left <Money minor={figures.left} /></span>
+          {r.fund && <span>Reserved <Money minor={r.fund.reserved} /></span>}
         </div>
         {(work || hasDeclaration === false) && (
           <p className="wl-work">

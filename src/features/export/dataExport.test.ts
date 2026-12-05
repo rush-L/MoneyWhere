@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Account } from '../accounts/account'
 import type { InstallmentPlan } from '../installments/installments'
 import type { RecurringRule } from '../recurring/recurring'
+import type { FundEntry, ReservedFund } from '../reserved/reserved'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
 import { buildExport, exportFilename, type ExportInput, type WalletExportInput } from './dataExport'
@@ -25,6 +26,12 @@ const rule = (o: Partial<RecurringRule> & { id: string }): RecurringRule => ({
 const plan = (o: Partial<InstallmentPlan> & { id: string }): InstallmentPlan => ({
   wallet_id: 'w1', account_id: 'a2', pay_from_account_id: 'a1', principal_minor: 1000000, fee_minor: 30000, payment_count: 3, first_payment_date: '2026-11-15', note: 'Laptop',
   purchase_transaction_id: 't8', fee_transaction_id: null, ended_at: null, created_by: ME, ...o,
+})
+const fundRow = (o: Partial<ReservedFund> & { id: string }): ReservedFund => ({
+  wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: 2000000, target_date: '2026-12-20', wishlist_item_id: null, event_id: null, note: 'gifts', created_by: ME, created_at: '2026-10-02T00:00:00Z', ...o,
+})
+const entryRow = (o: Partial<FundEntry> & { id: string; fund_id: string }): FundEntry => ({
+  wallet_id: 'w1', kind: 'reserve', amount_minor: 500000, entry_date: '2026-10-03', note: null, created_by: ME, created_at: '2026-10-03T00:00:00Z', ...o,
 })
 const account = (o: Partial<Account> & { id: string }): Account => ({
   walletId: 'w1', name: 'Cash', type: 'cash', openingBalanceMinor: 1000, holder: 'Me', currency: 'PHP', currentBalanceMinor: 5000, hasTransactions: true, ...o,
@@ -62,6 +69,8 @@ const wallet: WalletExportInput = {
   recurringSkips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }],
   wishlistItems: [item({ id: 'i1' }), item({ id: 'i2', created_by: GONE, name: 'Chair' }), item({ id: 'i3', created_by: BELLA })],
   installmentPlans: [plan({ id: 'ip1' }), plan({ id: 'ip2', created_by: GONE, ended_at: '2026-12-01T00:00:00Z', purchase_transaction_id: null, note: null }), plan({ id: 'ip3', created_by: null })],
+  reservedFunds: [fundRow({ id: 'f1' }), fundRow({ id: 'f2', name: 'Laptop', created_by: GONE, target_amount_minor: null, target_date: null, note: null, wishlist_item_id: 'i1' })],
+  reservedFundEntries: [entryRow({ id: 'e1', fund_id: 'f1' }), entryRow({ id: 'e2', fund_id: 'f1', kind: 'release', amount_minor: 100000, created_by: BELLA, note: 'oops' }), entryRow({ id: 'e3', fund_id: 'f2', created_by: null })],
 }
 const input: ExportInput = {
   userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet],
@@ -78,7 +87,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -91,7 +100,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'reserved_funds', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -134,7 +143,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number', 'reserved_fund_id',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)
@@ -297,5 +306,32 @@ describe('wishlist (spec 9.4)', () => {
   it('never exports another members income declaration: only the exporters own is an input', () => {
     const json = JSON.stringify(doc)
     expect(json.match(/net_monthly_income_minor/g)?.length).toBe(1)
+  })
+})
+
+describe('reserved funds (spec 12.3)', () => {
+  it('exports each fund field by field with its entries and the creator as a current member or Former member', () => {
+    expect(w.reserved_funds.map((f) => f.id)).toEqual(['f1', 'f2'])
+    expect(w.reserved_funds[0]).toEqual({
+      id: 'f1', name: 'Christmas', account_id: 'a1', target_amount_minor: 2000000, currency: 'PHP', target_date: '2026-12-20', wishlist_item_id: null, event_id: null, note: 'gifts',
+      created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-02T00:00:00Z',
+      entries: [
+        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
+      ],
+    })
+    expect(w.reserved_funds[1]).toMatchObject({ wishlist_item_id: 'i1', target_amount_minor: null, created_by: null, created_by_label: 'Former member' })
+    expect(w.reserved_funds[1]!.entries).toEqual([expect.objectContaining({ id: 'e3', created_by: null, created_by_label: 'Former member' })])
+    expect(JSON.stringify(w.reserved_funds)).not.toContain(GONE)
+  })
+  it('carries the link on transactions; a link to a fund missing from the file reads as a deleted fund; the schema version stays 1', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, transactions: [tx({ id: 'l1', reserved_fund_id: 'f1' }), tx({ id: 'l2', reserved_fund_id: 'gone-fund' }), tx({ id: 'l3' })] }] })
+    expect(out.wallets[0]!.transactions.map((x) => x.reserved_fund_id)).toEqual(['f1', 'gone-fund', null])
+    expect(out.schema_version).toBe(1)
+  })
+  it('a wallet without funds exports an empty list', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, reservedFunds: [], reservedFundEntries: [] }] })
+    expect(out.wallets[0]!.reserved_funds).toEqual([])
+    expect(out.counts.reserved_funds).toBe(0)
   })
 })

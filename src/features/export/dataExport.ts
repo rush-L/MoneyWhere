@@ -11,6 +11,7 @@ import { kindOf, type Category } from '../categories/category'
 import type { WalletEvent } from '../events/events'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
+import type { FundEntry, ReservedFund } from '../reserved/reserved'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
@@ -34,6 +35,9 @@ export interface WalletExportInput {
   wishlistItems: readonly WishlistItem[]
   /** The installment plans of this wallet (spec 9.5). */
   installmentPlans: readonly InstallmentPlan[]
+  /** The reserved funds of this wallet and their entries (spec 12.3). */
+  reservedFunds: readonly ReservedFund[]
+  reservedFundEntries: readonly FundEntry[]
 }
 
 export interface ExportInput {
@@ -73,7 +77,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -159,6 +163,30 @@ export function buildExport(input: ExportInput) {
         currency: wallet.currency,
         category_limits: e.categoryLimits.map((l) => ({ category_id: l.categoryId, limit_minor: l.limitMinor })),
       })),
+      // Reserved funds (spec 12.3) with their reserve / release entries, field by field. Additive: schema_version stays 1.
+      reserved_funds: reservedFunds.map((f) => {
+        const by = person(f.created_by, names)
+        return {
+          id: f.id,
+          name: f.name,
+          account_id: f.account_id,
+          target_amount_minor: f.target_amount_minor,
+          currency: wallet.currency,
+          target_date: f.target_date,
+          wishlist_item_id: f.wishlist_item_id,
+          event_id: f.event_id,
+          note: f.note,
+          created_by: by.id,
+          created_by_label: by.label,
+          created_at: f.created_at,
+          entries: reservedFundEntries
+            .filter((e) => e.fund_id === f.id)
+            .map((e) => {
+              const who = person(e.created_by, names)
+              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
+            }),
+        }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -181,6 +209,7 @@ export function buildExport(input: ExportInput) {
           wishlist_item_id: t.wishlist_item_id ?? null, // null with no item = not linked; an id with no item in this file = from a deleted wishlist item
           installment_plan_id: t.installment_plan_id ?? null, // null with a number = from a deleted installment plan
           installment_number: t.installment_number ?? null,
+          reserved_fund_id: t.reserved_fund_id ?? null, // null with no fund = not linked; an id with no fund in this file = from a deleted fund
         }
       }),
     }
@@ -209,6 +238,7 @@ export function buildExport(input: ExportInput) {
       recurring_skips: sum((w) => w.recurring_skips.length),
       wishlist_items: sum((w) => w.wishlist_items.length) + input.privateWishlistItems.length,
       installment_plans: sum((w) => w.installment_plans.length),
+      reserved_funds: sum((w) => w.reserved_funds.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.

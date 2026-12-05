@@ -921,7 +921,8 @@ created_by          system-set
 - The server validates every field. The account, wishlist item and event must belong to the fund's wallet; a credit account is refused.
 - A wishlist item or an event can be linked to **at most one** fund. Linking one prefills the name, and the target from the item's target amount or the event's budget; both can be changed.
 - The account can be changed only while the fund has **no linked expenses**. Its reserve and release entries move with it.
-- Deleting a linked wishlist item or event clears the link; the fund stays.
+- Deleting a linked wishlist item or event, or moving the item to another wallet or making it private, clears the link; the fund stays.
+- The type of an account that holds a fund cannot change to Credit Card or Loan.
 
 **Reserve and release**
 

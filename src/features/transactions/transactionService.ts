@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, FUND_LINK_LOCKED_CODE, FUND_LINK_LOCKED_MESSAGE, FundLinkLockedError, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { TRANSACTION_COLUMNS, withoutLink, type NewTransaction, type TransactionRow } from './transaction'
 
@@ -89,13 +89,14 @@ export function createTransactionService(client: SupabaseClient) {
       const { data, error, status } = await client.rpc('apply_transaction_mutation', {
         p_mutation_id: m.mutationId, p_op: m.op, p_transaction_id: m.id, p_expected_version: m.expectedVersion, p_payload: m.payload && withoutLink(m.payload), p_own_only: m.ownOnly,
       })
+      if (error?.code === FUND_LINK_LOCKED_CODE) throw new FundLinkLockedError()
       if (error) throw { code: error.code, message: error.message, status } satisfies SendFailure
       return data as MutationOutcome
     },
     /** `expectedVersion` is the version of the row the user saw; if someone changed it since, nothing is overwritten. */
     async update(id: string, expectedVersion: number | undefined, t: NewTransaction, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'UPDATE', id, expectedVersion: expectedVersion ?? null, payload: t, ownOnly: false })
-        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
+        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : e instanceof FundLinkLockedError ? FUND_LINK_LOCKED_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction. Your edit was not saved; the latest version is shown.')
       fail('Could not save the transaction. You can only edit transactions you created.', r)

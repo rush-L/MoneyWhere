@@ -5,6 +5,7 @@ import { readThrough, type Cache, type ReadResult } from '../offline/db/cache'
 import { pendingIds } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { createProfileService } from '../profile/profileService'
+import { createReservedFundService } from '../reserved/reservedFundService'
 import { createTransactionService } from '../transactions/transactionService'
 import { memberLabels } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
@@ -26,13 +27,14 @@ export function loadWishlistData(cache: Cache | null, client: SupabaseClient, us
     const tx = createTransactionService(client)
     const [items, linked, wallets, profile] = await Promise.all([wishlist.list(), wishlist.listLinked(), createWalletService(client).list(userId), createProfileService(client).get(userId)])
     const perWallet = await Promise.all(wallets.map(async (wallet): Promise<WishlistWalletData> => {
-      const [accs, cats, confirmed, labels] = await Promise.all([
+      const [accs, cats, confirmed, labels, funds] = await Promise.all([
         accounts.list(wallet.id),
         categories.list(wallet.id),
         tx.existingIds(pendingIds(outbox, wallet.id)),
         members.listMembers(wallet.id).then((m) => [...memberLabels(m, userId)], () => null),
+        createReservedFundService(client).baseline(wallet.id).catch(() => undefined), // only "Reserved ₱X" and the Mark bought link: never fails the tab
       ])
-      return { wallet, accounts: accs, categories: cats, confirmed, labels }
+      return { wallet, accounts: accs, categories: cats, confirmed, labels, ...(funds ? { funds } : {}) }
     }))
     return {
       items,

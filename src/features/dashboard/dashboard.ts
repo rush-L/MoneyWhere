@@ -1,10 +1,11 @@
-import { carryInByCategory, computeRollover, creditLimitInfo, dueLabel, hasCreditAccount, isCreditAccountType, isDueSoon, monthlyIncome, nextDueDate, spendingByBudgetCategory, spentLookup, summarizeBudgets, walletTotals, type BudgetLine, type Minor } from '../../domain/finance'
+import { availableToSpend, carryInByCategory, computeRollover, creditLimitInfo, dueLabel, hasCreditAccount, isCreditAccountType, isDueSoon, monthlyIncome, nextDueDate, overReservedAccounts, spendingByBudgetCategory, spentLookup, summarizeBudgets, walletTotals, type BudgetLine, type Minor, type OverReserved } from '../../domain/finance'
 import type { Account } from '../accounts/account'
 import { toRolloverBudget, type Budget } from '../budgets/budget'
 import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
 import { colorOf, type Category, type CategoryColor } from '../categories/category'
 import { syncCounts } from '../offline/syncLabels'
+import type { FundsBaseline, FundsFigures } from '../reserved/reserved'
 import { todayLocal } from '../transactions/transaction'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
@@ -23,6 +24,8 @@ export interface DashboardData {
   hasCredit: boolean
   /** Cards over their limit and credit accounts with something owed that fall due within 7 days (spec 7.1). */
   creditAttention: CreditAttention[]
+  /** Reserved funds (spec 12.3). null when the wallet has no fund, or the funds are unknown (a snapshot saved before they existed): nothing is shown then, never ₱0. */
+  reserved: ReservedFigures | null
   totalBudgeted: Minor
   /** Every expense in the month, budgeted or not. */
   totalSpent: Minor
@@ -38,6 +41,16 @@ export interface DashboardData {
   attention: (BudgetLine & { name: string; color: CategoryColor | null })[]
   /** Every budget of the month, most urgent first, with its name: the Notifications centre needs them all (spec 16). */
   budgetLines: (BudgetLine & { name: string; color: CategoryColor | null })[]
+}
+
+export interface ReservedFigures {
+  /** The sum of the Reserved of every fund of the wallet. */
+  reserved: Minor
+  /** Total Balance - Reserved; negative when over-reserved. */
+  available: Minor
+  /** Reserved on each asset account that holds a fund. */
+  byAccount: Record<string, Minor>
+  overReserved: OverReserved[]
 }
 
 export type CreditAttention =
@@ -56,10 +69,12 @@ export interface DashboardInputs {
   carry?: CarryData
   categories: readonly Category[]
   confirmed: readonly string[]
+  /** The wallet's funds, entries and linked expenses (spec 12.3), saved with this snapshot. Optional only so snapshots cached before the feature still load: without it no Reserved figure is shown (they revalidate). */
+  funds?: FundsBaseline
 }
 
-/** Pure projection of already-loaded data; every number comes from the finance domain. */
-export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: string = todayLocal()): DashboardData {
+/** Pure projection of already-loaded data; every number comes from the finance domain. `fundFigures`: the funds' figures with pending items (null/absent = unknown or none). */
+export function buildDashboard(i: Omit<DashboardInputs, 'confirmed' | 'funds'> & { fundFigures?: FundsFigures | null }, today: string = todayLocal()): DashboardData {
   // `spend` may hold expense, income and transfer rows (after the pending projection): each domain function keeps only its own type.
   // Chain rows (carry.spend) must already be inside `spend` for the carry, like pending items (see projectDashboard); the month's own figures filter by month.
   const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null
@@ -74,6 +89,7 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
     ...totals,
     hasCredit: hasCreditAccount(i.accounts),
     creditAttention: creditAttention(i.accounts, today),
+    reserved: reservedFigures(i.fundFigures, i.accounts, totals.totalBalance),
     totalBudgeted: sum.totalBudgeted,
     totalSpent: sum.totalSpent,
     budgetedSpent: sum.budgetedSpent,
@@ -84,6 +100,13 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
     attention: budgetLines.slice(0, ATTENTION_COUNT),
     budgetLines,
   }
+}
+
+/** Shown only when the wallet has at least one fund (spec 12.3). Over-reserved lists asset accounts only: funds are never held on a credit account. */
+function reservedFigures(f: FundsFigures | null | undefined, accounts: readonly Account[], totalBalance: Minor): ReservedFigures | null {
+  if (!f || f.funds.length === 0) return null
+  const asset = accounts.filter((a) => !isCreditAccountType(a.type))
+  return { reserved: f.reserved, available: availableToSpend(totalBalance, f.reserved), byAccount: Object.fromEntries(f.byAccount), overReserved: overReservedAccounts(asset, f.byAccount) }
 }
 
 /** Over-limit cards first, then payments due soon; each in the order the accounts were given. Balances are the pending-aware ones. */
@@ -114,6 +137,7 @@ export type Alert =
   | { kind: 'sync-issue'; count: number }
   | { kind: 'overspent'; lines: AttentionLine[] }
   | { kind: 'credit'; items: CreditAttention[] }
+  | { kind: 'over-reserved'; items: OverReserved[] }
   | { kind: 'pending'; count: number }
   | { kind: 'no-budgets' }
 
@@ -125,6 +149,7 @@ export function attentionAlerts(d: DashboardData, items: readonly { wallet_id: s
   if (issues) out.push({ kind: 'sync-issue', count: issues })
   if (over.length) out.push({ kind: 'overspent', lines: over })
   if (d.creditAttention.length) out.push({ kind: 'credit', items: d.creditAttention })
+  if (d.reserved && d.reserved.overReserved.length) out.push({ kind: 'over-reserved', items: d.reserved.overReserved })
   if (pending) out.push({ kind: 'pending', count: pending })
   if (d.budgetCount === 0) out.push({ kind: 'no-budgets' })
   return out

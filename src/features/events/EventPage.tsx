@@ -12,6 +12,8 @@ import { colorOf } from '../categories/category'
 import { Swatch } from '../categories/Swatch'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
+import { buildFunds } from '../reserved/reserved'
+import { useFundsBaseline } from '../reserved/reservedData'
 import { FORMER_MEMBER, participantLabel } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
 import { eventRows, useEventData } from './eventData'
@@ -28,6 +30,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
   const { items, online } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
+  const { data: fundsData } = useFundsBaseline(wallet.id, userId) // "Reserved for this event" (spec 12.3); nothing shown while unknown
   const canManage = useCanManageEvents(wallet, stale)
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -59,6 +62,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
   const rows = eventRows(data, items, wallet.id)
   const s = eventSummary(event, rows, data.categories, now)
   const total = totalLine(s.progress)
+  const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id).funds.find((f) => f.fund.event_id === event.id) : undefined
   const nameOf = new Map(data.categories.map((c) => [c.id, c.name]))
   const colorOfId = (id: string) => { const c = data.categories.find((x) => x.id === id); return c ? colorOf(c, data.categories) : null }
   const labels = data.labels ? new Map(data.labels) : null
@@ -99,6 +103,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
       <div className="card">
         <EventProgressLine title="Event budget" label={`${event.name} budget used`} line={total} />
         {s.progress.limitsExceedTotal && <p role="status" className="note">{OVER_TOTAL_NOTE}</p>}
+        {eventFund && <p className="ev-reserved">Reserved for this event <Money minor={eventFund.reserved} /></p>}
       </div>
 
       {wallet.role === 'owner' && (

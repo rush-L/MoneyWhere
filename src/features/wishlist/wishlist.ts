@@ -10,6 +10,7 @@ import type { OutboxItem } from '../offline/outbox/outbox'
 import { pendingEffect, type LocalTransaction } from '../offline/outbox/projection'
 import type { InstallmentPrefill } from '../installments/installments'
 import type { ConfirmPrefill } from '../recurring/recurring'
+import type { FundPrefill, FundsBaseline, ReservedFund } from '../reserved/reserved'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
 
@@ -51,6 +52,8 @@ export interface WishlistWalletData {
   confirmed: string[]
   /** Current members: user id -> label (self is "You"). Absent when the member list could not be loaded. */
   labels: [string, string][] | null
+  /** The wallet's reserved funds (spec 12.3), for "Reserved ₱X" and Mark bought. Absent in a snapshot saved before they existed, or when they could not be loaded: nothing is shown then. */
+  funds?: FundsBaseline
 }
 
 /** Per-user snapshot, saved when the tab last loaded and removed on sign-out like every snapshot. */
@@ -217,6 +220,9 @@ export function canManageItem(item: Pick<WishlistItem, 'wallet_id' | 'created_by
   return isOwner || (item.created_by !== null && item.created_by === userId)
 }
 
+/** A cancelled item is reopened before it can be bought (spec 9.4); "Spend from fund" then spends as a plain expense instead of a purchase. */
+export const isWishlistItemOpen = (i: Pick<WishlistItem, 'decision'>): boolean => i.decision !== 'cancelled'
+
 /** Wallet and funding account stay fixed once the item has linked transactions (server and outbox, any status). */
 export const hasLinked = (itemId: string, view: LinkedView) => view.listed.some((t) => t.wishlist_item_id === itemId)
 
@@ -312,10 +318,16 @@ export interface WishlistPrefill {
   categoryId: string
   amount: string
   note: string
+  /** The item's linked reserved fund (spec 12.3), on Mark bought only: an expense from the fund's account carries the fund link too. */
+  reservedFundId?: string
+  fundAccountId?: string
+  fundName?: string
+  /** Set only by "Spend from fund": the most the form allows (the fund's Reserved). Absent on a plain Mark bought, which is never capped. */
+  capMinor?: Minor
 }
 
 /** What a page that opens the transaction form from elsewhere may carry. */
-export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill
+export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill | FundPrefill
 export const isWishlistPrefill = (p: QuickPrefill | null | undefined): p is WishlistPrefill => !!p && 'wishlistItemId' in p
 /** Confirming a recurring occurrence (spec 9.3): neither a wishlist nor an installment prefill. */
 export const isRecurringPrefill = (p: QuickPrefill | null | undefined): p is ConfirmPrefill => !!p && 'ruleId' in p
@@ -327,6 +339,19 @@ export function wishlistPrefill(item: WishlistItem, mode: WishlistMode, f: ItemF
   if (mode === 'withdraw') return { ...base, type: 'transfer', accountId: funding, destinationAccountId: '', categoryId: '', amount: f.funded > 0 ? formatMinor(f.funded) : '', note: '' }
   return { ...base, type: 'expense', accountId: funding, destinationAccountId: '', categoryId: item.category_id ?? '', amount: formatMinor(item.target_minor), note: item.name }
 }
+
+/**
+ * "Spend from fund" of a fund linked to this item (spec 12.3): Mark bought, from the fund's account, with Reserved as the suggested
+ * amount and the cap. The expense carries both links.
+ */
+export function wishlistFundPrefill(item: WishlistItem, fund: Pick<ReservedFund, 'id' | 'name' | 'account_id'>, reserved: Minor, today: string): WishlistPrefill {
+  const p = wishlistPrefill(item, 'buy', { funded: 0, left: 0, percent: 0, complete: false }, today)
+  return { ...p, accountId: fund.account_id, amount: reserved > 0 ? formatMinor(reserved) : p.amount, reservedFundId: fund.id, fundAccountId: fund.account_id, fundName: fund.name, capMinor: reserved }
+}
+
+/** Mark bought on an item that has a fund: the expense carries the fund link when it is on the fund's account (no cap). */
+export const withItemFund = (p: WishlistPrefill, fund: Pick<ReservedFund, 'id' | 'name' | 'account_id'> | undefined): WishlistPrefill =>
+  fund && p.mode === 'buy' ? { ...p, reservedFundId: fund.id, fundAccountId: fund.account_id, fundName: fund.name } : p
 
 /** The transaction a funding or purchase records: the parsed form plus the link (set at creation only). */
 export const withWishlistLink = (t: NewTransaction, p: Pick<WishlistPrefill, 'wishlistItemId'>): NewTransaction => ({ ...t, wishlist_item_id: p.wishlistItemId })

@@ -4,6 +4,7 @@ import { buildDashboard, type DashboardData, type DashboardInputs } from '../das
 import type { createDashboardServiceFor } from '../dashboard/dashboardService'
 import type { ReportInputs, ReportRow } from '../reports/report'
 import type { createReportsServiceFor } from '../reports/reportsService'
+import { buildFunds, fundsKey } from '../reserved/reserved'
 import type { createTransactionService } from '../transactions/transactionService'
 import { readThrough, type Cache, type ReadResult } from './db/cache'
 import type { OutboxItem } from './outbox/outbox'
@@ -56,6 +57,8 @@ export function loadDashboard(
     const d = await svc.load(walletId, month, pendingIds(items, walletId))
     // the Accounts page reads the same baseline, so it also works offline after only the Dashboard was opened
     cache?.put(accountsKey(userId, walletId), { accounts: d.accounts, confirmed: d.confirmed }).catch((e) => console.error('[offline] cache write failed', e))
+    // the Accounts, Wishlist and Events pages read the same funds baseline (spec 12.3)
+    if (d.funds) cache?.put(fundsKey(userId, walletId), d.funds).catch((e) => console.error('[offline] cache write failed', e))
     return d
   }, onSettled)
 }
@@ -100,6 +103,8 @@ export const projectAccounts = (s: { accounts: readonly Account[]; confirmed: re
 export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[], walletId: string, today?: string): DashboardData =>
   buildDashboard({
     ...s,
+    // funds + pending linked expenses (a queued Spend from fund lowers Reserved at once); a snapshot without funds shows no Reserved figure
+    fundFigures: s.funds ? buildFunds(s.funds, items, walletId) : null,
     accounts: projectAccounts(s, items, walletId),
     // expense + income baseline rows go through one projection, so pending income/expenses show and synced ones count once
     // the chain months' rows (rollover) join the same list: a pending edit of an earlier expense then moves the carry too
