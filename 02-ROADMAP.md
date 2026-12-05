@@ -98,7 +98,7 @@ In-app notification centre and alerts for upcoming bills, credit-card due dates,
 
 ## Custom Categories
 
-Income categories were promoted into the spec (section 11.1) and built (see `03-CHANGELOG.md`). What remains here: user-defined category creation beyond the owner-managed defaults (for example members proposing categories, icons or colours, or income subcategories).
+Income categories (spec section 11.1) and archived categories with an optional colour (section 11.2) were promoted into the spec. What remains here: members creating or proposing categories, category icons, and income subcategories.
 
 ## Recurring and Planned Purchases
 
