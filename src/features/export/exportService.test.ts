@@ -35,6 +35,8 @@ const base = (extra: Tables = {}): Tables => ({
   account_summaries: [],
   categories: [],
   budgets: [],
+  events: [],
+  event_category_limits: [],
   transactions: [],
   recurring_rules: [],
   recurring_skips: [],
@@ -50,6 +52,20 @@ const budgetRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ id: `b${i}`, wallet_id: 'w1', category_id: 'c1', month: '2026-10-01', amount_minor: i + 1 }))
 
 describe('loadExport', () => {
+  it('includes the wallet events with their category limits', async () => {
+    const events = [{ id: 'e1', wallet_id: 'w1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000 }]
+    const event_category_limits = [{ event_id: 'e1', wallet_id: 'w1', category_id: 'c1', limit_minor: 40000 }]
+    const doc = await loadExport(fakeClient(base({ events, event_category_limits })).client, ME)
+    expect(doc.counts.events).toBe(1)
+    expect(doc.wallets[0]!.events).toEqual([{ id: 'e1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, currency: 'PHP', category_limits: [{ category_id: 'c1', limit_minor: 40000 }] }])
+  })
+  it('includes the wallet events with their category limits', async () => {
+    const events = [{ id: 'e1', wallet_id: 'w1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000 }]
+    const event_category_limits = [{ event_id: 'e1', wallet_id: 'w1', category_id: 'c1', limit_minor: 40000 }]
+    const doc = await loadExport(fakeClient(base({ events, event_category_limits })).client, ME)
+    expect(doc.counts.events).toBe(1)
+    expect(doc.wallets[0]!.events).toEqual([{ id: 'e1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, currency: 'PHP', category_limits: [{ category_id: 'c1', limit_minor: 40000 }] }])
+  })
   it('includes the wallet recurring rules, their skips and the transaction link fields', async () => {
     const rule = { id: 'r1', wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent', frequency: 'monthly', interval_count: 1, start_date: '2026-10-01', end_date: null, paused_at: null, created_by: ME }
     const linked = { ...txRows(1)[0]!, recurring_rule_id: 'r1', occurrence_date: '2026-10-01' }

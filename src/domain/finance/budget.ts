@@ -36,26 +36,38 @@ export function calculateBudgetStatus(budget: Minor, spent: Minor): BudgetStatus
 }
 
 /**
- * Expense spending per TOP-LEVEL category for one month ("YYYY-MM-01"). A subcategory expense counts toward its
- * parent, a direct top-level expense toward itself; each expense lands in exactly one bucket. Income, transfers
- * and other months are ignored. `txs` must already be one wallet's (Transaction has no wallet_id).
- * Dates are YYYY-MM-DD strings, so the month test is a prefix compare: no Date, no timezone.
+ * Expense spending per TOP-LEVEL category over the dates `inRange` accepts. A subcategory expense counts toward its
+ * parent, a direct top-level expense toward itself; each expense lands in exactly one bucket. Income and transfers are
+ * ignored, and so is an expense whose category is unknown. `txs` must already be one wallet's (Transaction has no wallet_id).
+ * Dates are YYYY-MM-DD strings, so range tests are plain string compares: no Date, no timezone.
+ */
+export function spendingByTopCategory(
+  txs: readonly Pick<Transaction, 'type' | 'amount_minor' | 'category_id' | 'date'>[],
+  categories: readonly CategoryRef[],
+  inRange: (date: string) => boolean,
+): Map<string, Minor> {
+  const parentOf = new Map(categories.map((c) => [c.id, c.parentId]))
+  const out = new Map<string, Minor>()
+  for (const t of txs) {
+    if (t.type !== 'expense' || !t.category_id || !inRange(t.date)) continue
+    if (!parentOf.has(t.category_id)) continue
+    const top = parentOf.get(t.category_id) ?? t.category_id
+    out.set(top, add(out.get(top) ?? 0, t.amount_minor))
+  }
+  return out
+}
+
+/**
+ * Expense spending per TOP-LEVEL category for one month ("YYYY-MM-01"): spendingByTopCategory over that month.
+ * Income, transfers and other months are ignored. The month test is a prefix compare: no Date, no timezone.
  */
 export function spendingByBudgetCategory(
   txs: readonly Pick<Transaction, 'type' | 'amount_minor' | 'category_id' | 'date'>[],
   categories: readonly CategoryRef[],
   month: string,
 ): Map<string, Minor> {
-  const parentOf = new Map(categories.map((c) => [c.id, c.parentId]))
   const prefix = month.slice(0, 7)
-  const out = new Map<string, Minor>()
-  for (const t of txs) {
-    if (t.type !== 'expense' || !t.category_id || !t.date.startsWith(prefix)) continue
-    if (!parentOf.has(t.category_id)) continue
-    const top = parentOf.get(t.category_id) ?? t.category_id
-    out.set(top, add(out.get(top) ?? 0, t.amount_minor))
-  }
-  return out
+  return spendingByTopCategory(txs, categories, (d) => d.startsWith(prefix))
 }
 
 /**

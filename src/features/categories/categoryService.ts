@@ -71,7 +71,7 @@ export function createCategoryService(client: SupabaseClient) {
         // 23503 = foreign_key_violation: a transaction, budget or recurring rule references it (or a subcategory of it). A rule is named (spec 9.3).
         const named = error.code === '23503' ? await createRecurringService(client).inUseMessage('category', c.id) : null
         const msg = named ?? (error.code === '23503'
-          ? 'This category has transaction history, a budget or a recurring rule and cannot be deleted.'
+          ? 'This category has transaction history, a budget, an event limit or a recurring rule and cannot be deleted.'
           : 'Could not delete the category. Please try again.')
         fail(msg, error)
       }

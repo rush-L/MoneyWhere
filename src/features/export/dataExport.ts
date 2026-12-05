@@ -8,6 +8,7 @@ import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
 import type { InstallmentPlan } from '../installments/installments'
 import { kindOf, type Category } from '../categories/category'
+import type { WalletEvent } from '../events/events'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
@@ -24,6 +25,8 @@ export interface WalletExportInput {
   accounts: readonly Account[]
   categories: readonly Category[]
   budgets: readonly Budget[]
+  /** The wallet's events with their category limits (spec 12.2). */
+  events: readonly WalletEvent[]
   transactions: readonly TransactionRow[]
   recurringRules: readonly RecurringRule[]
   recurringSkips: readonly RecurringSkip[]
@@ -70,7 +73,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -146,6 +149,16 @@ export function buildExport(input: ExportInput) {
           created_by_label: by.label,
         }
       }),
+      // Events (spec 12.2), field by field. Additive: schema_version stays 1. They carry no user reference.
+      events: events.map((e) => ({
+        id: e.id,
+        name: e.name,
+        start_date: e.startDate,
+        end_date: e.endDate,
+        limit_minor: e.limitMinor,
+        currency: wallet.currency,
+        category_limits: e.categoryLimits.map((l) => ({ category_id: l.categoryId, limit_minor: l.limitMinor })),
+      })),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -190,6 +203,7 @@ export function buildExport(input: ExportInput) {
       accounts: sum((w) => w.accounts.length),
       categories: sum((w) => w.categories.length),
       budgets: sum((w) => w.budgets.length),
+      events: sum((w) => w.events.length),
       transactions: sum((w) => w.transactions.length),
       recurring_rules: sum((w) => w.recurring_rules.length),
       recurring_skips: sum((w) => w.recurring_skips.length),
