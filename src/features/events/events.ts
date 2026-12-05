@@ -282,3 +282,6 @@ export function parseEvent(i: EventInput, topLevelIds: readonly string[]): { ok:
   }
   return { ok: true, value: { name, start_date: i.startDate, end_date: i.endDate, limit_minor, category_limits } }
 }
+
+/** The event budget as a budget line, so the shared status words, percentage and meter can draw it (no carry-over for events). */
+export const totalLine = (p: EventProgress): BudgetLine => ({ categoryId: 'event', amount: p.total.budget, carryIn: 0, ...p.total })

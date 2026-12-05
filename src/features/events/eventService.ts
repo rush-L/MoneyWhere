@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import { formatDate } from '../../ui/formatDate'
 import type { Transaction } from '../../domain/finance'
-import { EVENT_COLUMNS, EVENT_LIMIT_COLUMNS, eventFromRow, type EventLimitRow, type EventRow, type EventTx, type ParsedEvent, type WalletEvent } from './events'
+import { EVENT_COLUMNS, EVENT_LIMIT_COLUMNS, eventFromRow, type EventLimitRow, type EventRow, type ParsedEvent, type WalletEvent } from './events'
 
 /** Message is always safe to show to the user. */
 export class EventError extends Error {}
@@ -71,7 +71,7 @@ export function createEventService(client: SupabaseClient) {
       return rows.map((r) => eventFromRow(r, limits))
     },
     /** Expenses and income of one wallet dated from..to, both included (the span of its events). Filtered and paged by the database. */
-    spending(walletId: string, from: string, to: string): Promise<EventTx[]> {
+    spending(walletId: string, from: string, to: string): Promise<EventTxRow[]> {
       return pageAll<EventTxRow>(
         (a, b) =>
           client.from('transactions').select(EVENT_TX_COLUMNS).eq('wallet_id', walletId).in('type', ['expense', 'income']).gte('date', from).lte('date', to).order('id').range(a, b).returns<EventTxRow[]>(),
