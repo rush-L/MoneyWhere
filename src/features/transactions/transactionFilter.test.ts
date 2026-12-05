@@ -199,3 +199,21 @@ describe('categoryFilterOptions', () => {
     expect(categoryFilterOptions([c('s', 'Salary', 'income')]).map((x) => x.label)).toEqual(['Salary'])
   })
 })
+
+describe('categoryFilterOptions and archived categories (spec 11.2)', () => {
+  const c = (id: string, name: string, kind: Category['kind'], parentId: string | null = null, o: Partial<Category> = {}): Category => ({ id, walletId: 'w', parentId, name, kind, ...o })
+  const ARCH = '2026-11-01T00:00:00Z'
+  it('still lists archived categories, marked, after every active one (both kinds)', () => {
+    const o = categoryFilterOptions([c('f', 'Food', 'expense', null, { archivedAt: ARCH }), c('g', 'Groceries', 'expense', 'f'), c('h', 'Health', 'expense'), c('s', 'Salary', 'income'), c('b', 'Bonus', 'income', null, { archivedAt: ARCH })])
+    expect(o.map((x) => x.label)).toEqual(['Expense · Health', 'Income · Salary', 'Expense · Food (Archived)', 'Expense · Food › Groceries (Archived)', 'Income · Bonus (Archived)'])
+    expect(o.map((x) => x.value)).toEqual(['h', 's', 'f', 'g', 'b'])
+  })
+  it('a subcategory archived on its own is marked; its siblings are not', () => {
+    const o = categoryFilterOptions([c('f', 'Food', 'expense'), c('g', 'Groceries', 'expense', 'f', { archivedAt: ARCH }), c('k', 'Coffee', 'expense', 'f')])
+    expect(o.map((x) => x.label)).toEqual(['Food', 'Food › Coffee', 'Food › Groceries (Archived)'])
+  })
+  it('carries the colour (a subcategory shows its parent\'s) for the swatch', () => {
+    const o = categoryFilterOptions([c('f', 'Food', 'expense', null, { color: 'orange' }), c('g', 'Groceries', 'expense', 'f'), c('h', 'Health', 'expense')])
+    expect(o.map((x) => x.color)).toEqual(['orange', 'orange', null])
+  })
+})

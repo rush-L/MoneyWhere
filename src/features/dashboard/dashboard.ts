@@ -3,7 +3,7 @@ import type { Account } from '../accounts/account'
 import { toRolloverBudget, type Budget } from '../budgets/budget'
 import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
-import type { Category } from '../categories/category'
+import { colorOf, type Category, type CategoryColor } from '../categories/category'
 import { syncCounts } from '../offline/syncLabels'
 import { todayLocal } from '../transactions/transaction'
 import { activeWallets, type Wallet } from '../wallets/wallet'
@@ -34,7 +34,7 @@ export interface DashboardData {
   budgetCount: number
   /** False when the earlier months a carry needs were never loaded (a snapshot from before rollover): limits then show the amounts only and the page says so. Never silently zero. */
   carryAvailable: boolean
-  attention: (BudgetLine & { name: string })[]
+  attention: (BudgetLine & { name: string; color: CategoryColor | null })[]
 }
 
 export type CreditAttention =
@@ -62,6 +62,7 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
   const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null
   const sum = summarizeBudgets(i.budgets, spendingByBudgetCategory(i.spend, i.categories, i.month), lines ? carryInByCategory(lines) : undefined)
   const nameOf = new Map(i.categories.map((c) => [c.id, c.name]))
+  const colorByCategory = new Map(i.categories.map((c) => [c.id, colorOf(c, i.categories)]))
   const totals = walletTotals(i.accounts)
   return {
     month: i.month,
@@ -76,7 +77,7 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
     totalRemaining: sum.totalRemaining,
     budgetCount: sum.lines.length,
     carryAvailable: i.carry !== undefined,
-    attention: sum.lines.slice(0, ATTENTION_COUNT).map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category' })),
+    attention: sum.lines.slice(0, ATTENTION_COUNT).map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category', color: colorByCategory.get(l.categoryId) ?? null })),
   }
 }
 

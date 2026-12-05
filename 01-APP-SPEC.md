@@ -210,7 +210,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Edit / delete **own** transactions (`created_by` = self) | Yes | Yes |
 | Edit / delete **another member's** transaction | Yes | No |
 | Edit / delete a transaction whose `created_by` is anonymized (former account) | Yes | No |
-| Manage accounts, categories, budgets (including budget rollover, section 12.1) | Yes | No |
+| Manage accounts, categories (including archive and colour, section 11.2), budgets (including budget rollover, section 12.1) | Yes | No |
 | Create recurring rules (section 9.3) | Yes | Yes |
 | Edit / pause / delete **own** recurring rules | Yes | Yes |
 | Edit / pause / delete **another member's** or an anonymized recurring rule | Yes | No |
@@ -591,7 +591,33 @@ The server enforces category use, not only the UI:
 - A queued offline transaction that breaks these rules is rejected when it syncs. It is shown as failed and is never changed or dropped silently (section 14).
 - Income categories do not affect any balance, budget or Dashboard figure. Monthly Income stays the sum of all income in the month (section 13).
 
-**Custom categories beyond the owner-managed defaults** are not required now (section 25).
+## 11.2 Archived categories and colours
+
+A category that transactions use cannot be deleted (section 11.1), so old categories stay in every picker. **Archive** hides a category from new entries without changing any history. Archive, unarchive and colour are owner-managed, like every other category change (section 6.1). Members see the archived state and the colour.
+
+**Archive**
+
+- A category is **active** or **archived**. Archiving a top-level expense category also hides its subcategories. Unarchiving it restores the subcategories that were not archived on their own. A subcategory can be archived on its own. While its parent is archived, a subcategory shows as archived, and the parent is unarchived first.
+- An archived category is left out of every picker for **new** entries: the add-transaction form, quick entry suggestions (recent and last-used categories, voice entry), the budget form and the recurring rule form.
+- History is unchanged. Existing transactions, budgets and rules keep their category. Editing a transaction that uses an archived category shows it as the current choice, marked *(archived)*. The person can keep it, or change to an active category, but cannot change back to the archived one afterwards.
+- Transaction filters and Reports still list archived categories, marked *Archived*, after the active ones. Figures are unchanged.
+- **The server never refuses a transaction because its category is archived.** Archive is a picker rule only, so a queued offline transaction or another device's entry for that category always syncs normally.
+- **Archiving is refused** while either of these uses the category, or, for a top-level category, one of its subcategories:
+  - a budget for the current month or a later month. Past budgets do not block it. The device checks its local month and the server checks its own date; either one refusing is enough.
+  - a recurring rule whose end date has not passed, paused rules included. A rule that has ended does not block it.
+
+  The error names the budget's month or the rule, as the delete error does (section 9.3). Unarchiving is never refused.
+- Delete is unchanged. An unused category can be deleted whether it is active or archived.
+- Names stay unique per wallet and kind, archived categories included (section 11.1). Adding a name that an archived category already uses is refused with *"An archived category has that name. Unarchive it instead."*
+
+**Colour**
+
+- A top-level category (expense or income) may have an optional colour from a fixed palette of eight: blue, teal, green, amber, orange, pink, purple, grey. It is stored as the colour's name. Each name maps to a shade (a `--c-*` token) with at least 3:1 contrast against the surfaces it sits on. The shades can be tuned later, for example for a dark scheme, without changing data.
+- Subcategories have no colour of their own and show their parent's. The database enforces both rules.
+- A category without a colour shows the neutral default. Colour is never the only signal: the name is always shown beside it.
+- The colour shows as a small swatch next to the category name on the Categories page, in pickers, in transaction rows, budget rows and Reports category rows.
+
+**Not in this slice:** members creating or proposing categories, icons, and income subcategories (section 25).
 
 ---
 
@@ -768,6 +794,8 @@ Transactions must not be silently lost.
 - Replay is idempotent like any CREATE (same UUID). A replay that hits the (rule, occurrence) unique key from another confirmation becomes **BLOCKED** with *"This occurrence was already recorded."* It is never retried, never dropped and never turned into a different transaction. A replay for a rule that was deleted in the meantime still records the transaction, without a link to a rule. Archived-wallet and payer rejections behave as for any other transaction.
 
 **Credit cards, loans and Net Worth (sections 7.1, 8.1):** credit limit and due day are account fields, so changing them needs a connection, like every other account change. Owed, Net Worth, the limit status and the due label are computed on the device from the same balances the Dashboard shows, so pending outbox items move them at once and they work from the saved snapshot. The Reports snapshot also keeps each transaction's account and destination account, and each account's type and opening balance, which the Net Worth report needs. Notes, creators and payers are still left out. A snapshot saved before this change has none of these fields: the Net Worth report then names that wallet in a note and leaves it out, never counting it as zero, until Reports can load it again.
+
+**Archived categories and colours (section 11.2):** archive, unarchive and colour need a connection, like every other category change. They are never queued. Archiving is allowed while this device has pending transactions for that category: the server accepts them when they sync. The categories snapshot keeps each category's archived state and colour. A snapshot saved before this change has neither, so every category reads as active with no colour until the next load.
 
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
@@ -1000,6 +1028,16 @@ At minimum test:
 - RLS: owner and member create rules; member edits/deletes own only; owner manages all including anonymized; any member confirms and skips; non-member, former member and anon denied on rules, skips and linked inserts; archived wallet refuses confirm and skip; account or category used by a rule cannot be deleted
 - Account deletion anonymizes rules; export includes rules and skips
 
+### Archived categories and colours
+
+- Archived categories are left out of every new-entry picker and quick suggestion, and still listed (marked) in filters and Reports; archiving a parent hides its subcategories, and unarchiving restores only those not archived on their own
+- Editing a transaction with an archived category keeps it; figures in the Dashboard, Budgets and Reports are unchanged by archiving
+- The server accepts a transaction (direct and outbox replay) whose category is archived
+- Archive refused for a budget in the current or a later month and for a rule that has not ended (paused included), also through a subcategory; allowed for past-only budgets and ended rules; the error names the budget or rule
+- Duplicate name of an archived category is refused with the unarchive hint
+- Colour: only the eight palette names; refused on a subcategory; subcategories display their parent's colour; a snapshot without the new fields reads as active and uncoloured
+- RLS: the owner can archive, unarchive and set colour; a member, a non-member, a former member and anon cannot
+
 ### Financial calculations
 
 Test:
@@ -1111,5 +1149,5 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Events | |
 | Planned purchases | Recurring transactions are built (section 9.3); reminders by push or email stay with notifications |
 | Offline writes for non-transaction data | Offline writes are transactions only |
-| Custom categories | Owner-managed categories only (income categories: section 11.1) |
+| Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

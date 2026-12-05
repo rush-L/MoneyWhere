@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { activeCategories, type Category } from '../categories/category'
 import { parseVoice } from './voiceEntry'
 
 const accounts = [{ id: 'a-cash', name: 'Cash' }, { id: 'a-gcash', name: 'GCash' }, { id: 'a-bdo', name: 'BDO Savings' }]
@@ -46,5 +47,15 @@ describe('income categories by voice', () => {
     expect(v('received gifts 500 cash')).toMatchObject({ type: 'income', categoryId: 'i-gifts' })
     expect(v('gifts 500 cash')).toMatchObject({ type: 'expense', categoryId: 'c-gifts' })
     expect(v('received food 500 cash')).toMatchObject({ type: 'income', categoryId: '' }) // Food is an expense category
+  })
+})
+
+describe('voice entry and archived categories (spec 11.2)', () => {
+  const cat = (id: string, name: string, o: Partial<Category> = {}): Category => ({ id, walletId: 'w', parentId: null, name, kind: 'expense', ...o })
+  const all = [cat('c-coffee', 'Coffee', { archivedAt: '2026-11-01T00:00:00Z' }), cat('c-food', 'Food'), cat('c-kid', 'Lunch', { parentId: 'c-old' }), cat('c-old', 'Old', { archivedAt: 'x' })]
+  it('does not pick an archived category, nor a subcategory of an archived parent; active ones still match', () => {
+    expect(parseVoice('coffee 120 cash', accounts, activeCategories(all))).toMatchObject({ amount: '120', accountId: 'a-cash', categoryId: '' })
+    expect(parseVoice('lunch 80 cash', accounts, activeCategories(all)).categoryId).toBe('')
+    expect(parseVoice('food 80 cash', accounts, activeCategories(all)).categoryId).toBe('c-food')
   })
 })

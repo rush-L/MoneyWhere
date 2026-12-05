@@ -17,6 +17,7 @@ import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Field } from '../../ui/Field'
 import { BudgetProgress } from '../../ui/BudgetProgress'
+import { Swatch } from '../categories/Swatch'
 import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
 import { Section } from '../../ui/Section'
@@ -155,7 +156,7 @@ function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Walle
               <ul className="attention">
                 {data.attention.map((l) => (
                   <li key={l.categoryId}>
-                    <BudgetProgress name={l.name} line={l} />
+                    <BudgetProgress name={l.name} line={l} swatch={<Swatch color={l.color} />} />
                   </li>
                 ))}
               </ul>

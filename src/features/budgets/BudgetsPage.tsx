@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { carryInByCategory, computeRollover, formatMinor, spendingByBudgetCategory, spentLookup, summarizeBudgets, type BudgetLine } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
-import { budgetableCategories, type Category } from '../categories/category'
+import { budgetableCategories, colorOf, type Category } from '../categories/category'
+import { Swatch } from '../categories/Swatch'
 import { readThrough, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { budgetsKey } from '../offline/localFinance'
@@ -89,6 +90,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
 
   const topLevel = budgetableCategories(categories ?? []) // top-level EXPENSE categories only; income categories cannot have budgets
   const nameOf = new Map((categories ?? []).map((c) => [c.id, c.name]))
+  const colorOfId = (id: string) => { const c = (categories ?? []).find((x) => x.id === id); return c ? colorOf(c, categories ?? []) : null }
   const loaded = data?.month === month ? data : null // hides the previous month's rows while the next one loads
   // spending = server rows + pending local expenses; the chain months' rows go through the same projection, so a queued expense moves the carry
   const allRows = loaded && categories ? localSpend([...loaded.spend, ...(loaded.carry?.spend ?? [])], [], items, wallet.id) : []
@@ -128,7 +130,7 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
     const rolloverOn = info ? info.rollover : b.rollover === true
     return (
       <li key={b.id} className="card budget">
-        <BudgetProgress name={name} line={line}>
+        <BudgetProgress name={name} line={line} swatch={<Swatch color={colorOfId(b.categoryId)} />}>
           {rolloverOn && (
             <>
               <span className="bp-carry-on"><Badge tone="info">Carries over</Badge></span>
@@ -216,10 +218,13 @@ export function BudgetsPage({ wallet, userId, onBack }: { wallet: Wallet; userId
         <Dialog open={addOpen} onClose={() => setAddOpen(false)} dismissible={!busy} title={`New budget for ${monthLabel(month)}`}>
           <form onSubmit={add} noValidate>
             <Field label="Category">
-              <select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} disabled={busy}>
-                <option value="">Choose a category</option>
-                {topLevel.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <span className="select-swatch">
+                {form.categoryId && <Swatch color={colorOfId(form.categoryId)} />}
+                <select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} disabled={busy}>
+                  <option value="">Choose a category</option>
+                  {topLevel.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </span>
             </Field>
             <Field label="Month">
               <input type="month" value={month.slice(0, 7)} onChange={(e) => e.target.value && setMonth(`${e.target.value}-01`)} disabled={busy} />

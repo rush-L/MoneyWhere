@@ -7,16 +7,16 @@ import { Money } from './Money'
 
 /**
  * One budget's progress, shared by the Dashboard and the Budgets page so the same budget reads the same on both.
- * `line` is the domain's budget line (limit = amount + carry-over); nothing is derived here. `children` is the slot for actions.
+ * `line` is the domain's budget line (limit = amount + carry-over); nothing is derived here. `swatch` is the category's colour dot, drawn beside the name. `children` is the slot for actions.
  */
-export function BudgetProgress({ name, line, children }: { name: string; line: BudgetLine; children?: ReactNode }) {
+export function BudgetProgress({ name, line, swatch, children }: { name: string; line: BudgetLine; swatch?: ReactNode; children?: ReactNode }) {
   const badge = statusBadge(line)
   const pct = percentLabel(line.percentUsed, line.status) // null when the limit is zero or below: no percentage is shown
   const carry = carryLabel(line.carryIn)
   return (
     <div className="budget-progress">
       <div className="bp-head">
-        <strong>{name}</strong>
+        <strong className="with-swatch">{swatch}{name}</strong>
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
       <Meter percent={line.percentUsed} status={line.status} label={`${name} budget used`} />

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CATEGORY_KIND_CODE, WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
-import { ALREADY_RECORDED, RULE_COLUMNS, inUseMessage, type NewRule, type OccurrenceLink, type RecurringRule, type RecurringSkip, type RecurringSnapshot } from './recurring'
+import { ALREADY_RECORDED, RULE_COLUMNS, archiveBlockedByRule, inUseMessage, type NewRule, type OccurrenceLink, type RecurringRule, type RecurringSkip, type RecurringSnapshot } from './recurring'
 
 /** Message is always safe to show to the user. */
 export class RecurringError extends Error {}
@@ -94,6 +94,12 @@ export function createRecurringService(client: SupabaseClient) {
       const { data, error } = await (what === 'account' ? q.or(`account_id.eq.${id},destination_account_id.eq.${id}`) : q.eq('category_id', id)).order('created_at').returns<Pick<RecurringRule, 'note' | 'type' | 'amount_minor' | 'frequency' | 'interval_count'>[]>()
       if (error || !data || data.length === 0) return null
       return inUseMessage(what, data)
+    },
+    /** The message for a category archive the server refused because this rule has not ended (null = lookup failed: the caller falls back). */
+    async archiveBlockMessage(ruleId: string): Promise<string | null> {
+      const { data, error } = await client.from('recurring_rules').select('note, type, amount_minor, frequency, interval_count').eq('id', ruleId).returns<Pick<RecurringRule, 'note' | 'type' | 'amount_minor' | 'frequency' | 'interval_count'>[]>()
+      if (error || !data || data.length === 0) return null
+      return archiveBlockedByRule(data[0]!)
     },
   }
 }

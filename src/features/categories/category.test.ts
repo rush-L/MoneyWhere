@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { budgetableCategories, categoriesOfKind, categoryCounts, categoryFromRow, countLine, groupCategories, incomeCategories, kindForType, kindOf, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category } from './category'
+import { activeCategories, activeFirst, archiveAction, archivedListing, budgetableCategories, CATEGORY_COLORS, colorOf, expensePickerGroups, incomePickerOptions, isCategoryArchived, isCategoryColor, pickerLabel, swatchColor, categoriesOfKind, categoryCounts, categoryFromRow, countLine, groupCategories, incomeCategories, kindForType, kindOf, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category } from './category'
 
 describe('categoryFromRow', () => {
   it('maps snake_case columns and keeps a null parent', () => {
-    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense' })).toEqual({ id: 'c', walletId: 'w', parentId: null, name: 'Food', kind: 'expense' })
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense' })).toEqual({ id: 'c', walletId: 'w', parentId: null, name: 'Food', kind: 'expense', archivedAt: null, color: null })
     expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: 'p', name: 'Coffee', kind: 'expense' })).toMatchObject({ parentId: 'p' })
   })
 })
@@ -110,5 +110,89 @@ describe('category kinds', () => {
   it('a pending income blocks deleting its income category', () => {
     expect(pendingDeleteBlock(mixed[3]!, mixed, new Set(['sal']))).toBe('self')
     expect(pendingDeleteBlock(mixed[3]!, mixed, new Set(['biz']))).toBeNull()
+  })
+})
+
+describe('archive and colour (spec 11.2)', () => {
+  const c = (id: string, name: string, parentId: string | null = null, o: Partial<Category> = {}): Category => ({ id, walletId: 'w', parentId, name, kind: 'expense', ...o })
+  const ARCH = '2026-11-01T00:00:00Z'
+  const tree = [c('food', 'Food', null, { color: 'blue' }), c('groc', 'Groceries', 'food'), c('cof', 'Coffee', 'food'), c('fun', 'Fun'), c('inc', 'Salary', null, { kind: 'income', color: 'green' }), c('inc2', 'Gifts', null, { kind: 'income' })]
+
+  it('maps archived_at and color from a row; a row or snapshot without them reads as active and uncoloured; an unknown colour is dropped', () => {
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense', archived_at: ARCH, color: 'teal' })).toMatchObject({ archivedAt: ARCH, color: 'teal' })
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense' })).toMatchObject({ archivedAt: null, color: null })
+    expect(categoryFromRow({ id: 'c', wallet_id: 'w', parent_id: null, name: 'Food', kind: 'expense', color: 'red' })).toMatchObject({ color: null })
+    const old = { id: 'c', walletId: 'w', parentId: null, name: 'Food', kind: 'expense' } as Category // saved before this change
+    expect(isCategoryArchived(old, [old])).toBe(false)
+    expect(colorOf(old, [old])).toBeNull()
+    expect(activeCategories([old])).toEqual([old])
+  })
+  it('the palette has the eight names and each maps to its own token', () => {
+    expect([...CATEGORY_COLORS]).toEqual(['blue', 'teal', 'green', 'amber', 'orange', 'pink', 'purple', 'grey'])
+    expect(CATEGORY_COLORS.every(isCategoryColor)).toBe(true)
+    expect(isCategoryColor('red')).toBe(false)
+    expect(swatchColor('teal')).toBe('var(--c-cat-teal)')
+    expect(swatchColor(null)).toBe('var(--c-cat-none)')
+    expect(swatchColor(undefined)).toBe('var(--c-cat-none)')
+  })
+  it('an archived parent also hides its subcategories, and unarchiving it restores those not archived on their own', () => {
+    const archivedParent = tree.map((x) => (x.id === 'food' ? { ...x, archivedAt: ARCH } : x.id === 'cof' ? { ...x, archivedAt: ARCH } : x))
+    expect(archivedParent.filter((x) => isCategoryArchived(x, archivedParent)).map((x) => x.id)).toEqual(['food', 'groc', 'cof'])
+    const restored = archivedParent.map((x) => (x.id === 'food' ? { ...x, archivedAt: null } : x))
+    expect(restored.filter((x) => isCategoryArchived(x, restored)).map((x) => x.id)).toEqual(['cof']) // Coffee was archived on its own
+  })
+  it('a subcategory can be archived on its own without touching its parent or siblings', () => {
+    const t = tree.map((x) => (x.id === 'cof' ? { ...x, archivedAt: ARCH } : x))
+    expect(activeCategories(t).map((x) => x.id)).toEqual(['food', 'groc', 'fun', 'inc', 'inc2'])
+  })
+  it('pickers leave archived categories out, and offer an archived current choice marked (archived)', () => {
+    const t = tree.map((x) => (x.id === 'fun' || x.id === 'cof' ? { ...x, archivedAt: ARCH } : x))
+    const names = (groups: ReturnType<typeof expensePickerGroups>) => groups.map((g) => [g.category.name, g.selectable, g.children.map((k) => k.name)])
+    expect(names(expensePickerGroups(t))).toEqual([['Food', true, ['Groceries']]])
+    expect(names(expensePickerGroups(t, 'fun'))).toEqual([['Food', true, ['Groceries']], ['Fun', true, []]]) // editing a transaction that uses Fun
+    expect(names(expensePickerGroups(t, 'cof'))).toEqual([['Food', true, ['Coffee', 'Groceries']]])
+    expect(pickerLabel(t.find((x) => x.id === 'fun')!, t)).toBe('Fun (archived)')
+    expect(pickerLabel(t.find((x) => x.id === 'food')!, t)).toBe('Food')
+    // once another category is chosen the archived one is no longer the current choice: it cannot be picked again
+    expect(expensePickerGroups(t, 'groc').flatMap((g) => [g.category.id, ...g.children.map((k) => k.id)])).not.toContain('fun')
+  })
+  it('a current choice under an archived parent keeps its group, with only the choice selectable', () => {
+    const t = tree.map((x) => (x.id === 'food' ? { ...x, archivedAt: ARCH } : x))
+    expect(expensePickerGroups(t)).toEqual([{ category: t[3], selectable: true, children: [] }])
+    const g = expensePickerGroups(t, 'groc')
+    expect(g.map((x) => [x.category.id, x.selectable, x.children.map((k) => k.id)])).toEqual([['food', false, ['groc']], ['fun', true, []]])
+  })
+  it('income pickers and budgets leave archived categories out too', () => {
+    const t = tree.map((x) => (x.id === 'inc' ? { ...x, archivedAt: ARCH } : x.id === 'fun' ? { ...x, archivedAt: ARCH } : x))
+    expect(incomePickerOptions(t).map((x) => x.id)).toEqual(['inc2'])
+    expect(incomePickerOptions(t, 'inc').map((x) => x.id)).toEqual(['inc2', 'inc'])
+    expect(budgetableCategories(t).map((x) => x.id)).toEqual(['food'])
+    expect(budgetableCategories(t, 'fun').map((x) => x.id)).toEqual(['food', 'fun'])
+  })
+  it('colour: a top-level category has its own, a subcategory shows its parent\'s, none is null', () => {
+    expect(colorOf(tree[0]!, tree)).toBe('blue')
+    expect(colorOf(tree[1]!, tree)).toBe('blue')
+    expect(colorOf(tree[3]!, tree)).toBeNull()
+    expect(colorOf(tree[4]!, tree)).toBe('green')
+    expect(colorOf(c('x', 'Orphan', 'gone'), tree)).toBeNull()
+  })
+  it('archiveAction: archive, unarchive, or unarchive the parent first', () => {
+    const t = tree.map((x) => (x.id === 'food' ? { ...x, archivedAt: ARCH } : x))
+    expect(archiveAction(t[3]!, t)).toBe('archive')
+    expect(archiveAction(t[0]!, t)).toBe('unarchive')
+    expect(archiveAction(t[1]!, t)).toBe('unarchive-parent-first')
+    expect(archiveAction({ ...t[1]!, archivedAt: ARCH }, t)).toBe('unarchive')
+  })
+  it('archivedListing counts archived top-level categories and own-archived subcategories under an active parent', () => {
+    const t = tree.map((x) => (x.id === 'food' || x.id === 'groc' || x.id === 'inc' ? { ...x, archivedAt: ARCH } : x))
+    expect(archivedListing(t).roots.map((x) => x.id)).toEqual(['food', 'inc'])
+    expect(archivedListing(t).count).toBe(2) // Groceries is archived under an archived parent: it rides with Food
+    const u = tree.map((x) => (x.id === 'cof' ? { ...x, archivedAt: ARCH } : x))
+    expect(archivedListing(u)).toMatchObject({ roots: [], count: 1 })
+    expect(archivedListing(u).subs.map((x) => x.id)).toEqual(['cof'])
+  })
+  it('activeFirst puts archived after active, each by name', () => {
+    const items = [{ name: 'B', a: true }, { name: 'C', a: false }, { name: 'A', a: true }, { name: 'D', a: false }]
+    expect(activeFirst(items, (x) => x.a).map((x) => x.name)).toEqual(['C', 'D', 'A', 'B'])
   })
 })

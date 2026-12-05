@@ -41,4 +41,10 @@ describe('recentCategories', () => {
     recentCategories(txs, cats, 'expense')
     expect(txs).toEqual(copy)
   })
+  it('never suggests an archived category, or a subcategory of an archived parent (spec 11.2)', () => {
+    const t = [{ ...cat('a'), archivedAt: '2026-11-01T00:00:00Z' }, cat('b'), { ...cat('kid'), parentId: 'a' }, { ...salary, archivedAt: '2026-11-01T00:00:00Z' }]
+    const txs = [tx('expense', 'a', '2026-01-04'), tx('expense', 'kid', '2026-01-03'), tx('expense', 'b', '2026-01-02'), tx('income', 'inc', '2026-01-01')]
+    expect(recentCategories(txs, t, 'expense').map((c) => c.id)).toEqual(['b'])
+    expect(recentCategories(txs, t, 'income')).toEqual([])
+  })
 })

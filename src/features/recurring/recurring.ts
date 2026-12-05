@@ -108,6 +108,13 @@ const nameList = (rules: readonly Pick<RecurringRule, 'note' | 'type' | 'amount_
 export const inUseMessage = (what: 'account' | 'category', rules: readonly Pick<RecurringRule, 'note' | 'type' | 'amount_minor' | 'frequency' | 'interval_count'>[]) =>
   `This ${what} is used by the recurring ${rules.length === 1 ? 'rule' : 'rules'} ${nameList(rules)}. Change or delete ${rules.length === 1 ? 'it' : 'them'} first.`
 
+/** The error for archiving a category a rule that has not ended still uses (spec 11.2). Names the rule, like the delete error. */
+export const archiveBlockedByRule = (rule: Pick<RecurringRule, 'note' | 'type' | 'amount_minor' | 'frequency' | 'interval_count'>) =>
+  `This category is used by the recurring rule "${ruleName(rule)}", which has not ended. End or delete the rule first, then archive the category.`
+
+/** Whether a rule still counts when archiving a category: its end date has not passed (paused rules count). `today` is YYYY-MM-DD. */
+export const ruleBlocksArchive = (r: Pick<RecurringRule, 'end_date'>, today: string) => r.end_date === null || r.end_date >= today
+
 export interface RuleInput {
   type: string
   accountId: string
