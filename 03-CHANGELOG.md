@@ -2,6 +2,25 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Scheduled reserving and fund notifications (2026-12-05)
+
+Implements the "Scheduled reserving" and "Notifications" parts of spec section 12.3 and the Reserved funds rows of section 16 (spec commit 9058339). **State: implemented and committed on branch `batch/9`, not pushed. Migration applied to DEV: not yet. Production: not yet.** No new dependency.
+
+- **Migration `20261112000000_reserve_schedules.sql` (forward-only):**
+  - `reserved_funds` gets five nullable schedule columns (`schedule_amount_minor` 1..bound, `schedule_frequency` weekly / monthly, `schedule_interval` 1..12, `schedule_start_date`, `schedule_end_date` >= start). One CHECK: the first four are all set or all empty, and the end date is empty without a schedule (23514). Added to the column-level insert and update grants; the existing member-wide update policy is the "any member manages the schedule" rule.
+  - `reserved_fund_entries.occurrence_date` (insert grant only, so it never changes; CHECK: only a reserve entry can have one). Unique index on `(fund_id, occurrence_date)` where not null: a second entry for an occurrence fails with 23505 ("This reserve was already recorded.").
+  - New table `reserved_fund_skips (fund_id, occurrence_date)` with `wallet_id` / `created_by` set by trigger (in no grant), composite FK to the fund with cascade, RLS in the same migration, select / insert / delete for current members. A per-occurrence advisory lock (`reserved_fund_occurrence_lock`) is taken by both the skip's before-insert trigger and the entry's after-insert trigger, as for `recurring_skips`: a skip is refused with the new code **MW010** when an entry exists, and an entry for a skipped occurrence deletes the skip. A non-member only gets the RLS refusal (the guard returns early). Archived wallets are not blocked (fund writes are allowed there).
+  - `delete_my_account` re-defined: copied unchanged from `20261111000000` plus one line anonymizing `reserved_fund_skips.created_by`.
+- **Behavior (app):**
+  - The schedule uses the recurring schedule function (`classifyOccurrences`, the 12-per-fund cap and the earlier count) unchanged, with the fund id as the rule id; the UI and parser allow weekly and monthly only. While a fund with a target is fully reserved nothing is due; it is listed again when Reserved drops. Suggested amount = min(schedule amount, Left to reserve). The Free cap of the reserve form is unchanged.
+  - Fund form: optional *Reserve on a schedule* section. Fund page: schedule text and next date, due / upcoming occurrences with Reserve and Skip, skipped dates with Unskip. Dashboard *Upcoming & due*: *Reserve for <fund>* rows after recurring occurrences and installment payments (Reserve opens the reserve form with the occurrence date and suggested amount; Skip stores a skip). All of it needs a connection.
+  - Notification centre: new group **Reserved funds** between Wishlist and Activity: scheduled reserve due / upcoming (opens the Dashboard), fully reserved, target date within 7 days or passed, overspent fund and over-reserved account (these open the wallet's Reserved view). Keys name the fund and its state and never hold an amount. A wallet whose funds cannot be loaded and has no snapshot is named as not loaded and its keys are kept.
+  - Export: each fund has `schedule` (or null) and `skipped_occurrences`; each entry has `occurrence_date` (schema version stays 1).
+- **Offline / snapshots:** the funds snapshot now also holds the schedule fields, entries' `occurrence_date` and the skips. A snapshot saved before this has none of them: it reads as no schedule and no skips (nothing is shown as due from it, and it is revalidated on every load).
+- **Tests added:** `supabase/tests/reserve_schedules.rls.test.ts` (17: allowed and denied for owner, member, former member, outsider, anon and cross-wallet, partial schedule, duplicate occurrence, release with a date, MW010, entry removes skip, immutability, cascade, archived wallet, account deletion, export reads); unit tests for every new pure function, service (23505 / MW010 messages), jsdom tests for the schedule form, the reserve form from an occurrence and the Upcoming & due rows, notification cases for each new notice, and `supabase/hosted/reserve_schedules.verify.ts` (not run yet). A truly concurrent skip vs reserve is not tested (PGlite has one connection); both orders are.
+- **Gates (local):** typecheck, lint, `npm test` (93 files, 1839 tests) and build pass.
+- **Not verified:** the migration on DEV and production; the hosted script; the new screens in a browser at the listed widths; tap targets of the new rows and form section; a real concurrent skip and reserve.
+
 ## Reserved funds and Available to spend (2026-12-05)
 
 Implements spec section 12.3 (commit 5b29074). **State: implemented, pushed on branch `batch/8`, not merged.** The migration is applied to DEV (2026-12-05; `supabase/hosted/reserved_funds.verify.ts` 4/4) and to production (2026-12-05, before merge). The app code reaches production only when the PR is merged and Vercel deploys it. No new dependency.
