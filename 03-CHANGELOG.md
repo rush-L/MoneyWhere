@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Installments and loan schedules (2026-12-05)
 
-New spec section 9.5 "Installments and loan schedules" (from the roadmap items "Installments" and "Debt / Loan Management"), with changes to sections 6.1, 7.1, 9.3, 10, 13, 14, 16, 17.1, 17.2, 21 and 25. New migration `20261104000000_installments.sql`, applied to DEV. **Not yet applied to production.**
+New spec section 9.5 "Installments and loan schedules" (from the roadmap items "Installments" and "Debt / Loan Management"), with changes to sections 6.1, 7.1, 9.3, 10, 13, 14, 16, 17.1, 17.2, 21 and 25. New migration `20261104000000_installments.sql`, applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - A plan schedules N monthly payments (2 to 60) into a Credit Card or Loan account. Each payment = (price + fee) / N rounded down, the remainder on the last. Payment dates follow the recurring monthly rule (day 29-31).
