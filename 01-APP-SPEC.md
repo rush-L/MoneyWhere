@@ -215,6 +215,10 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Edit / pause / delete **own** recurring rules | Yes | Yes |
 | Edit / pause / delete **another member's** or an anonymized recurring rule | Yes | No |
 | Confirm or skip any rule's occurrence | Yes | Yes |
+| Create installment plans and loan schedules (section 9.5) | Yes | Yes |
+| Change / end / resume / delete **own** plans | Yes | Yes |
+| Change / end / resume / delete **another member's** or an anonymized plan | Yes | No |
+| Confirm any plan's payment | Yes | Yes |
 | Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
 | Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
 | Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
@@ -342,7 +346,9 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10).
 
-**Not in this slice:** interest, minimum payments, statement cycles, installments and loan schedules (all in `02-ROADMAP.md`).
+**Installments and loan schedules** are in section 9.5.
+
+**Not in this slice:** interest, minimum payments and statement cycles (all in `02-ROADMAP.md`).
 
 ---
 
@@ -511,7 +517,7 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 
 **Where it appears**
 
-- **Dashboard:** an *Upcoming & due* card for the selected wallet lists due occurrences first, with an overdue marker, then upcoming ones. Each shows the rule's note or category, account, amount and date, with *Confirm* and *Skip*. An empty card is hidden; a wallet with no rules shows nothing.
+- **Dashboard:** an *Upcoming & due* card for the selected wallet (which also lists installment payments, section 9.5) lists due occurrences first, with an overdue marker, then upcoming ones. Each shows the rule's note or category, account, amount and date, with *Confirm* and *Skip*. An empty card is hidden; a wallet with no rules shows nothing.
 - **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount and creator (or *Former member*). It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
 - Due and upcoming occurrences also appear in the in-app notification centre (section 16). Reminders by push or email stay deferred.
 
@@ -600,6 +606,75 @@ For an item with a wallet that is not yet funded, the item shows *"Your wallet's
 - In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
 - The Dashboard does not show wishlist items in this slice. *Still want it?*, a near target date and *fully funded* appear in the notification centre (section 16).
 
+## 9.5 Installments and loan schedules
+
+An **installment plan** is a schedule of monthly payments into a Credit Card or Loan account. Like a recurring rule (section 9.3), it never moves money by itself. Each payment falls due, and a person **confirms** it, which records a normal **Payment** transfer into the account (sections 7.1, 10).
+
+**Two kinds, from the account's type**
+
+- **Card installment** (Credit Card): the whole purchase is an expense on the card on the purchase date, so the card owes all of it at once. That is spending in that month (section 8.1). An optional **flat fee** is a second expense on the card on the same date. The plan schedules the repayment of price + fee.
+- **Loan schedule** (Loan): a schedule only. The borrowing is already recorded (an opening balance or a *Loan → account* transfer, section 8), so no purchase or fee is recorded. The fee is always zero.
+
+**Plan fields**
+
+```text
+Account              a Credit Card or Loan account; fixed
+Principal            card: the purchase amount; loan: the amount to repay. Greater than zero, integer minor units
+Fee                  card only; 0 or more, integer minor units; default 0
+Number of payments   2 to 60
+First payment date   any date on or after the purchase date (card); default: the card's next due date after the
+                     purchase date when it has a due day (section 7.1), else one month after the purchase
+Pay from             optional; an asset account (Cash, E-wallet, Bank) of the same wallet; the default source at confirm
+Note                 optional, up to 500 characters
+Purchase             card only; the linked purchase expense (system-set)
+Fee expense          card only; the linked fee expense, when the fee is above zero (system-set)
+Ended                system-set when the plan is ended early
+created_by           system-set
+```
+
+Account, principal, fee, number of payments and first payment date are **fixed** once the plan exists, because they define the schedule and the recorded purchase. Note and Pay from can be changed. To change the schedule, the plan is deleted and created again.
+
+**Payments**
+
+- **Total** = principal + fee. **Each payment** = total ÷ N rounded down to a whole minor unit; the **last payment** is total − (N − 1) × that amount, so the payments add up to the total exactly. For example ₱10,000.00 + ₱300.00 fee in 3 payments gives ₱3,433.33, ₱3,433.33 and ₱3,433.34.
+- Payment *k* is due monthly from the first payment date, with the day 29-31 rule of section 9.3 (Jan 31 → Feb 28 → Mar 31).
+- Occurrence states are those of section 9.3 (**handled**, **due**, **upcoming** within 7 days, at most 12 due listed per plan) with one difference: **payments cannot be skipped**. A payment stays due until it is confirmed, or the plan is ended.
+- A plan is **completed** when all N payments are handled. **End plan** (for example when the rest was paid off in one go) marks every payment not yet handled as no longer due, keeps the confirmed ones, and can be undone (*Resume plan*).
+- **Remaining** = the sum of the scheduled amounts of the payments not yet handled, shown as *₱X left · 7 of 12 payments*. It is a schedule figure only: Owed always comes from the account balance (section 8.1), never from the plan.
+
+**Creating a plan**
+
+1. **Pay in installments** in the add-expense form, when the account is a Credit Card: the form adds the fee, the fee's category (default: the purchase's category), the number of payments, the first payment date and Pay from, and shows the payment amounts before saving. Saving records the purchase expense, the fee expense (if any) and the plan **in one server call**: all or nothing.
+2. **Pay in installments** on an existing expense on a Credit Card (from the transaction list): the principal is that expense's amount and the purchase date is its date. Saving records the fee expense (if any) and the plan in one server call. An expense can belong to at most one plan (unique key), and it must be a synced, non-pending transaction of the same wallet.
+3. **New loan schedule** from the Recurring page for a Loan account.
+
+All three need a connection and are never queued. They are refused while the wallet is archived, because they record transactions (section 5). The plan id and the transaction ids are generated on the device, so a retried call after a lost response finds the plan already created and never creates a second one.
+
+**Confirm**
+
+- Confirm opens the transfer form pre-filled as a Payment: source = Pay from (or empty), destination = the plan's account, amount = the scheduled amount, date = the payment date. The person can change the source, amount, date and note before saving. Confirm is allowed on an upcoming payment too.
+- Saving records a **normal transfer** through the offline outbox (it works offline) with two immutable link fields: `installment_plan_id` and `installment_number` (1 to N). At most one transaction per payment: the server enforces it with a unique key. A second confirmation (another member or device) is rejected and its outbox item becomes **BLOCKED** with *"This payment was already recorded."* (section 14).
+- The server accepts a linked transfer only when the plan belongs to the transfer's wallet, the destination is the plan's account and the number is between 1 and N. A confirmation for a plan deleted meanwhile is recorded without the link. A confirmation that reaches the server after the plan was ended is still recorded with its link.
+- Deleting a confirmed payment makes that payment due again (unless the plan is ended).
+
+**Permissions** (section 6.1): the same as recurring rules. The Owner and Members can create plans. A Member edits, ends, resumes and deletes only their own plans; the Owner manages every plan, including anonymized ones. Any current member can confirm any payment. The purchase and fee expenses are normal transactions with the normal permissions; their `created_by` is the person who created the plan, and the purchase's payer is the one chosen in the form.
+
+**Deleting**
+
+- Deleting a plan never deletes or changes a transaction. The purchase, the fee and the payments keep their link and show *From a deleted installment plan*.
+- Deleting the purchase or fee expense keeps the plan, which then shows *Purchase deleted*. Its schedule is unchanged.
+- An account that a plan uses (its account or Pay from) cannot be deleted until the plan is changed or deleted. The error names the plan.
+
+**Where it appears**
+
+- **Dashboard *Upcoming & due*** lists due and upcoming payments with the recurring occurrences, as *Visa: Laptop · payment 3 of 12*, with *Confirm* only (no Skip).
+- **Recurring page:** an *Installments* section lists the wallet's plans with account, payment amount, next payment, *₱X left · 7 of 12 payments*, creator, and *Completed* or *Ended*. It is used to create loan schedules, change note and Pay from, end, resume and delete plans. The plan view lists its purchase, fee and payments.
+- **Credit and loan accounts** with an active plan show *Installments: ₱X left* under the balance.
+- **Transaction list:** the purchase and fee are marked *Installment · Laptop*; a payment is labelled *Payment 3/12 · Laptop*.
+- **Notifications** (section 16): due and upcoming payments, in *Bills & dues*.
+
+**Not in this slice:** interest and amortization, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
+
 ---
 
 # 10. Transfers
@@ -620,6 +695,8 @@ A transfer:
 - Does NOT count as income
 - Does NOT affect category spending totals
 - Has no payer
+
+A transfer into a credit account is labelled **Payment** (section 7.1). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
 
 The UI should clearly distinguish transfers from expenses.
 
@@ -787,7 +864,7 @@ Transfers are excluded from both income and spending.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
-- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3)
+- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), and installment payments, with Confirm (section 9.5)
 
 - **Needs attention** also lists cards over their limit, and credit accounts with something owed whose payment is due within 7 days (section 7.1).
 
@@ -893,6 +970,13 @@ Transactions must not be silently lost.
 
 **Archived categories and colours (section 11.2):** archive, unarchive and colour need a connection, like every other category change. They are never queued. Archiving is allowed while this device has pending transactions for that category: the server accepts them when they sync. The categories snapshot keeps each category's archived state and colour. A snapshot saved before this change has neither, so every category reads as active with no colour until the next load.
 
+**Installments and loan schedules (section 9.5):**
+
+- *Confirm* works offline. It queues a normal transfer CREATE with a new client UUID and the two link fields; the payment counts as handled on this device at once. Outbox items in every status count as handling it, as for recurring occurrences.
+- Creating a plan (both card paths and loan schedules), changing it, ending, resuming and deleting it need a connection and are never queued. *Pay in installments* is offered only when online and, for an existing expense, only when it has no pending outbox item.
+- Payments are computed on the device from a per-user, per-wallet snapshot of the wallet's plans, saved with the recurring snapshot, plus server and outbox transactions. It is removed on sign-out like every other snapshot.
+- A replay that hits the (plan, number) key becomes **BLOCKED** with *"This payment was already recorded."* It is never retried, dropped or turned into a different transaction. A replay for a deleted plan is recorded without the link; for an archived wallet it is BLOCKED, as for any transaction.
+
 **Notifications (section 16):** the centre is computed on the device from the snapshots the Dashboard, the Upcoming & due card and the Wishlist already save (the current month's dashboard data and the recurring rules and skips per wallet, and the wishlist), plus outbox items counted as those pages count them, so it works offline. A wallet without a snapshot is named in a note and left out. Co-member activity needs a connection. Read keys and *last seen* are a per-user record in the same IndexedDB store, removed on sign-out. Opening the centre never queues anything.
 
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
@@ -935,6 +1019,7 @@ Server-side authorization remains authoritative.
 |---|---|---|
 | Bills & dues | *Rent is due* (overdue marker when the date has passed) | a recurring occurrence is **Due** (section 9.3) |
 | Bills & dues | *Rent on Dec 9* | a recurring occurrence is **Upcoming** (within 7 days) |
+| Bills & dues | *Visa: Laptop · payment 3 of 12 is due* / *on Dec 9* | an installment payment is Due or Upcoming (section 9.5) |
 | Bills & dues | *Visa: ₱12,000 owed. Due in 3 days.* | a credit account with something owed whose next due date is within 7 days (section 7.1) |
 | Bills & dues | *Visa is over its credit limit* | a card's limit status is Over limit (section 7.1) |
 | Budgets | *Food reached 80% of its budget* | a budget of the **current month** is Warning (section 12) |
@@ -954,7 +1039,7 @@ Server-side authorization remains authoritative.
 - Lists transactions **created** in the covered wallets by **other** current or former members whose server `created_at` is after this device's *last seen* time. Each line groups one member in one wallet: the member's display name (*A former member* when anonymized), the count and the wallet. Amounts, notes and categories are not shown in the centre.
 - Edits and deletions are not notified, and the user's own transactions never are.
 - *Last seen* is stored on this device. On a device that has never looked (first sign-in, new device, after sign-out), it starts at the moment the centre is first computed, so there is no backlog.
-- Opening the centre shows the activity since the previous *last seen* and then moves *last seen* to now. The lines stay visible while the centre is open and are gone the next time it opens.
+- Opening the centre shows the activity since the previous *last seen* and then, once the activity has loaded, moves *last seen* to now. Offline or after a failed load it stays where it was, so nothing is skipped. The lines stay visible while the centre is open and are gone the next time it opens.
 - The query asks the server only for `id`, `wallet_id`, `created_by` and `created_at` of the matching rows, under the user's normal session and RLS. No new table, column, policy or function is needed.
 - Activity needs a connection. Offline, the group shows *Activity from co-members needs a connection* instead.
 
@@ -1005,7 +1090,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring and wishlist link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist and installment link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1021,6 +1106,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Member of shared wallets | Membership ends automatically; no prior "leave" step is required. |
 | Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
+| Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
@@ -1221,6 +1307,17 @@ Test:
 - Read keys and last seen are per user and removed on sign-out; another user on the same device never sees them
 - A wallet with no snapshot offline is named and left out, never shown as having nothing due
 
+### Installments and loan schedules
+
+- Payment amounts: equal parts rounded down with the remainder on the last; total with and without fee; N = 2 and 60; amounts that don't divide; sums equal the total exactly; overflow guard
+- Schedule: monthly from the first payment date, day 29-31 and Feb 29 rules, year change
+- Due, upcoming, handled (server link, outbox item in any status), no skip; completed; End plan and Resume; Remaining
+- Creating from the form records purchase, fee and plan atomically (a failure leaves nothing); converting an expense records fee and plan; an expense in two plans, an income, a transfer, an expense of another account type or wallet, and a pending expense are refused; a retried call with the same ids is idempotent; loan schedules have no purchase or fee; archived wallet refuses creation
+- Confirm records a normal transfer with the link fields (server path and outbox replay); the link cannot be changed by an edit; a second confirmation is rejected and becomes BLOCKED; a confirmation for another wallet's plan, a wrong destination or a number outside 1..N is refused; a deleted plan records without the link; deleting a payment makes it due again
+- Owed, Net Worth, Total Spent and budgets: the purchase and fee are spending at purchase; payments are transfers and never spending
+- RLS: owner and member create; member changes/ends/deletes own only; owner manages all including anonymized; any member confirms; non-member, former member, other wallet and anon denied on plans and linked inserts; the plan's fixed fields cannot be updated; an account used by a plan cannot be deleted
+- Account deletion anonymizes plans; export includes plans and link fields
+
 ### Credit cards, loans and Net Worth
 
 - Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
@@ -1303,7 +1400,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
-| Credit-card interest, minimum payments, statements; installments; loan schedules | Owed, limit, due day and Net Worth are built (sections 7.1, 8.1) |
+| Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |

@@ -348,13 +348,13 @@ The first slice was promoted into the spec (section 7.1) and built (see `03-CHAN
 
 ## Installments
 
-Support installment-based purchases and their future financial commitments.
+Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Possible follow-ups, not requirements: interest and amortization, other frequencies, editing a schedule in place, variable payments, and showing remaining installments in forecasts or affordability.
 
 ---
 
 ## Debt / Loan Management
 
-Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). What remains here: amortization schedules, interest, and using debt in future planning and affordability calculations.
+Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules are built (spec section 9.5). What remains here: amortization with interest, and using debt in future planning and affordability calculations.
 
 ---
 
