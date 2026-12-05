@@ -1,0 +1,123 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { describe, expect, it } from 'vitest'
+import { createAccountService } from '../accounts/accountService'
+import { ARCHIVED_MESSAGE } from '../wallets/wallet'
+import type { Account } from '../accounts/account'
+import { createInstallmentService, createMessage, InstallmentError } from './installmentService'
+import { type NewPlan } from './installments'
+
+type Result = { data?: unknown; error?: { code?: string; message?: string } | null }
+function fakeClient(script: { tables?: Record<string, Result | ((op: string) => Result)>; rpc?: Result }) {
+  const log: { table: string; op: string; args: unknown[] }[] = []
+  const rpcCalls: { fn: string; args: Record<string, unknown> }[] = []
+  const from = (table: string) => {
+    let op = 'select'
+    const run = () => {
+      const r = script.tables?.[table]
+      const res = typeof r === 'function' ? r(op) : (r ?? { data: [], error: null })
+      return Promise.resolve({ data: res.data ?? null, error: res.error ?? null })
+    }
+    const b: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'or', 'order', 'not', 'range']) b[m] = (...args: unknown[]) => (log.push({ table, op: m, args }), b)
+    for (const m of ['insert', 'update', 'delete']) b[m] = (...args: unknown[]) => ((op = m), log.push({ table, op: m, args }), b)
+    b.returns = run
+    b.then = (ok: (v: unknown) => unknown, bad: (e: unknown) => unknown) => run().then(ok, bad)
+    return b
+  }
+  const rpc = (fn: string, args: Record<string, unknown>) => (rpcCalls.push({ fn, args }), Promise.resolve({ data: script.rpc?.data ?? null, error: script.rpc?.error ?? null }))
+  return { client: { from, rpc } as unknown as SupabaseClient, log, rpcCalls }
+}
+
+const NEW: NewPlan = {
+  planId: 'plan-1', accountId: 'visa', payFromId: 'cash', principal: 1000000, fee: 30000, count: 3, firstDate: '2026-11-15', note: 'Laptop', existingPurchaseId: null,
+  newPurchase: { id: 'buy-1', categoryId: 'c1', date: '2026-10-20', note: 'Laptop', paidBy: 'me' }, feeTransactionId: 'fee-1', feeCategoryId: 'c2',
+}
+const planRow = { id: 'plan-1', wallet_id: 'w1', account_id: 'visa', principal_minor: 1000000 }
+
+describe('create', () => {
+  it('is one RPC call with the ids from the device and every input, never separate inserts', async () => {
+    const { client, rpcCalls, log } = fakeClient({ rpc: { data: planRow } })
+    const plan = await createInstallmentService(client).create(NEW)
+    expect(plan).toEqual(planRow)
+    expect(rpcCalls).toHaveLength(1)
+    expect(rpcCalls[0]).toEqual({
+      fn: 'create_installment_plan',
+      args: {
+        p_plan_id: 'plan-1', p_account_id: 'visa', p_principal_minor: 1000000, p_payment_count: 3, p_first_payment_date: '2026-11-15', p_fee_minor: 30000, p_pay_from_account_id: 'cash', p_note: 'Laptop',
+        p_existing_purchase_id: null, p_new_purchase_id: 'buy-1', p_purchase_category_id: 'c1', p_purchase_date: '2026-10-20', p_purchase_note: 'Laptop', p_purchase_paid_by: 'me', p_fee_transaction_id: 'fee-1', p_fee_category_id: 'c2',
+      },
+    })
+    expect(log).toEqual([]) // nothing is written through the tables, and nothing goes through the outbox
+  })
+  it('an existing expense and a loan schedule send their own shapes', async () => {
+    const { client, rpcCalls } = fakeClient({ rpc: { data: planRow } })
+    const svc = createInstallmentService(client)
+    await svc.create({ ...NEW, principal: null, existingPurchaseId: 'tx-9', newPurchase: null })
+    await svc.create({ ...NEW, accountId: 'car', fee: 0, feeTransactionId: null, feeCategoryId: null, newPurchase: null })
+    expect(rpcCalls[0]!.args).toMatchObject({ p_principal_minor: null, p_existing_purchase_id: 'tx-9', p_new_purchase_id: null, p_purchase_category_id: null })
+    expect(rpcCalls[1]!.args).toMatchObject({ p_account_id: 'car', p_fee_minor: 0, p_fee_transaction_id: null, p_new_purchase_id: null })
+  })
+  it('database refusals become plain messages and never raw text', async () => {
+    const msg = async (error: { code?: string; message?: string }) => (await createInstallmentService(fakeClient({ rpc: { error } }).client).create(NEW).catch((e: unknown) => e)) as Error
+    expect((await msg({ code: 'MW002', message: 'wallet archived' })).message).toBe(ARCHIVED_MESSAGE)
+    expect((await msg({ code: 'MW006', message: 'this expense is already in an installment plan' })).message).toBe('This expense is already in an installment plan.')
+    expect((await msg({ code: 'MW006', message: 'only an expense on this card can start a plan' })).message).toMatch(/Only an expense on this credit card/)
+    expect((await msg({ code: 'MW001', message: 'x' })).message).toMatch(/expense category/)
+    expect((await msg({ code: '42501', message: 'not allowed' })).message).toMatch(/members of the wallet/)
+    const unknown = await msg({ code: 'XX000', message: 'secret internals' })
+    expect(unknown).toBeInstanceOf(InstallmentError)
+    expect(unknown.message).not.toContain('secret')
+    expect(unknown.message).toMatch(/Nothing was saved/)
+  })
+  it('a network failure says plans need a connection', async () => {
+    const e = (await createInstallmentService(fakeClient({ rpc: { error: { message: 'TypeError: Failed to fetch' } } }).client).create(NEW).catch((x: unknown) => x)) as Error
+    expect(e.message).toMatch(/online/)
+    expect(createMessage({ code: 'MW006', message: 'the first payment cannot be before the purchase' })).toMatch(/first payment/)
+  })
+})
+
+describe('load, update, end, delete', () => {
+  it('loads plans and the payment links together, or fails as a whole', async () => {
+    const ok = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { data: [{ installment_plan_id: 'plan-1', installment_number: 1 }] } } })
+    expect(await createInstallmentService(ok.client).load('w1')).toEqual({ plans: [planRow], planLinks: [{ installment_plan_id: 'plan-1', installment_number: 1 }] })
+    const bad = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { error: { code: 'x' } } } })
+    await expect(createInstallmentService(bad.client).load('w1')).rejects.toBeInstanceOf(InstallmentError)
+  })
+  it('only note and Pay from are sent on update; no row updated is a permission message', async () => {
+    const { client, log } = fakeClient({ tables: { installment_plans: { data: [{ id: 'plan-1' }] } } })
+    await createInstallmentService(client).update('plan-1', { note: 'x', pay_from_account_id: null })
+    expect(log.find((l) => l.op === 'update')!.args[0]).toEqual({ note: 'x', pay_from_account_id: null })
+    const none = fakeClient({ tables: { installment_plans: { data: [] } } })
+    await expect(createInstallmentService(none.client).update('plan-1', { note: null, pay_from_account_id: null })).rejects.toThrow(/created this plan, or the wallet owner/)
+    await expect(createInstallmentService(none.client).setEnded('plan-1', true)).rejects.toThrow(/created this plan/)
+    await expect(createInstallmentService(none.client).remove('plan-1')).rejects.toThrow(/created this plan/)
+  })
+  it('End plan stamps a time and Resume plan clears it', async () => {
+    const { client, log } = fakeClient({ tables: { installment_plans: { data: [{ id: 'plan-1' }] } } })
+    const svc = createInstallmentService(client)
+    await svc.setEnded('plan-1', true)
+    await svc.setEnded('plan-1', false)
+    const updates = log.filter((l) => l.op === 'update').map((l) => (l.args[0] as { ended_at: string | null }).ended_at)
+    expect(typeof updates[0]).toBe('string')
+    expect(updates[1]).toBeNull()
+  })
+})
+
+describe('accounts in use', () => {
+  it('the in-use message names the plan', async () => {
+    const { client } = fakeClient({ tables: { installment_plans: { data: [{ note: 'Laptop' }] } } })
+    expect(await createInstallmentService(client).inUseMessage('visa')).toBe('This account is used by the installment plan "Laptop". Change or delete it first.')
+    expect(await createInstallmentService(fakeClient({ tables: { installment_plans: { data: [] } } }).client).inUseMessage('visa')).toBeNull()
+    expect(await createInstallmentService(fakeClient({ tables: { installment_plans: { error: { code: 'x' } } } }).client).inUseMessage('visa')).toBeNull()
+  })
+  it('deleting an account a plan uses (foreign key refusal) names the plan', async () => {
+    const account = { id: 'car' } as Account
+    const { client } = fakeClient({ tables: { accounts: { error: { code: '23503' } }, recurring_rules: { data: [] }, installment_plans: { data: [{ note: 'Car' }] } } })
+    await expect(createAccountService(client).remove(account)).rejects.toThrow('"Car"')
+  })
+  it('a type change refused because a plan uses the account says so', async () => {
+    const account = { id: 'car', name: 'Car', type: 'loan', openingBalanceMinor: 0, holder: null, hasTransactions: false } as unknown as Account
+    const { client } = fakeClient({ tables: { accounts: { error: { code: 'MW007' } } } })
+    await expect(createAccountService(client).update(account, { name: 'Car', type: 'cash', openingBalanceMinor: 0, holder: null, creditLimitMinor: null, dueDay: null })).rejects.toThrow(/installment plan uses this account/)
+  })
+})

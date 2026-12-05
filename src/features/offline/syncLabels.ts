@@ -1,6 +1,6 @@
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import type { OutboxStatus } from './outbox/outbox'
-import { ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
+import { ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
 
 /** Shown whenever data comes from this device's snapshot instead of the server. */
 export const staleNote = (revalidating: boolean) =>
@@ -38,6 +38,7 @@ export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted:
       if (lastError?.includes(WALLET_ARCHIVED_CODE)) return { text: `⚠ Not synced: ${ARCHIVED_MESSAGE} It exists only on this device. Dismiss it, or ask the owner to unarchive and enter it again.`, tone: 'error', editable: false }
       if (lastError?.includes(OCCURRENCE_TAKEN_MESSAGE)) return { text: `⚠ Not synced: ${OCCURRENCE_TAKEN_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the occurrence again.`, tone: 'error', editable: false }
       if (lastError?.includes(ITEM_BOUGHT_MESSAGE)) return { text: `⚠ Not synced: ${ITEM_BOUGHT_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the item as the server has it.`, tone: 'error', editable: false }
+      if (lastError?.includes(PAYMENT_TAKEN_MESSAGE)) return { text: `⚠ Not synced: ${PAYMENT_TAKEN_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the payment again.`, tone: 'error', editable: false }
       return { text: "⚠ Not synced: the server rejected this change. It exists only on this device and isn't counted by the server.", tone: 'error', editable: false }
     case 'CONFLICT':
       return { text: "⚠ Your offline change wasn't applied: someone changed this transaction first. The server version is shown.", tone: 'error', editable: false }

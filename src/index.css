@@ -452,3 +452,16 @@ button:disabled { opacity: 0.6; cursor: default; }
 .notice-item.urgent { border-left: 4px solid var(--c-over-fill); }
 .notice-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--t-sm); color: var(--c-muted); }
 @media (min-width: 640px) { .notice-panel { inset: 0 0 0 auto; width: min(420px, 100vw); box-shadow: -4px 0 16px #1e293b33; } }
+
+/* ---- Installments and loan schedules (spec 9.5). Phone first; the two-column rows only from 420px. ---- */
+.account-installments { color: var(--c-muted); }
+.inst-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); }
+.inst-head h3 { margin: 0; }
+.inst-box { box-sizing: border-box; min-width: 0; margin: 0; padding: var(--s-3); display: grid; gap: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.inst-box legend { padding: 0 var(--s-1); font-weight: 600; }
+.inst-fields, .inst-view { display: grid; gap: var(--s-3); min-width: 0; }
+.inst-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+.inst-fields .note, .inst-view .note { overflow-wrap: anywhere; }
+@media (min-width: 420px) {
+  .inst-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

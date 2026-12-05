@@ -9,7 +9,8 @@ import { addDays, classifyOccurrences, daysBetween, formatPeso } from '../../dom
 import type { DashboardData, DashboardInputs } from '../dashboard/dashboard'
 import { projectDashboard } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
-import { handledKeys, ruleTitle, toRuleRef } from '../recurring/recurring'
+import { classifyPayments, handledPayments, paymentTitle } from '../installments/installments'
+import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/recurring'
 import type { RecurringData } from '../recurring/recurringData'
 import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type WishlistSnapshot } from '../wishlist/wishlist'
 import { activeWallets, type Wallet } from '../wallets/wallet'
@@ -112,6 +113,22 @@ function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring:
     const r = ruleOf.get(o.ruleId)
     if (!r) continue
     out.push({ ...base, key: `${wallet.id}:rec:${o.ruleId}:${o.date}:upcoming`, group: 'bills', text: `${ruleTitle(r, w.recurring.accounts, w.recurring.categories)} on ${shortDay(o.date)}`, date: o.date, target: 'dashboard' })
+  }
+
+  // Installment payments (spec 9.5): exactly what Upcoming & due lists (handled by server link or ANY outbox item; ended and completed plans produce nothing).
+  // A snapshot saved before installments has no plans: none are listed until the next load fills them in. The state is part of the key.
+  const inst = planSnapshot(w.recurring)
+  if (inst) {
+    const pay = classifyPayments(inst.plans, handledPayments(inst.planLinks, mine), today)
+    const planOf = new Map(inst.plans.map((p) => [p.id, p]))
+    for (const p of pay.due) {
+      const plan = planOf.get(p.planId)
+      if (plan) out.push({ ...base, key: `${wallet.id}:inst:${p.planId}:${p.number}:due`, group: 'bills', text: `${paymentTitle(plan, p.number, w.recurring.accounts)} is due`, overdue: p.overdue, urgent: p.overdue, date: p.date, target: 'dashboard' })
+    }
+    for (const p of pay.upcoming) {
+      const plan = planOf.get(p.planId)
+      if (plan) out.push({ ...base, key: `${wallet.id}:inst:${p.planId}:${p.number}:upcoming`, group: 'bills', text: `${paymentTitle(plan, p.number, w.recurring.accounts)} on ${shortDay(p.date)}`, date: p.date, target: 'dashboard' })
+    }
   }
 
   // Dashboard figures with pending items, the same projection the Dashboard page renders.

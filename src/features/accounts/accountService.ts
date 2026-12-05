@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createInstallmentService } from '../installments/installmentService'
 import { createRecurringService } from '../recurring/recurringService'
 import { accountFromSummary, accountUpdatePatch, type Account, type AccountSummaryRow, type NewAccount } from './account'
 
@@ -35,6 +36,7 @@ export function createAccountService(client: SupabaseClient) {
     /** RLS hides rows from non-owners, so "no row updated" is reported as a permission problem. */
     async update(a: Account, v: NewAccount): Promise<void> {
       const { data, error } = await client.from('accounts').update(accountUpdatePatch(a, v)).eq('id', a.id).select('id')
+      if (error?.code === 'MW007') fail('An installment plan uses this account, so its type cannot change. Change or delete the plan first.', error)
       if (error) fail('Could not save the account. Its type and opening balance cannot change once it has transactions', error)
       if (data.length === 0) fail('Could not save the account. Only the wallet owner can edit it.', 'no rows updated')
     },
@@ -42,7 +44,7 @@ export function createAccountService(client: SupabaseClient) {
       const { data, error } = await client.from('accounts').delete().eq('id', a.id).select('id')
       if (error) {
         // 23503: a recurring rule still uses it. Name the rule (spec 9.3); any other failure keeps the generic message.
-        const named = error.code === '23503' ? await createRecurringService(client).inUseMessage('account', a.id) : null
+        const named = error.code === '23503' ? ((await createRecurringService(client).inUseMessage('account', a.id)) ?? (await createInstallmentService(client).inUseMessage(a.id))) : null
         fail(named ?? 'Could not delete the account. Please try again.', error)
       }
       if (data.length === 0) fail('Could not delete the account. It may have transactions, or you are not the wallet owner.', 'no rows deleted')

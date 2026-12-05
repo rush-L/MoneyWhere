@@ -5,6 +5,7 @@ import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
 import type { Category } from '../categories/category'
 import type { DashboardInputs } from '../dashboard/dashboard'
+import { classifyPayments, handledPayments, type InstallmentPlan, type PaymentLink } from '../installments/installments'
 import { projectDashboard } from '../offline/localFinance'
 import type { NewTransaction } from '../transactions/transaction'
 import type { OutboxItem, OutboxStatus } from '../offline/outbox/outbox'
@@ -393,5 +394,64 @@ describe('co-member activity', () => {
   })
   it('wallets in the order given', () => {
     expect(lines([row('1', 'tri', 'w2'), row('2', 'tri', 'w1')])).toEqual(['Trisha added 1 transaction in Home', 'Trisha added 1 transaction in Family'])
+  })
+})
+
+describe('installment payments (spec 9.5)', () => {
+  const plan = (o: Partial<InstallmentPlan> = {}): InstallmentPlan => ({
+    id: 'p1', wallet_id: 'w1', account_id: 'visa', pay_from_account_id: null, principal_minor: 1200000, fee_minor: 0, payment_count: 12, first_payment_date: '2026-12-09', note: 'Laptop',
+    purchase_transaction_id: null, fee_transaction_id: null, ended_at: null, created_by: 'me', ...o,
+  })
+  const run = (plans: InstallmentPlan[] | undefined, planLinks: PaymentLink[] = [], items: OutboxItem[] = []) =>
+    build(base([forWallet(inputs(), recurring([], { accounts: [acct(), card()], ...(plans ? { plans, planLinks } : {}) }))]), items).notices
+  const pay = (n: number, planId = 'p1'): Partial<NewTransaction> => ({ type: 'transfer', installment_plan_id: planId, installment_number: n })
+
+  it('an upcoming payment is listed in Bills & dues with its date', () => {
+    const [x] = run([plan()])
+    expect(x).toMatchObject({ group: 'bills', text: 'Visa: Laptop · payment 1 of 12 on 9 Dec', key: 'w1:inst:p1:1:upcoming', target: 'dashboard', overdue: false, urgent: false, date: '2026-12-09' })
+  })
+  it('a due payment is listed as due, and an overdue one is urgent', () => {
+    expect(run([plan({ first_payment_date: '2026-12-05' })])[0]).toMatchObject({ text: 'Visa: Laptop · payment 1 of 12 is due', key: 'w1:inst:p1:1:due', overdue: false, urgent: false })
+    expect(run([plan({ first_payment_date: '2026-12-01' })])[0]).toMatchObject({ key: 'w1:inst:p1:1:due', overdue: true, urgent: true })
+  })
+  it('the state is in the key: upcoming and due are different notifications, so a state change is unread again', () => {
+    const up = run([plan({ first_payment_date: '2026-12-06' })])[0]!.key
+    const due = run([plan({ first_payment_date: '2026-12-05' })])[0]!.key
+    expect(up).not.toBe(due)
+  })
+  it('lists exactly what the Upcoming & due card lists (same classification, same handled rules)', () => {
+    const p = plan({ first_payment_date: '2026-10-05' })
+    const links: PaymentLink[] = [{ installment_plan_id: 'p1', installment_number: 1 }]
+    const expected = classifyPayments([p], handledPayments(links, []), TODAY)
+    const notices = run([p], links)
+    expect(notices).toHaveLength(expected.due.length + expected.upcoming.length)
+    expect(notices.filter((x) => x.key.endsWith(':due')).map((x) => x.key)).toEqual(expected.due.map((d) => `w1:inst:p1:${d.number}:due`))
+  })
+  it('a payment confirmed on the server, or queued here in ANY status, is handled and not listed', () => {
+    expect(run([plan({ first_payment_date: '2026-12-05', payment_count: 2 })], [{ installment_plan_id: 'p1', installment_number: 1 }])).toEqual([])
+    for (const status of ['PENDING', 'SYNCING', 'FAILED', 'BLOCKED', 'CONFLICT'] as const) {
+      expect(run([plan({ first_payment_date: '2026-12-05', payment_count: 2 })], [], [outboxItem('t1', pay(1), status)])).toEqual([])
+    }
+  })
+  it('an outbox item for another plan or wallet does not hide the payment', () => {
+    expect(run([plan({ first_payment_date: '2026-12-05', payment_count: 2 })], [], [outboxItem('t1', pay(1, 'other'))])).toHaveLength(1)
+    expect(run([plan({ first_payment_date: '2026-12-05', payment_count: 2 })], [], [outboxItem('t2', pay(1), 'PENDING', 'w2')])).toHaveLength(1)
+  })
+  it('an ended plan and a completed plan list nothing', () => {
+    expect(run([plan({ first_payment_date: '2026-12-01', ended_at: '2026-12-02T00:00:00Z' })])).toEqual([])
+    const all = Array.from({ length: 12 }, (_, i) => ({ installment_plan_id: 'p1', installment_number: i + 1 }))
+    expect(run([plan({ first_payment_date: '2026-01-05' })], all)).toEqual([])
+  })
+  it('a snapshot saved before installments (no plans field) lists none and does not fail', () => {
+    expect(run(undefined)).toEqual([])
+  })
+  it('a plan whose account is unknown still lists, with a plain name', () => {
+    const [x] = build(base([forWallet(inputs(), recurring([], { accounts: [acct()], plans: [plan()], planLinks: [] }))])).notices
+    expect(x!.text).toBe('Unknown account: Laptop · payment 1 of 12 on 9 Dec')
+  })
+  it('sorts with recurring occurrences by date within Bills & dues', () => {
+    const r = rule({ start_date: '2026-12-07', note: 'Rent' })
+    const b = build(base([forWallet(inputs(), recurring([r], { accounts: [acct(), card()], plans: [plan({ first_payment_date: '2026-12-06' })], planLinks: [] }))]))
+    expect(texts(b.notices)).toEqual(['Visa: Laptop · payment 1 of 12 on 6 Dec', 'Rent on 7 Dec'])
   })
 })

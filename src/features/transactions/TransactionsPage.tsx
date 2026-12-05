@@ -12,7 +12,11 @@ import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { countedPending, localBalances, mergeLocal, reconcile, type LocalTransaction } from '../offline/outbox/projection'
 import { describeSync, staleNote } from '../offline/syncLabels'
 import { confirmPayer, recurringMarker, withLink } from '../recurring/recurring'
-import { isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
+import { ConvertToPlanDialog } from '../installments/ConvertToPlanDialog'
+import { InstallmentFields } from '../installments/InstallmentFields'
+import { createInstallmentService } from '../installments/installmentService'
+import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
+import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
 import { createWishlistService } from '../wishlist/wishlistService'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
@@ -51,7 +55,8 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
 
 const SAVED = 'Saved'
 /** `wishlist`: item names of this wallet, to label linked transactions. Absent in a snapshot saved before the Wishlist existed. */
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string> }
+/** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[] }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
@@ -69,6 +74,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [accounts, setAccounts] = useState<Account[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [wishlistNames, setWishlistNames] = useState<Record<string, string> | undefined>(undefined)
+  const [plans, setPlans] = useState<InstallmentPlan[] | undefined>(undefined)
+  const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
+  const [instRaw, setInstRaw] = useState<PlanFormInput>(emptyPlanForm)
+  const [instIds, setInstIds] = useState(() => ({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })) // one set per form opening: a retry after a lost response finds the plan
+  const [convertTx, setConvertTx] = useState<TransactionRow | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [form, setForm] = useState(blank)
   const [editing, setEditing] = useState<TransactionRow | null>(null)
@@ -114,19 +124,21 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setAccounts(data.accs)
         setCategories(data.cats)
         setWishlistNames(data.wishlist)
+        setPlans(data.plans)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats, wishlist] = await Promise.all([
+        const [list, accs, cats, wishlist, planList] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
           createWishlistService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
+          createInstallmentService(supabase!).list(wallet.id).catch(() => undefined), // labels and the convert action only
         ])
-        return { list, accs, cats, wishlist }
+        return { list, accs, cats, wishlist, plans: planList }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -198,7 +210,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // (keepFormer lives in the form state, set by startEdit; the helper is memoized because the React compiler lint rejects a bare call here.)
   const keepFormer = form.keepFormer
   // Confirming a recurring occurrence: the rule's payer is the default while still a current member, else the person confirming.
-  const defaultPayer = useMemo(() => (link && !isWishlistPrefill(link) ? confirmPayer(link.rulePayer, labels ? new Set(labels.keys()) : null) : '') || userId, [link, labels, userId])
+  const defaultPayer = useMemo(() => (link && isRecurringPrefill(link) ? confirmPayer(link.rulePayer, labels ? new Set(labels.keys()) : null) : '') || userId, [link, labels, userId])
   const payerId = useMemo(() => resolvePayer(keepFormer, form.paidByUserId, defaultPayer), [keepFormer, form.paidByUserId, defaultPayer])
   const payerIds = [...new Set([userId, ...(labels?.keys() ?? []), payerId])].filter(Boolean)
 
@@ -238,14 +250,51 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     onQuickAddHandled?.()
   })
 
+  // "Pay in installments" (spec 9.5): offered for a NEW expense on a Credit Card, and only while online (the plan and its purchase are one server call, never queued).
+  const formAccount = accounts.find((a) => a.id === form.accountId)
+  const instAvailable = !editing && !link && form.type === 'expense' && formAccount?.type === 'credit_card'
+  const instOn = instAvailable && payInst && online
+  const instEffective: PlanFormInput = { ...instRaw, feeCategoryId: instRaw.feeCategoryId || form.categoryId, firstDate: instRaw.firstDate || defaultFirstPayment(form.date, formAccount?.dueDay) }
+  const planFor = (principal: number, note: string | null, paidBy: string | null) =>
+    parsePlanForm(instEffective, { planId: instIds.plan, feeId: instIds.fee, accountId: form.accountId, principal, purchaseDate: form.date, existingPurchaseId: null, newPurchase: { id: instIds.purchase, categoryId: form.categoryId, date: form.date, note, paidBy } })
+  const instTx = instOn ? parseTransaction({ ...form, paidByUserId: payerId }) : null
+  const instPlan = instTx?.ok ? planFor(instTx.value.amount_minor, instTx.value.note, instTx.value.paid_by_user_id ?? null) : null
+  const instPreview = instTx?.ok && instPlan?.ok ? previewText(instTx.value.amount_minor, instPlan.value.fee, instPlan.value.count, formatPeso) : null
+
   async function save(ev: FormEvent) {
     ev.preventDefault()
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
     if (kindError) return setFormError(kindError)
+    if (instAvailable && payInst) {
+      if (!online || !supabase) return setFormError(INSTALLMENTS_NEED_CONNECTION)
+      const p = planFor(parsed.value.amount_minor, parsed.value.note, parsed.value.paid_by_user_id ?? null)
+      if (!p.ok) return setFormError(p.error)
+      setBusy(true)
+      setFormError(null)
+      setNotice(null)
+      try {
+        await createInstallmentService(supabase).create(p.value) // purchase, fee and plan: all or nothing
+        writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
+        lastType.current = parsed.value.type
+        setForm(blank(parsed.value.type, parsed.value.account_id))
+        setPayInst(false)
+        setInstRaw(emptyPlanForm())
+        setInstIds({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })
+        setNotice('Installment plan created. The purchase is on the card now and the payments are scheduled.')
+        setFormOpen(false)
+        await load()
+      } catch (e) {
+        setFormError(e instanceof Error ? e.message : 'Could not create the installment plan.')
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     const wishlistLink = !editing && link && isWishlistPrefill(link) ? link : null
-    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : null
+    const installmentLink = !editing && link && isInstallmentPrefill(link) ? link : null
+    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : installmentLink ? installmentLinkError(installmentLink, parsed.value) : null
     if (linkError) return setFormError(linkError)
     setBusy(true)
     setFormError(null)
@@ -256,7 +305,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? withWishlistLink(parsed.value, wishlistLink) : link && !isWishlistPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? withWishlistLink(parsed.value, wishlistLink) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setForm(blank(link ? lastType.current : parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
@@ -418,7 +467,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <div className="tx-body">
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
-                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}</span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -449,15 +498,21 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     )}
                   </div>
                 )}
+                {!archived && online && canConvertToPlan(t, plans, accounts) && (
+                  <div className="actions">
+                    <Button variant="secondary" onClick={() => setConvertTx(t)}>Pay in installments</Button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
         </section>
       ))}
+      <ConvertToPlanDialog expense={convertTx} accounts={accounts} categories={categories} online={online} onClose={() => setConvertTx(null)} onDone={(m) => { setConvertTx(null); setNotice(m); void load() }} />
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isWishlistPrefill(link) ? prefillTitle(link) : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isWishlistPrefill(link) ? prefillTitle(link) : link && isInstallmentPrefill(link) ? 'Confirm installment payment' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
             {!editing && !link && speech.supported && (
               <div className="actions">
@@ -474,7 +529,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {heard && !speech.listening && <p role="status" className="note">Heard: “{heard}” · check the fields below.</p>}
             {speech.error && <p role="alert" className="error">{speech.error}</p>}
             {link && isWishlistPrefill(link) && <p role="status" className="note">{prefillNote(link)}</p>}
-            {link && !isWishlistPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
+            {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
             <fieldset className="segmented" disabled={busy || !!link}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
@@ -521,9 +577,22 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 </select>
               </Field>
             )}
+            {instAvailable && (
+              <fieldset className="inst-box" disabled={busy}>
+                <legend>Installments</legend>
+                <label className="check">
+                  <input type="checkbox" checked={payInst && online} onChange={(e) => setPayInst(e.target.checked)} disabled={busy || !online} />
+                  Pay in installments
+                </label>
+                {!online && <small className="field-hint">{INSTALLMENTS_NEED_CONNECTION}</small>}
+                {instOn && (
+                  <InstallmentFields value={instEffective} onChange={(p) => setInstRaw({ ...instRaw, ...p })} accounts={accounts} categories={categories} preview={instPreview} firstDateValid={instPlan?.ok ? instPlan.value.firstDate : null} disabled={busy} />
+                )}
+              </fieldset>
+            )}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
-              <Button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+              <Button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
             </div>
           </form>
         </Dialog>

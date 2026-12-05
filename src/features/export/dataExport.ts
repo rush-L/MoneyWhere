@@ -6,6 +6,7 @@
  */
 import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
+import type { InstallmentPlan } from '../installments/installments'
 import { kindOf, type Category } from '../categories/category'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
@@ -28,6 +29,8 @@ export interface WalletExportInput {
   recurringSkips: readonly RecurringSkip[]
   /** The wishlist items of this wallet (spec 9.4). */
   wishlistItems: readonly WishlistItem[]
+  /** The installment plans of this wallet (spec 9.5). */
+  installmentPlans: readonly InstallmentPlan[]
 }
 
 export interface ExportInput {
@@ -67,7 +70,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -123,6 +126,26 @@ export function buildExport(input: ExportInput) {
         const by = person(i.created_by, names)
         return { ...wishlistFields(i, wallet.currency), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
       }),
+      // Installment plans (spec 9.5), field by field. Additive: schema_version stays 1. Nulled purchase / fee ids mean that expense was deleted.
+      installment_plans: installmentPlans.map((p) => {
+        const by = person(p.created_by, names)
+        return {
+          id: p.id,
+          account_id: p.account_id,
+          pay_from_account_id: p.pay_from_account_id,
+          principal_minor: p.principal_minor,
+          fee_minor: p.fee_minor,
+          currency: wallet.currency,
+          payment_count: p.payment_count,
+          first_payment_date: p.first_payment_date,
+          note: p.note,
+          purchase_transaction_id: p.purchase_transaction_id,
+          fee_transaction_id: p.fee_transaction_id,
+          ended: p.ended_at !== null,
+          created_by: by.id,
+          created_by_label: by.label,
+        }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -143,6 +166,8 @@ export function buildExport(input: ExportInput) {
           recurring_rule_id: t.recurring_rule_id ?? null, // null with a date = from a deleted recurring rule
           occurrence_date: t.occurrence_date ?? null,
           wishlist_item_id: t.wishlist_item_id ?? null, // null with no item = not linked; an id with no item in this file = from a deleted wishlist item
+          installment_plan_id: t.installment_plan_id ?? null, // null with a number = from a deleted installment plan
+          installment_number: t.installment_number ?? null,
         }
       }),
     }
@@ -169,6 +194,7 @@ export function buildExport(input: ExportInput) {
       recurring_rules: sum((w) => w.recurring_rules.length),
       recurring_skips: sum((w) => w.recurring_skips.length),
       wishlist_items: sum((w) => w.wishlist_items.length) + input.privateWishlistItems.length,
+      installment_plans: sum((w) => w.installment_plans.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.

@@ -25,7 +25,7 @@ const LIMIT_BADGE: Record<LimitStatus, { tone: Tone; label: string }> = {
  * come from the finance domain. `pendingOnly`: no server transaction yet, but queued ones use it, so the badge must not
  * say "saved". `children` is the slot for the owner's actions.
  */
-export function AccountCard({ account: a, pendingOnly, today = todayLocal(), children }: { account: Account; pendingOnly: boolean; today?: string; children?: ReactNode }) {
+export function AccountCard({ account: a, pendingOnly, today = todayLocal(), installmentsLeft, children }: { account: Account; pendingOnly: boolean; today?: string; /** Credit and loan accounts with an active installment plan (spec 9.5): the schedule's remaining amount. A schedule figure only; the balance above is what is owed. */ installmentsLeft?: number; children?: ReactNode }) {
   const belowZero = isBelowZeroAsset(a)
   const credit = isCreditType(a.type)
   const limit = credit && a.type === 'credit_card' && a.creditLimitMinor ? creditLimitInfo(a.creditLimitMinor, a.currentBalanceMinor) : null
@@ -41,6 +41,7 @@ export function AccountCard({ account: a, pendingOnly, today = todayLocal(), chi
         <small>{credit ? 'What you owe' : 'Current balance'}</small>
         <b>{credit ? <CreditAmount balance={a.currentBalanceMinor} /> : <Money minor={a.currentBalanceMinor} />}</b>
       </div>
+      {credit && installmentsLeft !== undefined && <small className="account-installments">Installments: <Money minor={installmentsLeft} /> left</small>}
       {limit && (
         <div className="account-limit">
           <Meter percent={limit.percentUsed} status={limit.status === 'over' ? 'exceeded' : limit.status} label={`${a.name} credit limit used`} />

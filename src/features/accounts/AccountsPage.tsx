@@ -5,6 +5,9 @@ import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import type { ReadResult } from '../offline/db/cache'
 import { loadAccounts, pendingAccountUse, projectAccounts, type AccountsSnapshot } from '../offline/localFinance'
 import { staleNote, syncCounts } from '../offline/syncLabels'
+import { handledPayments, installmentsLeftByAccount } from '../installments/installments'
+import { planSnapshot } from '../recurring/recurring'
+import { useRecurringData } from '../recurring/useRecurringData'
 import { createTransactionService } from '../transactions/transactionService'
 import type { Wallet } from '../wallets/wallet'
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, accountLock, allowsCreditLimit, allowsDueDay, canManageAccounts, creditFormValues, CREDIT_GROUP_NOTE, DELETE_NOTE, lockNote, ACCOUNT_GROUP_LABELS, groupAccounts, isCreditType, parseNewAccount, type Account, type AccountType } from './account'
@@ -23,6 +26,12 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const { items, syncedTick, cache } = useOffline()
   useWatchWallet(wallet.id)
+  // "Installments: ₱X left" under a credit account with an active plan (spec 9.5): the recurring snapshot, plus this device's outbox. Nothing shown while plans are unknown.
+  const { data: recurring } = useRecurringData(wallet.id, userId)
+  const installmentsLeft = useMemo(() => {
+    const s = recurring ? planSnapshot(recurring) : null
+    return s ? installmentsLeftByAccount(s.plans, handledPayments(s.planLinks, items.filter((i) => i.wallet_id === wallet.id))) : new Map<string, number>()
+  }, [recurring, items, wallet.id])
   const seq = useRef(0) // newest load wins
   const itemsRef = useRef(items)
   useEffect(() => {
@@ -139,7 +148,7 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   function card(a: Account) {
     const l = accountLock(a, pendingUse)
     return (
-      <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly}>
+      <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)}>
         {isOwner && l.locked && (
           <small>{lockNote(l.pendingOnly)} {l.pendingOnly ? DELETE_NOTE.pending : DELETE_NOTE.server}</small>
         )}

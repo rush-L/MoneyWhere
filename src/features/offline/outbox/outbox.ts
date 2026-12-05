@@ -147,7 +147,8 @@ export function createOutbox(db: IDBDatabase) {
         // Folding an edit into an unsent CREATE must not lose its recurring or wishlist link (spec 9.3, 9.4): the link is set once, at creation.
         const link = cur.op === 'CREATE' && cur.payload?.recurring_rule_id ? { recurring_rule_id: cur.payload.recurring_rule_id, occurrence_date: cur.payload.occurrence_date ?? null } : {}
         const wish = cur.op === 'CREATE' && cur.payload?.wishlist_item_id ? { wishlist_item_id: cur.payload.wishlist_item_id } : {}
-        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish } })
+        const inst = cur.op === 'CREATE' && cur.payload?.installment_plan_id ? { installment_plan_id: cur.payload.installment_plan_id, installment_number: cur.payload.installment_number ?? null } : {}
+        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish, ...inst } })
       }
       await committed(tx)
       notify()

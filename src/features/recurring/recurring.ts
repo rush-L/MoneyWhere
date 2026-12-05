@@ -2,6 +2,7 @@ import {
   formatPeso, isCalendarDate, occurrenceKey, nextOccurrenceOnOrAfter, RECURRING_MAX_INTERVAL,
   type Minor, type RecurringFrequency, type RecurringRuleRef,
 } from '../../domain/finance'
+import type { InstallmentPlan, PaymentLink } from '../installments/installments'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { parseTransaction, type NewTransaction, type TxType } from '../transactions/transaction'
 
@@ -42,7 +43,18 @@ export interface RecurringSnapshot {
   rules: RecurringRule[]
   skips: RecurringSkip[]
   links: OccurrenceLink[]
+  /**
+   * The wallet's installment plans and their linked payments (spec 9.5), saved with this snapshot. Both are ABSENT in a snapshot
+   * saved before installments existed: that means "not known yet", never "no plans". Readers use planSnapshot(), and the
+   * snapshot is revalidated on every load, so the next successful load fills them in.
+   */
+  plans?: InstallmentPlan[]
+  planLinks?: PaymentLink[]
 }
+
+/** The plans of a snapshot, or null when the snapshot predates installments (unknown, not empty). */
+export const planSnapshot = (s: Pick<RecurringSnapshot, 'plans' | 'planLinks'>): { plans: InstallmentPlan[]; planLinks: PaymentLink[] } | null =>
+  s.plans && s.planLinks ? { plans: s.plans, planLinks: s.planLinks } : null
 
 export const recurringKey = (userId: string, walletId: string) => `${userId}:recurring:${walletId}`
 

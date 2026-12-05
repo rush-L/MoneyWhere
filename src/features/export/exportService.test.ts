@@ -59,6 +59,14 @@ describe('loadExport', () => {
     expect(doc.wallets[0]!.recurring_skips).toEqual([{ rule_id: 'r1', occurrence_date: '2026-11-01' }])
     expect(doc.wallets[0]!.transactions[0]).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-10-01' })
   })
+  it('includes the wallet installment plans and the payment link fields', async () => {
+    const plan = { id: 'ip1', wallet_id: 'w1', account_id: 'a1', pay_from_account_id: null, principal_minor: 1000000, fee_minor: 0, payment_count: 3, first_payment_date: '2026-11-15', note: 'Laptop', purchase_transaction_id: null, fee_transaction_id: null, ended_at: null, created_by: ME }
+    const payment = { ...txRows(1)[0]!, installment_plan_id: 'ip1', installment_number: 2 }
+    const doc = await loadExport(fakeClient(base({ installment_plans: [plan], transactions: [payment] })).client, ME)
+    expect(doc.counts).toMatchObject({ installment_plans: 1, transactions: 1 })
+    expect(doc.wallets[0]!.installment_plans[0]).toMatchObject({ id: 'ip1', principal_minor: 1000000, payment_count: 3, created_by: ME })
+    expect(doc.wallets[0]!.transactions[0]).toMatchObject({ installment_plan_id: 'ip1', installment_number: 2 })
+  })
   it('includes the wishlist items the user can see: private ones separately, wallet ones under their wallet, plus their own declaration', async () => {
     const mk = (id: string, wallet_id: string | null) => ({ id, wallet_id, created_by: ME, name: id, target_minor: 100, funding_account_id: null, category_id: null, target_date: null, wait_until: null, note: null, decision: 'planned', created_at: 'x' })
     const profile = { id: ME, display_name: 'Me', avatar_url: null, created_at: 'a', updated_at: 'b', net_monthly_income_minor: 3000000, work_hours_per_week: 40 }

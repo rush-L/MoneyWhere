@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account } from '../accounts/account'
+import type { InstallmentPlan } from '../installments/installments'
 import type { RecurringRule } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
@@ -20,6 +21,10 @@ const item = (o: Partial<WishlistItem> & { id: string }): WishlistItem => ({
 const rule = (o: Partial<RecurringRule> & { id: string }): RecurringRule => ({
   wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent',
   frequency: 'monthly', interval_count: 1, start_date: '2026-10-01', end_date: null, paused_at: null, created_by: ME, ...o,
+})
+const plan = (o: Partial<InstallmentPlan> & { id: string }): InstallmentPlan => ({
+  wallet_id: 'w1', account_id: 'a2', pay_from_account_id: 'a1', principal_minor: 1000000, fee_minor: 30000, payment_count: 3, first_payment_date: '2026-11-15', note: 'Laptop',
+  purchase_transaction_id: 't8', fee_transaction_id: null, ended_at: null, created_by: ME, ...o,
 })
 const account = (o: Partial<Account> & { id: string }): Account => ({
   walletId: 'w1', name: 'Cash', type: 'cash', openingBalanceMinor: 1000, holder: 'Me', currency: 'PHP', currentBalanceMinor: 5000, hasTransactions: true, ...o,
@@ -44,6 +49,9 @@ const wallet: WalletExportInput = {
     tx({ id: 't5', type: 'income', category_id: null, created_by: ME, paid_by_user_id: GONE }),
     tx({ id: 't6', recurring_rule_id: 'r1', occurrence_date: '2026-10-01' }),
     tx({ id: 't7', recurring_rule_id: null, occurrence_date: '2026-09-01' }),
+    tx({ id: 't8', installment_plan_id: null, installment_number: null }),
+    tx({ id: 't9', type: 'transfer', category_id: null, destination_account_id: 'a2', paid_by_user_id: null, installment_plan_id: 'ip1', installment_number: 2 }),
+    tx({ id: 't10', type: 'transfer', category_id: null, destination_account_id: 'a2', paid_by_user_id: null, installment_plan_id: null, installment_number: 1 }),
   ],
   recurringRules: [
     rule({ id: 'r1', paid_by_user_id: BELLA }),
@@ -52,6 +60,7 @@ const wallet: WalletExportInput = {
   ],
   recurringSkips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }],
   wishlistItems: [item({ id: 'i1' }), item({ id: 'i2', created_by: GONE, name: 'Chair' }), item({ id: 'i3', created_by: BELLA })],
+  installmentPlans: [plan({ id: 'ip1' }), plan({ id: 'ip2', created_by: GONE, ended_at: '2026-12-01T00:00:00Z', purchase_transaction_id: null, note: null }), plan({ id: 'ip3', created_by: null })],
 }
 const input: ExportInput = {
   userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet],
@@ -68,7 +77,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 7, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -81,7 +90,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -124,7 +133,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)
@@ -132,6 +141,32 @@ describe('data shape (exact keys)', () => {
     }
     expect(t('t1')).toMatchObject({ amount_minor: 12345, created_by: ME, created_by_label: 'Me Myself', paid_by_user_id: ME })
     expect(t('t2')).toMatchObject({ created_by: BELLA, paid_by_label: 'Bella' })
+  })
+})
+
+describe('installment plans (spec 9.5)', () => {
+  const p = (id: string) => w.installment_plans.find((x) => x.id === id)!
+  it('plans: exact allowlisted keys, integer amounts and the currency', () => {
+    expect(Object.keys(p('ip1'))).toEqual([
+      'id', 'account_id', 'pay_from_account_id', 'principal_minor', 'fee_minor', 'currency', 'payment_count', 'first_payment_date', 'note',
+      'purchase_transaction_id', 'fee_transaction_id', 'ended', 'created_by', 'created_by_label',
+    ])
+    expect(p('ip1')).toMatchObject({ principal_minor: 1000000, fee_minor: 30000, currency: 'PHP', payment_count: 3, first_payment_date: '2026-11-15', ended: false, created_by: ME, created_by_label: 'Me Myself' })
+    expect(Number.isInteger(p('ip1').principal_minor)).toBe(true)
+  })
+  it('an ended plan, a deleted purchase and an anonymized or departed creator export as null with the label', () => {
+    expect(p('ip2')).toMatchObject({ ended: true, purchase_transaction_id: null, created_by: null, created_by_label: 'Former member' })
+    expect(p('ip3')).toMatchObject({ created_by: null, created_by_label: 'Former member' })
+  })
+  it('transactions carry the link fields: payment, no link, and a number kept after the plan was deleted', () => {
+    expect(t('t9')).toMatchObject({ installment_plan_id: 'ip1', installment_number: 2 })
+    expect(t('t8')).toMatchObject({ installment_plan_id: null, installment_number: null })
+    expect(t('t10')).toMatchObject({ installment_plan_id: null, installment_number: 1 })
+    expect(t('t1')).toMatchObject({ installment_plan_id: null, installment_number: null }) // a snapshot row without the fields
+  })
+  it('adds nothing else: the schema version stays 1 and no plan field leaks outside the allowlist', () => {
+    expect(doc.schema_version).toBe(1)
+    expect(JSON.stringify(p('ip1'))).not.toMatch(/wallet_id|ended_at|updated_at/)
   })
 })
 
