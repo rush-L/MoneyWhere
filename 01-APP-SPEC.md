@@ -222,7 +222,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
 | Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
 | Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
-| Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet (section 12.3) | Yes | Yes |
+| Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet; set, change or remove its reserve schedule, reserve or skip its occurrences (section 12.3) | Yes | Yes |
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
 | Rename wallet | Yes | No |
@@ -979,7 +979,34 @@ Available to spend  = Total Balance − Reserved
 - A linked wishlist item shows *Reserved ₱X* from its fund; a linked event's page and summary show *Reserved for this event ₱X*. Neither changes the item's Funded or the event's Spent.
 - In the transaction list a linked expense is marked **Fund · *name***.
 
-**Not in this version** (section 25): notifications for funds, automatic or scheduled reserving, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds.
+**Scheduled reserving**
+
+A fund can have **at most one reserve schedule**, such as *₱500 every month*. Like a recurring rule (section 9.3), it never reserves by itself: when an occurrence falls due the app shows it, and a person **reserves** it, which writes one normal reserve entry, or **skips** it.
+
+```text
+Amount          greater than zero, integer minor units
+Frequency       weekly or monthly
+Interval        every 1 to 12 weeks or months
+Start date      the first occurrence
+End date        optional, on or after the start date; the last possible occurrence
+```
+
+- The schedule is optional and is set, changed or removed in the fund's form. The five fields are all set or all empty; the server checks it.
+- Occurrences use the same pure schedule function and rules as recurring rules (section 9.3): weekly on the start date's weekday, monthly on the start date's day with the month-end rule, calendar dates without timezone conversion, "today" is the device's local date, never stored in advance.
+- **Due**, **Upcoming** (within 7 days) and **Handled** (a reserve entry linked to the occurrence exists, or it was skipped) mean what they mean in section 9.3. At most the 12 most recent due occurrences are listed, oldest first; older ones stay due and are counted in a note (*"and 3 earlier"*). They are never skipped silently.
+- **Stops at the target.** While a fund with a target is *Fully reserved*, none of its occurrences is due or upcoming. If Reserved later drops below the target (a release or a linked expense), unhandled occurrences are listed again. A fund without a target follows only its end date.
+- **Reserve** opens the reserve form with the occurrence date as the entry date and the suggested amount = the schedule's amount, or *Left to reserve* when that is smaller. Both can be changed. The form keeps its cap: no more than the account's Free money. Saving writes a reserve entry with an `occurrence_date` that is set when it is created and never changed.
+- **At most one entry per occurrence.** The server enforces it with a unique key on (fund, `occurrence_date`). A second one, for example from another member or device, is refused with *"This reserve was already recorded."* Only a **reserve** entry can carry an occurrence date.
+- **Skip** marks one occurrence as handled without reserving. It is stored on the server and can be undone (*Unskip*). A skip is refused when an entry is linked to the occurrence; recording an entry for a skipped occurrence removes the skip, so the entry wins. Skip and reserve on the same occurrence cannot both succeed.
+- Changing the schedule affects only occurrences that are not handled. Removing it, or deleting the fund, never changes an entry; deleting the fund deletes its skips with it. Entries keep their occurrence date.
+- **Who can do what:** every current member adds, changes or removes a fund's schedule, and reserves or skips any occurrence. Former members, non-members and anon cannot. Schedule changes, Reserve and Skip need a connection, like every fund write; offline the buttons say so. In an archived wallet they are allowed like other fund writes, but archived wallets are not on the Dashboard or in the notification centre, so nothing is shown as due there.
+- **Where it is shown:** the fund shows its schedule (*₱500 monthly from 1 Dec*) and next occurrence, and lists skipped occurrences with *Unskip*. The Dashboard's **Upcoming & due** card lists the selected wallet's due and upcoming scheduled reserves, after recurring occurrences and installment payments, as *Reserve for Christmas* with the fund's account, suggested amount and date, and *Reserve* and *Skip*. Scheduled reserves are never transactions, so they change no balance, income or spending.
+
+**Notifications**
+
+The notification centre (section 16) has a **Reserved funds** group for the wallet's funds: scheduled reserves due or upcoming, *Fully reserved*, a target date within 7 days or passed while not fully reserved, an overspent fund, and an over-reserved account.
+
+**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds.
 
 ---
 
@@ -1004,7 +1031,7 @@ Transfers are excluded from both income and spending.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
-- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), and installment payments, with Confirm (section 9.5)
+- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), installment payments, with Confirm (section 9.5), and scheduled reserves, with Reserve and Skip (section 12.3)
 
 - **Needs attention** also lists cards over their limit, credit accounts with something owed whose payment is due within 7 days (section 7.1), and over-reserved accounts (section 12.3).
 
@@ -1144,7 +1171,7 @@ Example:
 
 Conflict handling must be deterministic and tested.
 
-**Reserved funds (section 12.3):** creating, editing, reserving, releasing and deleting funds need a connection and are never queued. *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions, so a queued linked expense lowers Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
+**Reserved funds (section 12.3):** creating, editing, reserving, releasing and deleting funds, and changing a reserve schedule, reserving or skipping a scheduled reserve, need a connection and are never queued. *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions, so a queued linked expense lowers Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
 
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
@@ -1164,7 +1191,7 @@ Server-side authorization remains authoritative.
 
 **In-app notification centre.** A bell button in the app header, next to the sync status, shows the number of unread notifications (none shown at 0, *9+* above 9). It opens the notification centre: a full-screen panel on phones, a side panel on tablet and desktop. Nothing is sent outside the app: web push and email stay deferred (section 25).
 
-**What it covers.** Every **active** wallet the user is a current member of, plus the user's private wishlist items. Archived wallets and their items are left out. Each notification names its wallet (or *Private* for a private wishlist item).
+**What it covers.** Every **active** wallet the user is a current member of (including its reserved funds), plus the user's private wishlist items. Archived wallets and their items are left out. Each notification names its wallet (or *Private* for a private wishlist item).
 
 **Events**
 
@@ -1180,12 +1207,17 @@ Server-side authorization remains authoritative.
 | Wishlist | *Still want the Bike?* | the item's status is Still want it? (section 9.4) |
 | Wishlist | *Bike: target date in 5 days* (or *target date passed*) | the item is Waiting or Planned, not yet funded, and its target date is within the next 7 days or has passed |
 | Wishlist | *Bike is fully funded* | the item is Waiting or Planned and Funded ≥ target |
+| Reserved funds | *Reserve ₱500 for Christmas* (overdue marker when the date has passed) / *on Dec 9* | a scheduled reserve is Due or Upcoming (section 12.3) |
+| Reserved funds | *Christmas is fully reserved* | the fund has a target and Reserved ≥ target |
+| Reserved funds | *Christmas: target date in 5 days* (or *target date passed*) | the fund has a target and a target date, is not fully reserved, and the date is within the next 7 days or has passed |
+| Reserved funds | *Laptop is overspent by ₱X* | the fund's Reserved would be below zero (section 12.3) |
+| Reserved funds | *BPI is over-reserved by ₱X* | an asset account's Free is below zero (section 12.3) |
 | Activity | *Trisha added 3 transactions in Family* | co-members added transactions since this device last looked (below) |
 
-- Everything except Activity is a **condition**: it is computed from the same domain functions and figures as the Dashboard, Budgets, the Upcoming & due card and the Wishlist, so the centre never disagrees with them. It stays listed while the condition holds and disappears when it no longer does (confirmed, skipped, paid, bought, budget back under 80%, and so on). Figures include pending outbox items exactly as those pages count them.
+- Everything except Activity is a **condition**: it is computed from the same domain functions and figures as the Dashboard, Budgets, the Upcoming & due card, the Reserved view and the Wishlist, so the centre never disagrees with them. It stays listed while the condition holds and disappears when it no longer does (confirmed, skipped, paid, bought, budget back under 80%, and so on). Figures include pending outbox items exactly as those pages count them.
 - One wallet's recurring occurrences follow section 9.3's rules (handled, 12-per-rule cap). Budget thresholds use the limit including carry-over.
 - Groups are shown in the order above. Within a group, overdue and over-limit items come first, then by date.
-- Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues and budgets), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
+- Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues, budgets and scheduled reserves), the wallet's Reserved view (other reserved-fund notifications), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
 
 **Co-member activity**
 
@@ -1198,7 +1230,7 @@ Server-side authorization remains authoritative.
 
 **Read state**
 
-- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, or the wishlist item and event. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account. Amounts are never part of a key. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
 - **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
 - Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
 - Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
@@ -1243,7 +1275,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their entries (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1261,7 +1293,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
-| Reserved funds and their entries (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
+| Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1492,6 +1524,10 @@ Test:
 - Server: a fund link on income, a transfer, another account or another wallet's fund is refused; a credit account for a fund is refused; account change refused while the fund has linked expenses; a wishlist item or event links to at most one fund and to the fund's wallet only; deleting the item or event clears the link; an account holding a fund cannot be deleted
 - RLS: owner and member create, edit, reserve and release; member deletes own fund only; owner deletes any including anonymized; entries cannot be updated; non-member, former member, another wallet and anon are denied on funds, entries and linked inserts; archived wallet allows fund writes but refuses linked expenses
 - Account deletion anonymizes funds and entries; export includes funds, entries and the link field
+- Scheduled reserving: weekly and monthly every N with the month-end rule; due, upcoming and handled (entry or skip); 12-per-fund cap with the earlier-count note; nothing due or upcoming while fully reserved and listed again when Reserved drops; no target follows the end date only; suggested amount = min(amount, Left to reserve); the Free cap still applies
+- Server: schedule fields all set or all empty; one entry per (fund, occurrence date), a second is refused; an occurrence date only on a reserve entry; skip refused when an entry exists; an entry removes the skip; concurrent skip and reserve cannot both succeed; deleting the fund deletes skips and never changes entries
+- RLS for schedules and skips: owner and member set, change and remove schedules and skip or unskip; non-member, former member, another wallet and anon are denied
+- Fund notifications: scheduled reserve due and upcoming; fully reserved at exactly 100% and not at 99.99%; target date at 7 days, 8 days and passed, and none once fully reserved or without a target; overspent; over-reserved account; figures match the Reserved view including pending outbox expenses; archived wallets left out
 
 ### Credit cards, loans and Net Worth
 
@@ -1578,7 +1614,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
-| Reserved-fund follow-ups: notifications, scheduled reserving, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds and Available to spend are built (section 12.3) |
+| Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3) |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
