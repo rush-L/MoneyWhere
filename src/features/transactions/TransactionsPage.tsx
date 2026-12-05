@@ -11,7 +11,9 @@ import { readThrough, walletKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { countedPending, localBalances, mergeLocal, reconcile, type LocalTransaction } from '../offline/outbox/projection'
 import { describeSync, staleNote } from '../offline/syncLabels'
-import { confirmPayer, recurringMarker, withLink, type ConfirmPrefill } from '../recurring/recurring'
+import { confirmPayer, recurringMarker, withLink } from '../recurring/recurring'
+import { isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
+import { createWishlistService } from '../wishlist/wishlistService'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -48,11 +50,12 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
 }
 
 const SAVED = 'Saved'
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[] }
+/** `wishlist`: item names of this wallet, to label linked transactions. Absent in a snapshot saved before the Wishlist existed. */
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string> }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
-export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: ConfirmPrefill | null; onQuickAddHandled?: () => void }) {
+export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem } = useOffline()
@@ -65,6 +68,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [txs, setTxs] = useState<TransactionRow[] | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  const [wishlistNames, setWishlistNames] = useState<Record<string, string> | undefined>(undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [form, setForm] = useState(blank)
   const [editing, setEditing] = useState<TransactionRow | null>(null)
@@ -77,7 +81,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setFilters(EMPTY_FILTERS)
   }
   const [formOpen, setFormOpen] = useState(false) // dialog visibility only; the form state above stays on this page
-  const [link, setLink] = useState<ConfirmPrefill | null>(null) // set while the form confirms a recurring occurrence (spec 9.3): the transaction is created with its link
+  const [link, setLink] = useState<QuickPrefill | null>(null) // set while the form confirms a recurring occurrence (spec 9.3) or funds / withdraws / buys a wishlist item (spec 9.4): the transaction is created with its link
   const [formError, setFormError] = useState<string | null>(null)
   const amountRef = useRef<HTMLInputElement>(null) // focused when the add form opens
   const lastType = useRef('expense') // the type of the last saved new transaction, kept for the next open
@@ -109,18 +113,20 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setTxs(data.list)
         setAccounts(data.accs)
         setCategories(data.cats)
+        setWishlistNames(data.wishlist)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats] = await Promise.all([
+        const [list, accs, cats, wishlist] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
+          createWishlistService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
         ])
-        return { list, accs, cats }
+        return { list, accs, cats, wishlist }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -192,7 +198,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // (keepFormer lives in the form state, set by startEdit; the helper is memoized because the React compiler lint rejects a bare call here.)
   const keepFormer = form.keepFormer
   // Confirming a recurring occurrence: the rule's payer is the default while still a current member, else the person confirming.
-  const defaultPayer = useMemo(() => (link ? confirmPayer(link.rulePayer, labels ? new Set(labels.keys()) : null) : '') || userId, [link, labels, userId])
+  const defaultPayer = useMemo(() => (link && !isWishlistPrefill(link) ? confirmPayer(link.rulePayer, labels ? new Set(labels.keys()) : null) : '') || userId, [link, labels, userId])
   const payerId = useMemo(() => resolvePayer(keepFormer, form.paidByUserId, defaultPayer), [keepFormer, form.paidByUserId, defaultPayer])
   const payerIds = [...new Set([userId, ...(labels?.keys() ?? []), payerId])].filter(Boolean)
 
@@ -238,6 +244,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
     if (kindError) return setFormError(kindError)
+    const wishlistLink = !editing && link && isWishlistPrefill(link) ? link : null
+    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : null
+    if (linkError) return setFormError(linkError)
     setBusy(true)
     setFormError(null)
     setNotice(null)
@@ -247,11 +256,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, link ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? withWishlistLink(parsed.value, wishlistLink) : link && !isWishlistPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setForm(blank(link ? lastType.current : parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
         setLink(null)
+        if (wishlistLink) onWishlistSaved?.() // back to the Wishlist tab, where Funded and the status already include this item
       }
       setEditing(null)
       setFormOpen(false)
@@ -292,7 +302,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   }
 
   // Confirm on the Dashboard: the add form pre-filled from the rule. The type is fixed; amount, date, account, category, payer and note can change.
-  function openConfirm(c: ConfirmPrefill) {
+  function openConfirm(c: QuickPrefill) {
     setEditing(null)
     setFormError(null)
     setLink(c)
@@ -345,13 +355,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const typeIcon = (t: TransactionRow) => (t.type === 'transfer' ? '⇄' : t.type === 'income' ? '↓' : '↑')
   // Row text only rearranges what the row already showed: the note leads when there is one, else the category (or the transfer route).
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
-  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t)) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
+  const marker = (t: TransactionRow) => wishlistMarker(t, wishlistNames)
+  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (marker(t) ?? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   // The swatch always sits beside the category's name: in the title when the title is the category, else in the meta line.
   const catOf = (t: TransactionRow) => (t.type !== 'transfer' && t.category_id ? categories.find((c) => c.id === t.category_id) : undefined)
   const catSwatch = (t: TransactionRow) => { const c = catOf(t); return c ? <Swatch color={colorOf(c, categories)} /> : null }
   const rowMeta = (t: TransactionRow): ReactNode =>
     t.type === 'transfer'
-      ? t.note?.trim() ? route(t) : null
+      ? t.note?.trim() || marker(t) ? route(t) : null
       : <>{accountName(t.account_id)}{t.category_id && t.note?.trim() ? <> · <span className="with-swatch">{catSwatch(t)}{categoryName(t.category_id)}</span></> : null} · {t.type === 'income' ? 'Received by' : 'Paid by'}: {paidBy(t)}</>
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
   const days: { date: string; rows: LocalTransaction[] }[] = []
@@ -407,7 +418,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <div className="tx-body">
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
-                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}</span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -446,7 +457,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isWishlistPrefill(link) ? prefillTitle(link) : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
             {!editing && !link && speech.supported && (
               <div className="actions">
@@ -462,7 +473,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {speech.listening && <p role="status" className="note">Listening… e.g. “coffee 120 cash”</p>}
             {heard && !speech.listening && <p role="status" className="note">Heard: “{heard}” · check the fields below.</p>}
             {speech.error && <p role="alert" className="error">{speech.error}</p>}
-            {link && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            {link && isWishlistPrefill(link) && <p role="status" className="note">{prefillNote(link)}</p>}
+            {link && !isWishlistPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
             <fieldset className="segmented" disabled={busy || !!link}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (

@@ -5,7 +5,8 @@ import { departedUserId } from '../features/auth/authState'
 import { purgeUserSnapshots } from '../features/offline/db/cache'
 import { clearLastAccounts, defaultStorage } from '../features/transactions/lastUsed'
 import type { Wallet } from '../features/wallets/wallet'
-import type { ConfirmPrefill } from '../features/recurring/recurring'
+import type { QuickPrefill } from '../features/wishlist/wishlist'
+import { WishlistPage } from '../features/wishlist/WishlistPage'
 import { SyncStatus } from '../features/offline/SyncStatus'
 import { AuthScreen } from '../features/auth/components/AuthScreen'
 import { ResetPasswordScreen } from '../features/auth/components/ResetPasswordScreen'
@@ -23,6 +24,7 @@ import { TermsOfServicePage } from '../features/legal/TermsOfServicePage'
 const NAV = {
   dashboard: { label: 'Dashboard', icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
   wallets: { label: 'Wallets', icon: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-1zM16 14h2' },
+  wishlist: { label: 'Wishlist', icon: 'M12 20.5s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.8a4.3 4.3 0 0 1 7.5 2.7c0 5.4-7.5 10-7.5 10z' },
   reports: { label: 'Reports', icon: 'M5 20V11M12 20V4M19 20v-6' },
   profile: { label: 'Profile', icon: 'M20 21a8 8 0 0 0-16 0M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
 } as const
@@ -31,11 +33,11 @@ const NAV = {
 function Shell() {
   const { state, service } = useAuth()
   const [signOutError, setSignOutError] = useState<string | null>(null)
-  const [page, setPage] = useState<'dashboard' | 'wallets' | 'reports' | 'profile'>('dashboard')
+  const [page, setPage] = useState<'dashboard' | 'wallets' | 'wishlist' | 'reports' | 'profile'>('dashboard')
   // Sign-out privacy: whenever a user leaves this device (any sign-out path, another tab, expiry), drop their cached
   // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
   const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
-  const [confirm, setConfirm] = useState<ConfirmPrefill | null>(null) // ...pre-filled from a recurring occurrence (Dashboard "Upcoming & due" > Confirm)
+  const [confirm, setConfirm] = useState<QuickPrefill | null>(null) // ...pre-filled from a recurring occurrence (Dashboard "Upcoming & due" > Confirm) or a wishlist item (Add funds, Withdraw, Mark bought)
   const prevAuth = useRef(state)
   useEffect(() => {
     const departed = departedUserId(prevAuth.current, state)
@@ -74,7 +76,7 @@ function Shell() {
       <div className="app-shell">
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand">MoneyWhere</strong>
-          {(['dashboard', 'wallets', 'reports', 'profile'] as const).map((p) => (
+          {(['dashboard', 'wallets', 'wishlist', 'reports', 'profile'] as const).map((p) => (
             <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
@@ -93,7 +95,8 @@ function Shell() {
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
             {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} />}
-            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} />}
+            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => setPage('wishlist')} />}
+            {!inviteToken && page === 'wishlist' && <WishlistPage userId={user.id} onPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setPage('wallets') }} onOpenProfile={() => setPage('profile')} />}
             {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}
           </main>

@@ -18,6 +18,13 @@ export function createProfileService(client: SupabaseClient) {
       if (!data) fail('Your profile was not found. Please sign out and back in.', 'no profile row')
       return profileFromRow(data)
     },
+    /** The private money-time declaration (spec 9.4). Online only; RLS lets a person write their own row only. */
+    async updateIncome(userId: string, v: { net_monthly_income_minor: number | null; work_hours_per_week: number | null }): Promise<Profile> {
+      const { data, error } = await client.from('profiles').update(v).eq('id', userId).select('*').maybeSingle<ProfileRow>()
+      if (error) fail('Could not save your income details. Please try again.', error)
+      if (!data) fail('Could not save your income details. Please sign in again.', 'update matched 0 rows')
+      return profileFromRow(data)
+    },
     async update(userId: string, v: { display_name: string | null; avatar_url: string | null }): Promise<Profile> {
       const { data, error } = await client.from('profiles').update(v).eq('id', userId).select('*').maybeSingle<ProfileRow>()
       if (error) fail('Could not save your profile. Please try again.', error)

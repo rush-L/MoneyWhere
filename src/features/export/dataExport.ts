@@ -10,6 +10,7 @@ import { kindOf, type Category } from '../categories/category'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
+import type { WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
 
@@ -25,6 +26,8 @@ export interface WalletExportInput {
   transactions: readonly TransactionRow[]
   recurringRules: readonly RecurringRule[]
   recurringSkips: readonly RecurringSkip[]
+  /** The wishlist items of this wallet (spec 9.4). */
+  wishlistItems: readonly WishlistItem[]
 }
 
 export interface ExportInput {
@@ -32,6 +35,10 @@ export interface ExportInput {
   exportedAt: Date
   profile: Pick<Profile, 'displayName' | 'avatarUrl'>
   wallets: readonly WalletExportInput[]
+  /** The user's own private wishlist items (no wallet). */
+  privateWishlistItems: readonly WishlistItem[]
+  /** The user's own income declaration, never anyone else's. */
+  incomeDeclaration: { netMonthlyIncomeMinor: number | null; workHoursPerWeek: number | null }
 }
 
 /**
@@ -44,8 +51,23 @@ function person(id: string | null, names: ReadonlyMap<string, string | null>, no
   return { id, label: names.get(id) ?? null }
 }
 
+/** The fields of a wishlist item that are exported, in one place so the private and wallet lists cannot differ. */
+const wishlistFields = (i: WishlistItem, currency: string) => ({
+  id: i.id,
+  name: i.name,
+  target_minor: i.target_minor,
+  currency,
+  funding_account_id: i.funding_account_id,
+  category_id: i.category_id,
+  target_date: i.target_date,
+  wait_until: i.wait_until,
+  note: i.note,
+  decision: i.decision,
+  created_at: i.created_at,
+})
+
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -96,6 +118,11 @@ export function buildExport(input: ExportInput) {
         }
       }),
       recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
+      // Wishlist items of this wallet (spec 9.4), field by field. Additive: schema_version stays 1.
+      wishlist_items: wishlistItems.map((i) => {
+        const by = person(i.created_by, names)
+        return { ...wishlistFields(i, wallet.currency), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -115,6 +142,7 @@ export function buildExport(input: ExportInput) {
           paid_by_label: paid.label,
           recurring_rule_id: t.recurring_rule_id ?? null, // null with a date = from a deleted recurring rule
           occurrence_date: t.occurrence_date ?? null,
+          wishlist_item_id: t.wishlist_item_id ?? null, // null with no item = not linked; an id with no item in this file = from a deleted wishlist item
         }
       }),
     }
@@ -140,8 +168,12 @@ export function buildExport(input: ExportInput) {
       transactions: sum((w) => w.transactions.length),
       recurring_rules: sum((w) => w.recurring_rules.length),
       recurring_skips: sum((w) => w.recurring_skips.length),
+      wishlist_items: sum((w) => w.wishlist_items.length) + input.privateWishlistItems.length,
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
+    // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.
+    wishlist_private_items: input.privateWishlistItems.map((i) => wishlistFields(i, 'PHP')),
+    income_declaration: { net_monthly_income_minor: input.incomeDeclaration.netMonthlyIncomeMinor, work_hours_per_week: input.incomeDeclaration.workHoursPerWeek },
     wallets,
   }
 }

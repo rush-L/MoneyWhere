@@ -5,7 +5,7 @@ import { AccountsPage } from '../accounts/AccountsPage'
 import { BudgetsPage } from '../budgets/BudgetsPage'
 import { CategoriesPage } from '../categories/CategoriesPage'
 import { RecurringPage } from '../recurring/RecurringPage'
-import type { ConfirmPrefill } from '../recurring/recurring'
+import type { QuickPrefill } from '../wishlist/wishlist'
 import { TransactionsPage } from '../transactions/TransactionsPage'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
@@ -31,7 +31,7 @@ const SECTIONS = [
   ['members', 'Members'],
 ] as const
 
-export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAddHandled }: { userId: string; quickAdd?: Wallet | null; confirm?: ConfirmPrefill | null; onQuickAddHandled?: () => void }) {
+export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAddHandled, onWishlistSaved }: { userId: string; quickAdd?: Wallet | null; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const service = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -116,7 +116,7 @@ export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAd
     // Presentation only: exactly one section is mounted at a time, so switching tabs remounts and reloads it like before.
     const { wallet } = selected
     const section =
-      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} confirm={confirm} onQuickAddHandled={onQuickAddHandled} />
+      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} confirm={confirm} onQuickAddHandled={onQuickAddHandled} onWishlistSaved={onWishlistSaved} />
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} />
       : selected.page === 'recurring' ? <RecurringPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />

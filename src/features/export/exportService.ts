@@ -4,6 +4,7 @@ import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createProfileService } from '../profile/profileService'
 import { createRecurringService } from '../recurring/recurringService'
+import { createWishlistService } from '../wishlist/wishlistService'
 import { createTransactionService } from '../transactions/transactionService'
 import { createMembershipService } from '../wallets/membershipService'
 import { createWalletService } from '../wallets/walletService'
@@ -32,9 +33,10 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
   const budgets = createBudgetService(client)
   const transactions = createTransactionService(client)
   const recurring = createRecurringService(client)
+  const wishlist = createWishlistService(client)
   try {
     onProgress({ done: 0, total: 1, label: 'Loading your profile and wallets…' })
-    const [profile, mine] = await Promise.all([profiles.get(userId), wallets.list(userId)])
+    const [profile, mine, allItems] = await Promise.all([profiles.get(userId), wallets.list(userId), wishlist.list()]) // RLS: own private items + items of the user's wallets
     const out: WalletExportInput[] = []
     for (const [i, wallet] of mine.entries()) {
       onProgress({ done: i + 1, total: mine.length + 1, label: `Loading wallet ${i + 1} of ${mine.length}: ${wallet.name}…` })
@@ -47,10 +49,10 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
         recurring.list(wallet.id),
         recurring.listSkips(wallet.id),
       ])
-      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, transactions: t, recurringRules: rules, recurringSkips: skips })
+      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id) })
     }
     onProgress({ done: mine.length + 1, total: mine.length + 1, label: 'Building the file…' })
-    return buildExport({ userId, exportedAt: new Date(), profile, wallets: out })
+    return buildExport({ userId, exportedAt: new Date(), profile, wallets: out, privateWishlistItems: allItems.filter((i) => i.wallet_id === null), incomeDeclaration: { netMonthlyIncomeMinor: profile.netMonthlyIncomeMinor, workHoursPerWeek: profile.workHoursPerWeek } })
   } catch (e) {
     console.error('[export]', e)
     throw new ExportError('Could not export your data. Check your connection and try again.')

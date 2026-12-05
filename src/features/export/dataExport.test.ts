@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Account } from '../accounts/account'
 import type { RecurringRule } from '../recurring/recurring'
 import type { TransactionRow } from '../transactions/transaction'
+import type { WishlistItem } from '../wishlist/wishlist'
 import { buildExport, exportFilename, type ExportInput, type WalletExportInput } from './dataExport'
 
 const ME = 'me'
@@ -12,6 +13,9 @@ const NOW = new Date('2026-10-08T12:34:56.000Z')
 const tx = (o: Partial<TransactionRow> & { id: string }): TransactionRow => ({
   account_id: 'a1', destination_account_id: null, category_id: 'c1', type: 'expense', amount_minor: 12345, date: '2026-10-01',
   note: null, created_by: ME, paid_by_user_id: ME, version: 7, ...o,
+})
+const item = (o: Partial<WishlistItem> & { id: string }): WishlistItem => ({
+  wallet_id: 'w1', created_by: ME, name: 'Laptop', target_minor: 5000000, funding_account_id: 'a2', category_id: 'c1', target_date: '2027-01-01', wait_until: null, note: 'for work', decision: 'planned', created_at: '2026-10-01T00:00:00Z', ...o,
 })
 const rule = (o: Partial<RecurringRule> & { id: string }): RecurringRule => ({
   wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent',
@@ -47,8 +51,13 @@ const wallet: WalletExportInput = {
     rule({ id: 'r3', created_by: GONE, paid_by_user_id: GONE }),
   ],
   recurringSkips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }],
+  wishlistItems: [item({ id: 'i1' }), item({ id: 'i2', created_by: GONE, name: 'Chair' }), item({ id: 'i3', created_by: BELLA })],
 }
-const input: ExportInput = { userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet] }
+const input: ExportInput = {
+  userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet],
+  privateWishlistItems: [item({ id: 'p1', wallet_id: null, funding_account_id: null, category_id: null, name: 'Secret gift' })],
+  incomeDeclaration: { netMonthlyIncomeMinor: 3000000, workHoursPerWeek: 45 },
+}
 const doc = buildExport(input)
 const w = doc.wallets[0]!
 const t = (id: string) => w.transactions.find((x) => x.id === id)!
@@ -59,8 +68,8 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 7, recurring_rules: 3, recurring_skips: 1 })
-    expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wallets'])
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 7, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4 })
+    expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
     expect(doc.notes.join(' ')).toMatch(/other current members/)
@@ -72,7 +81,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -115,7 +124,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)
@@ -213,7 +222,7 @@ describe('privacy exclusions', () => {
     }
   })
   it('a user with no wallets exports an empty but valid document', () => {
-    const d = buildExport({ userId: ME, exportedAt: NOW, profile: { displayName: null, avatarUrl: null }, wallets: [] })
+    const d = buildExport({ userId: ME, exportedAt: NOW, profile: { displayName: null, avatarUrl: null }, wallets: [], privateWishlistItems: [], incomeDeclaration: { netMonthlyIncomeMinor: null, workHoursPerWeek: null } })
     expect(d.counts.wallets).toBe(0)
     expect(JSON.parse(JSON.stringify(d)).wallets).toEqual([])
   })
@@ -226,5 +235,31 @@ describe('archived wallets', () => {
     expect(out.wallets[0]).toMatchObject({ archived: true, archived_at: '2026-10-01T00:00:00Z', your_role: 'owner' })
     expect(out.wallets[0]!.transactions.length).toBe(wallet.transactions.length)
     expect(out.schema_version).toBe(1)
+  })
+})
+
+describe('wishlist (spec 9.4)', () => {
+  it('exports the wallet items field by field, with the creator as a current member or Former member', () => {
+    expect(w.wishlist_items.map((i) => i.id)).toEqual(['i1', 'i2', 'i3'])
+    expect(w.wishlist_items[0]).toEqual({
+      id: 'i1', name: 'Laptop', target_minor: 5000000, currency: 'PHP', funding_account_id: 'a2', category_id: 'c1', target_date: '2027-01-01', wait_until: null, note: 'for work',
+      decision: 'planned', created_at: '2026-10-01T00:00:00Z', wallet_id: 'w1', created_by: ME, created_by_label: 'Me Myself',
+    })
+    expect(w.wishlist_items[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
+    expect(JSON.stringify(w.wishlist_items)).not.toContain(GONE)
+  })
+  it('exports the private items and the users own declaration', () => {
+    expect(doc.wishlist_private_items.map((i) => i.name)).toEqual(['Secret gift'])
+    expect(doc.wishlist_private_items[0]).not.toHaveProperty('created_by')
+    expect(doc.income_declaration).toEqual({ net_monthly_income_minor: 3000000, work_hours_per_week: 45 })
+  })
+  it('carries the link on transactions; a link to an item missing from the file reads as a deleted item', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, transactions: [tx({ id: 'l1', wishlist_item_id: 'i1' }), tx({ id: 'l2', wishlist_item_id: 'gone-item' }), tx({ id: 'l3' })] }] })
+    const ids = out.wallets[0]!.transactions.map((x) => x.wishlist_item_id)
+    expect(ids).toEqual(['i1', 'gone-item', null])
+  })
+  it('never exports another members income declaration: only the exporters own is an input', () => {
+    const json = JSON.stringify(doc)
+    expect(json.match(/net_monthly_income_minor/g)?.length).toBe(1)
   })
 })

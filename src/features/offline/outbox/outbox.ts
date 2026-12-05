@@ -138,15 +138,16 @@ export function createOutbox(db: IDBDatabase) {
       const { tx, os } = store('readwrite')
       const cur = await request<OutboxItem | undefined>(os.index('id').get(a.id)).then((i) => i && norm(i))
       if (!cur) {
-        os.add({ id: a.id, user_id: a.user_id, wallet_id: a.wallet_id, expected_version: a.expected_version, payload: a.payload, base: a.base, op: 'UPDATE', mutation_id: a.mutation_id ?? crypto.randomUUID(), created_at: new Date().toISOString(), status: 'PENDING', attempt_count: 0, last_error: null })
+        os.add({ id: a.id, user_id: a.user_id, wallet_id: a.wallet_id, expected_version: a.expected_version, payload: withoutLink(a.payload), base: a.base, op: 'UPDATE', mutation_id: a.mutation_id ?? crypto.randomUUID(), created_at: new Date().toISOString(), status: 'PENDING', attempt_count: 0, last_error: null })
       } else if (cur.user_id !== a.user_id || cur.op === 'DELETE' || !untouched(cur)) {
         tx.abort()
         await committed(tx).catch(() => {})
         throw busy(cur!)
       } else {
-        // Folding an edit into an unsent CREATE must not lose its recurring link (spec 9.3): the link is set once, at creation.
+        // Folding an edit into an unsent CREATE must not lose its recurring or wishlist link (spec 9.3, 9.4): the link is set once, at creation.
         const link = cur.op === 'CREATE' && cur.payload?.recurring_rule_id ? { recurring_rule_id: cur.payload.recurring_rule_id, occurrence_date: cur.payload.occurrence_date ?? null } : {}
-        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link } })
+        const wish = cur.op === 'CREATE' && cur.payload?.wishlist_item_id ? { wishlist_item_id: cur.payload.wishlist_item_id } : {}
+        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish } })
       }
       await committed(tx)
       notify()

@@ -1,0 +1,285 @@
+// Wishlist (spec 9.4): the pure rules. Status edges, Funded with pending items, work-time rounding, the hint, the form and the labels.
+import { describe, expect, it } from 'vitest'
+import type { Account } from '../accounts/account'
+import type { OutboxItem, OutboxStatus } from '../offline/outbox/outbox'
+import type { NewTransaction, TransactionRow } from '../transactions/transaction'
+import {
+  blankItem, boughtIds, canManageItem, capabilities, coversLeft, FORMER_ITEM, fundingChoices, hasLinked, isWishlistPrefill, itemFigures, itemStatus, linkedTransferError, linkedView, parseItem,
+  prefillNote, prefillTitle, sectionItems, wishlistKey, wishlistMarker, wishlistPrefill, withWishlistLink, workTime, workTimeText, type IncomeDeclaration, type ItemInput, type WishlistItem,
+} from './wishlist'
+
+const FUND = 'acc-fund' // the item's funding account
+const SRC = 'acc-src'
+const item = (o: Partial<WishlistItem> = {}): WishlistItem => ({
+  id: 'i1', wallet_id: 'w1', created_by: 'u1', name: 'Laptop', target_minor: 100000, funding_account_id: FUND, category_id: 'cat1', target_date: null, wait_until: null, note: null, decision: 'planned', created_at: 'x', ...o,
+})
+const row = (o: Partial<TransactionRow> & { id: string }): TransactionRow => ({
+  type: 'transfer', amount_minor: 10000, account_id: SRC, destination_account_id: FUND, category_id: null, date: '2026-11-01', note: null, created_by: 'u1', paid_by_user_id: null, version: 1, wishlist_item_id: 'i1', ...o,
+})
+const queued = (id: string, payload: Partial<NewTransaction>, status: OutboxStatus = 'PENDING'): OutboxItem => ({
+  seq: 1, id, op: 'CREATE', expected_version: null, mutation_id: null, base: null, user_id: 'u1', wallet_id: 'w1', created_at: 'x', status, attempt_count: 0, last_error: null,
+  payload: { type: 'transfer', account_id: SRC, destination_account_id: FUND, category_id: null, amount_minor: 10000, date: '2026-11-01', note: null, wishlist_item_id: 'i1', ...payload },
+})
+
+describe('status', () => {
+  const waiting = (wait_until: string | null) => ({ decision: 'waiting' as const, wait_until })
+  it('waiting until a later day is Waiting; the wait-until day itself and earlier ask again', () => {
+    expect(itemStatus(waiting('2026-12-06'), false, '2026-12-05')).toBe('waiting') // tomorrow
+    expect(itemStatus(waiting('2026-12-05'), false, '2026-12-05')).toBe('still_want') // today
+    expect(itemStatus(waiting('2026-12-04'), false, '2026-12-05')).toBe('still_want') // yesterday
+    expect(itemStatus(waiting(null), false, '2026-12-05')).toBe('still_want')
+  })
+  it('planned and cancelled follow the decision; a purchase wins over every decision', () => {
+    expect(itemStatus({ decision: 'planned', wait_until: null }, false, '2026-12-05')).toBe('planned')
+    expect(itemStatus({ decision: 'cancelled', wait_until: null }, false, '2026-12-05')).toBe('cancelled')
+    for (const decision of ['waiting', 'planned', 'cancelled'] as const) expect(itemStatus({ decision, wait_until: '2027-01-01' }, true, '2026-12-05')).toBe('bought')
+  })
+  it('a planned item keeps its status whatever an old wait-until says', () => {
+    expect(itemStatus({ decision: 'planned', wait_until: '2030-01-01' }, false, '2026-12-05')).toBe('planned')
+  })
+})
+
+describe('Funded, Left and progress', () => {
+  const figures = (rows: Partial<TransactionRow>[], target = 100000) =>
+    itemFigures(item({ target_minor: target }), rows.map((r, i) => row({ id: `t${i}`, ...r })))
+  it('0%: nothing linked', () => expect(figures([])).toEqual({ funded: 0, left: 100000, percent: 0, complete: false }))
+  it('partial: transfers into the funding account add up, transfers out subtract', () => {
+    expect(figures([{ amount_minor: 30000 }, { amount_minor: 20000 }, { amount_minor: 10000, account_id: FUND, destination_account_id: SRC }])).toEqual({ funded: 40000, left: 60000, percent: 40, complete: false })
+  })
+  it('exactly 100%: Left is zero and it counts as funded', () => expect(figures([{ amount_minor: 100000 }])).toEqual({ funded: 100000, left: 0, percent: 100, complete: true }))
+  it('over 100%: Left stays zero, the percentage is not capped in the figures', () => expect(figures([{ amount_minor: 150000 }])).toEqual({ funded: 150000, left: 0, percent: 150, complete: true }))
+  it('never below zero: withdrawing more than was added shows 0', () => {
+    expect(figures([{ amount_minor: 50000, account_id: FUND, destination_account_id: SRC }])).toMatchObject({ funded: 0, left: 100000, percent: 0 })
+  })
+  it('only the item\'s own funding account counts: a transfer edited to other accounts, another item, or an expense does not', () => {
+    expect(figures([{ destination_account_id: 'other' }, { wishlist_item_id: 'i2' }, { type: 'expense', account_id: FUND, destination_account_id: null }]).funded).toBe(0)
+  })
+  it('an item without a funding account has nothing funded', () => {
+    expect(itemFigures(item({ funding_account_id: null }), [row({ id: 't' })]).funded).toBe(0)
+  })
+  it('percentage is integer-exact for large amounts', () => {
+    const f = itemFigures(item({ target_minor: 9007199254740991 }), [row({ id: 't', amount_minor: 4503599627370495 })])
+    expect(f.percent).toBe(49)
+    expect(itemFigures(item({ target_minor: 3 }), [row({ id: 't', amount_minor: 1 })]).percent).toBe(33)
+  })
+})
+
+describe('linked transactions: server rows plus the outbox', () => {
+  it('a pending fund counts at once; a BLOCKED one never counts for Funded but stays listed', () => {
+    const v = linkedView([row({ id: 's1', amount_minor: 20000 })], [queued('p1', { amount_minor: 10000 }), queued('p2', { amount_minor: 99999 }, 'BLOCKED')])
+    expect(itemFigures(item(), v.counted).funded).toBe(30000)
+    expect(v.listed.map((t) => t.id).sort()).toEqual(['p1', 'p2', 's1'])
+  })
+  it('PENDING, SYNCING, FAILED count; the same id already on the server is counted once', () => {
+    for (const status of ['PENDING', 'SYNCING', 'FAILED'] as const) expect(itemFigures(item(), linkedView([], [queued('p', {}, status)]).counted).funded).toBe(10000)
+    expect(itemFigures(item(), linkedView([row({ id: 'p' })], [queued('p', {})]).counted).funded).toBe(10000)
+  })
+  it('editing or deleting a linked transfer changes Funded (server rows overlaid by pending UPDATE / DELETE)', () => {
+    const server = [row({ id: 's1', amount_minor: 20000, version: 3 })]
+    const edit: OutboxItem = { ...queued('s1', { amount_minor: 5000 }), op: 'UPDATE', expected_version: 3, base: server[0]! }
+    const del: OutboxItem = { ...queued('s1', {}), op: 'DELETE', expected_version: 3, base: server[0]!, payload: null }
+    expect(itemFigures(item(), linkedView(server, [edit]).counted).funded).toBe(5000)
+    expect(itemFigures(item(), linkedView(server, [del]).counted).funded).toBe(0)
+  })
+  it('rows without a link are ignored', () => {
+    expect(linkedView([row({ id: 'x', wishlist_item_id: null })], []).listed).toEqual([])
+  })
+})
+
+describe('bought: a server purchase or an outbox item in any status', () => {
+  const purchase = (o: Partial<NewTransaction> = {}) => ({ type: 'expense' as const, account_id: FUND, destination_account_id: null, category_id: 'cat1', ...o })
+  it('a server expense with the link is the purchase; a transfer is not', () => {
+    expect(boughtIds(linkedView([row({ id: 's', type: 'expense', destination_account_id: null })], [])).has('i1')).toBe(true)
+    expect(boughtIds(linkedView([row({ id: 's' })], [])).size).toBe(0)
+  })
+  it('every outbox status counts, BLOCKED and CONFLICT included, so it is not bought twice on this device', () => {
+    for (const status of ['PENDING', 'SYNCING', 'FAILED', 'BLOCKED', 'CONFLICT'] as const) expect(boughtIds(linkedView([], [queued('p', purchase(), status)])).has('i1'), status).toBe(true)
+  })
+  it('dismissing a BLOCKED item restores the server state (not bought)', () => {
+    expect(boughtIds(linkedView([], [queued('p', purchase(), 'BLOCKED')])).has('i1')).toBe(true)
+    expect(boughtIds(linkedView([], [])).has('i1')).toBe(false)
+  })
+  it('a pending delete of the purchase makes the item open again', () => {
+    const server = [row({ id: 's', type: 'expense', destination_account_id: null, version: 2 })]
+    const del: OutboxItem = { ...queued('s', {}), op: 'DELETE', expected_version: 2, base: server[0]!, payload: null }
+    expect(boughtIds(linkedView(server, [del])).has('i1')).toBe(false)
+  })
+})
+
+describe('work time', () => {
+  // income 20,800.00 a month and 40 h a week: 2,080,000 x 12 / 52 / 40 = 12,000 minor per hour, so the arithmetic is exact
+  const d: IncomeDeclaration = { net_monthly_income_minor: 2080000, work_hours_per_week: 40 }
+  const text = (amount: number, decl = d) => workTimeText(workTime(amount, decl))
+  it('no declaration shows nothing', () => {
+    expect(workTime(1000, null)).toEqual({ kind: 'none' })
+    expect(workTime(1000, { net_monthly_income_minor: null, work_hours_per_week: 40 })).toEqual({ kind: 'none' })
+    expect(text(1000, { net_monthly_income_minor: null, work_hours_per_week: null })).toBeNull()
+  })
+  it('below one hour is "less than 1 work hour"; exactly one hour is 1', () => {
+    expect(text(11999)).toBe('less than 1 work hour')
+    expect(text(1)).toBe('less than 1 work hour')
+    expect(text(12000)).toBe('≈ 1 work hour')
+  })
+  it('whole hours round to the nearest, half up', () => {
+    expect(text(17999)).toBe('≈ 1 work hour') // 1.49
+    expect(text(18000)).toBe('≈ 2 work hours') // 1.5
+    expect(text(168000)).toBe('≈ 14 work hours')
+  })
+  it('from one full work week it adds weeks to one decimal', () => {
+    expect(text(12000 * 39)).toBe('≈ 39 work hours')
+    expect(text(12000 * 40)).toBe('≈ 1.0 work weeks (40 h)')
+    expect(text(12000 * 60)).toBe('≈ 1.5 work weeks (60 h)')
+    expect(text(12000 * 40 * 12 + 1)).toBe('≈ 12.0 work weeks (480 h)')
+  })
+  it('hours default to 40 when not declared, and a 45 hour week changes the rate and the week', () => {
+    expect(text(12000 * 60, { net_monthly_income_minor: 2080000, work_hours_per_week: null })).toBe('≈ 1.5 work weeks (60 h)')
+    // 45 h/week: hourly = 2,080,000 x 12 / 52 / 45 = 10,666.67; 60 h of that is 640,000
+    expect(text(640000, { net_monthly_income_minor: 2080000, work_hours_per_week: 45 })).toBe('≈ 1.3 work weeks (60 h)')
+  })
+  it('large figures stay exact and are grouped', () => {
+    expect(text(9007199254740991, { net_monthly_income_minor: 1, work_hours_per_week: 80 })).toContain(',')
+    expect(workTime(9007199254740991, { net_monthly_income_minor: 9007199254740991, work_hours_per_week: 1 })).toMatchObject({ kind: 'weeks', weeks: '4.3', hours: '4' })
+  })
+})
+
+describe('Total Balance hint', () => {
+  const it1 = { wallet_id: 'w1' }
+  it('shows at and above the amount left, not below', () => {
+    expect(coversLeft(it1, 50000, 50000)).toBe(true)
+    expect(coversLeft(it1, 50000, 50001)).toBe(true)
+    expect(coversLeft(it1, 50000, 49999)).toBe(false)
+  })
+  it('never for a private item, a funded item (nothing left) or an unknown balance', () => {
+    expect(coversLeft({ wallet_id: null }, 50000, 99999999)).toBe(false)
+    expect(coversLeft(it1, 0, 99999999)).toBe(false)
+    expect(coversLeft(it1, 50000, null)).toBe(false)
+  })
+})
+
+describe('add / edit form', () => {
+  const ok = (o: Partial<ItemInput> = {}, today = '2026-12-05') => parseItem({ ...blankItem(), name: 'Laptop', target: '25000', ...o }, today)
+  it('a private item with no wait is planned', () => {
+    expect(ok()).toEqual({ ok: true, value: { wallet_id: null, name: 'Laptop', target_minor: 2500000, funding_account_id: null, category_id: null, target_date: null, note: null, decision: 'planned', wait_until: null } })
+  })
+  it('quick waits start waiting from the device date', () => {
+    expect(ok({ wait: '1' })).toMatchObject({ value: { decision: 'waiting', wait_until: '2026-12-06' } })
+    expect(ok({ wait: '7' })).toMatchObject({ value: { wait_until: '2026-12-12' } })
+    expect(ok({ wait: '30' })).toMatchObject({ value: { wait_until: '2027-01-04' } })
+    expect(ok({ wait: 'custom', waitDate: '2026-12-25' })).toMatchObject({ value: { decision: 'waiting', wait_until: '2026-12-25' } })
+  })
+  it('a custom wait needs a real date that is not in the past; keeping leaves the decision alone', () => {
+    expect(ok({ wait: 'custom', waitDate: '' }).ok).toBe(false)
+    expect(ok({ wait: 'custom', waitDate: '2026-12-04' }).ok).toBe(false)
+    expect(ok({ wait: 'custom', waitDate: '2026-12-05' }).ok).toBe(true)
+    const kept = ok({ wait: 'keep' })
+    expect(kept.ok && 'decision' in kept.value).toBe(false)
+  })
+  it('validates name, amount, wallet rules, date and note', () => {
+    expect(ok({ name: '  ' }).ok).toBe(false)
+    expect(ok({ name: 'x'.repeat(81) }).ok).toBe(false)
+    expect(ok({ name: 'x'.repeat(80) }).ok).toBe(true)
+    for (const target of ['', '0', '-5', 'abc', '1.234', '90071992547409.92']) expect(ok({ target }).ok, target).toBe(false)
+    expect(ok({ walletId: '', fundingAccountId: 'a1' }).ok).toBe(false)
+    expect(ok({ walletId: '', categoryId: 'c1' }).ok).toBe(false)
+    expect(ok({ walletId: 'w1', fundingAccountId: 'a1', categoryId: 'c1' })).toMatchObject({ value: { wallet_id: 'w1', funding_account_id: 'a1', category_id: 'c1' } })
+    expect(ok({ targetDate: '2026-02-30' }).ok).toBe(false)
+    expect(ok({ note: 'n'.repeat(501) }).ok).toBe(false)
+  })
+})
+
+describe('Add funds, Withdraw and Mark bought', () => {
+  const left = { funded: 40000, left: 60000, percent: 40, complete: false }
+  it('Add funds: destination is the funding account and the amount suggestion is what is left', () => {
+    expect(wishlistPrefill(item(), 'fund', left, '2026-12-05')).toMatchObject({ mode: 'fund', type: 'transfer', accountId: '', destinationAccountId: FUND, amount: '600.00', wishlistItemId: 'i1' })
+  })
+  it('Withdraw: source is the funding account', () => {
+    expect(wishlistPrefill(item(), 'withdraw', left, '2026-12-05')).toMatchObject({ type: 'transfer', accountId: FUND, destinationAccountId: '' })
+  })
+  it('Mark bought: an expense with the target, category, funding account and the name as the note', () => {
+    expect(wishlistPrefill(item({ name: 'Phone' }), 'buy', left, '2026-12-05')).toMatchObject({ type: 'expense', amount: '1000.00', categoryId: 'cat1', accountId: FUND, note: 'Phone' })
+  })
+  it('the link is added to the parsed transaction, and the title and note name the item', () => {
+    const p = wishlistPrefill(item(), 'fund', left, '2026-12-05')
+    expect(withWishlistLink({ type: 'transfer', account_id: SRC, destination_account_id: FUND, category_id: null, amount_minor: 1, date: '2026-12-05', note: null }, p).wishlist_item_id).toBe('i1')
+    expect(prefillTitle(p)).toBe('Add funds')
+    expect(prefillNote(p)).toContain('Laptop')
+    expect(isWishlistPrefill(p)).toBe(true)
+    expect(isWishlistPrefill(null)).toBe(false)
+  })
+  it('the form mirrors the server rule: fund into, withdraw out of the funding account; a purchase is an expense', () => {
+    const t = (o: Partial<NewTransaction>) => ({ type: 'transfer' as const, account_id: SRC, destination_account_id: FUND, ...o })
+    expect(linkedTransferError({ mode: 'fund', fundingAccountId: FUND }, t({}))).toBeNull()
+    expect(linkedTransferError({ mode: 'fund', fundingAccountId: FUND }, t({ destination_account_id: 'x' }))).not.toBeNull()
+    expect(linkedTransferError({ mode: 'withdraw', fundingAccountId: FUND }, t({ account_id: FUND, destination_account_id: SRC }))).toBeNull()
+    expect(linkedTransferError({ mode: 'withdraw', fundingAccountId: FUND }, t({}))).not.toBeNull()
+    expect(linkedTransferError({ mode: 'fund', fundingAccountId: FUND }, { type: 'expense', account_id: SRC, destination_account_id: null })).not.toBeNull()
+    expect(linkedTransferError({ mode: 'buy', fundingAccountId: FUND }, { type: 'expense', account_id: SRC, destination_account_id: null })).toBeNull()
+    expect(linkedTransferError({ mode: 'buy', fundingAccountId: FUND }, t({}))).not.toBeNull()
+  })
+})
+
+describe('what an item allows', () => {
+  it('fund and buy are hidden for cancelled and bought; withdraw stays', () => {
+    expect(capabilities(item(), 'planned', false)).toEqual({ fund: true, withdraw: true, buy: true, needsWallet: false })
+    expect(capabilities(item(), 'still_want', false)).toMatchObject({ fund: true, buy: true })
+    expect(capabilities(item(), 'cancelled', false)).toEqual({ fund: false, withdraw: true, buy: false, needsWallet: false })
+    expect(capabilities(item(), 'bought', false)).toEqual({ fund: false, withdraw: true, buy: false, needsWallet: false })
+  })
+  it('an archived wallet allows no fund, withdraw or buy', () => {
+    expect(capabilities(item(), 'planned', true)).toEqual({ fund: false, withdraw: false, buy: false, needsWallet: false })
+  })
+  it('without a funding account there is nothing to fund; without a wallet the person assigns one first', () => {
+    expect(capabilities(item({ funding_account_id: null }), 'planned', false)).toMatchObject({ fund: false, withdraw: false, buy: true })
+    expect(capabilities(item({ wallet_id: null, funding_account_id: null }), 'planned', false)).toMatchObject({ fund: false, withdraw: false, needsWallet: true })
+  })
+  it('only the creator or the owner manage; a private item is its creator\'s alone; an anonymized item is the owner\'s', () => {
+    expect(canManageItem(item(), 'u1', false)).toBe(true)
+    expect(canManageItem(item(), 'u2', false)).toBe(false)
+    expect(canManageItem(item(), 'u2', true)).toBe(true)
+    expect(canManageItem(item({ created_by: null }), 'u2', false)).toBe(false)
+    expect(canManageItem(item({ created_by: null }), 'u2', true)).toBe(true)
+    expect(canManageItem(item({ wallet_id: null }), 'u1', true)).toBe(true)
+    expect(canManageItem(item({ wallet_id: null }), 'u2', true)).toBe(false)
+  })
+  it('linked transactions (server or outbox) lock the wallet and funding account', () => {
+    expect(hasLinked('i1', linkedView([], []))).toBe(false)
+    expect(hasLinked('i1', linkedView([row({ id: 's' })], []))).toBe(true)
+    expect(hasLinked('i1', linkedView([], [queued('p', {}, 'BLOCKED')]))).toBe(true)
+  })
+  it('funding accounts are asset accounts only', () => {
+    const a = (id: string, type: Account['type']) => ({ id, type }) as Account
+    expect(fundingChoices([a('1', 'cash'), a('2', 'credit_card'), a('3', 'bank'), a('4', 'loan'), a('5', 'e_wallet')]).map((x) => x.id)).toEqual(['1', '3', '5'])
+  })
+})
+
+describe('transaction list labels', () => {
+  const names = { i1: 'Laptop' }
+  it('a linked transfer reads Wishlist · name, the purchase is marked with the name', () => {
+    expect(wishlistMarker({ wishlist_item_id: 'i1', type: 'transfer' }, names)).toBe('Wishlist · Laptop')
+    expect(wishlistMarker({ wishlist_item_id: 'i1', type: 'expense' }, names)).toBe('Wishlist purchase · Laptop')
+  })
+  it('a link to an item that no longer exists reads From a deleted wishlist item', () => {
+    expect(wishlistMarker({ wishlist_item_id: 'gone', type: 'transfer' }, names)).toBe(FORMER_ITEM)
+    expect(FORMER_ITEM).toBe('From a deleted wishlist item')
+  })
+  it('an unlinked row has no mark; a snapshot without names never claims an item was deleted', () => {
+    expect(wishlistMarker({ wishlist_item_id: null, type: 'expense' }, names)).toBeNull()
+    expect(wishlistMarker({ type: 'expense' }, names)).toBeNull()
+    expect(wishlistMarker({ wishlist_item_id: 'i1', type: 'transfer' }, undefined)).toBe('Wishlist')
+  })
+})
+
+describe('sections', () => {
+  const r = (name: string, status: Parameters<typeof sectionItems>[0][number]['status'], target_date: string | null = null) => ({ item: { name, target_date }, status })
+  it('splits by status and sorts by target date (none last), then name', () => {
+    const s = sectionItems([r('B', 'planned', '2027-01-01'), r('A', 'planned', '2027-01-01'), r('Z', 'planned'), r('C', 'planned', '2026-12-01'), r('W', 'waiting'), r('S', 'still_want'), r('X', 'bought'), r('Y', 'cancelled')])
+    expect(s.planned.map((x) => x.item.name)).toEqual(['C', 'A', 'B', 'Z'])
+    expect(s.waiting.map((x) => x.item.name)).toEqual(['W'])
+    expect(s.stillWant.map((x) => x.item.name)).toEqual(['S'])
+    expect(s.closed.map((x) => x.item.name).sort()).toEqual(['X', 'Y'])
+  })
+})
+
+describe('snapshot key', () => {
+  it('is per user, so sign-out removes it with the other snapshots', () => expect(wishlistKey('u1')).toBe('u1:wishlist'))
+})
