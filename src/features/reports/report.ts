@@ -3,7 +3,7 @@ import {
   type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
-import type { Category } from '../categories/category'
+import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
 import { isArchived, type Wallet } from '../wallets/wallet'
 
 /** Server baseline of one wallet for Reports: its whole transaction history, categories and every budget. */
@@ -125,6 +125,10 @@ export interface RawSeries {
   categoryId: string | null
   name: string
   byMonth: Minor[]
+  /** The category is archived (itself or its parent). Figures are unchanged; the row is only marked (spec 11.2). */
+  archived: boolean
+  /** The category's colour (its parent's for a subcategory); null = uncoloured. Absent for the Uncategorized income bucket, which has no swatch. */
+  color?: CategoryColor | null
 }
 
 export interface ReportWallet { id: string; name: string; currency: Currency }
@@ -172,10 +176,15 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
   const nameOf = new Map(categories.map((c) => [c.id, c.name]))
   const expense = new Map<string, RawSeries>()
   const income = new Map<string, RawSeries>()
+  const catById = new Map(categories.map((c) => [c.id, c]))
   const bump = (into: Map<string, RawSeries>, categoryId: string | null, name: string, i: number, amount: Minor) => {
     const key = categoryId ?? ''
     let s = into.get(key)
-    if (!s) into.set(key, (s = { walletId: wallet.id, walletName: wallet.name, categoryId, name, byMonth: months.map(() => 0) }))
+    if (!s) {
+      const cat = categoryId ? catById.get(categoryId) : undefined
+      const mark = cat ? { archived: isCategoryArchived(cat, categories), color: colorOf(cat, categories) } : { archived: false }
+      into.set(key, (s = { walletId: wallet.id, walletName: wallet.name, categoryId, name, byMonth: months.map(() => 0), ...mark }))
+    }
     s.byMonth[i] = add(s.byMonth[i] ?? 0, amount)
   }
   const budgetsByMonth: BudgetResult[][] = []
@@ -216,6 +225,8 @@ export interface Series {
   label: string
   byMonth: Minor[]
   total: Minor
+  archived: boolean
+  color?: CategoryColor | null
 }
 
 export interface NetWorthMonth extends WalletTotals { month: string }
@@ -267,6 +278,8 @@ function toSeries(raw: readonly RawSeries[], multi: boolean): Series[] {
     label: multi ? `${s.name} · ${s.walletName}` : s.name,
     byMonth: s.byMonth,
     total: s.byMonth.reduce((t, v) => add(t, v), 0),
+    archived: s.archived,
+    color: s.color,
   }))
 }
 
@@ -311,13 +324,16 @@ export function combineReports(reports: readonly WalletReport[]): Combined {
 
 const byLargest = (a: { label: string; key: string }, b: { label: string; key: string }) => a.label.localeCompare(b.label) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
 
-export interface BreakdownRow { key: string; label: string; amount: Minor; total: Minor }
+export interface BreakdownRow { key: string; label: string; amount: Minor; total: Minor; archived: boolean; color?: CategoryColor | null }
 
-/** Every category (with any amount in the window): the detail month's amount and the whole-period total, largest first. */
+/**
+ * Every category (with any amount in the window): the detail month's amount and the whole-period total, largest first.
+ * Archived categories are listed too, marked, after the active ones (spec 11.2). Amounts are never changed by archiving.
+ */
 export function breakdown(series: readonly Series[], detailIndex: number): BreakdownRow[] {
   return series
-    .map((s) => ({ key: s.key, label: s.label, amount: s.byMonth[detailIndex] ?? 0, total: s.total }))
-    .sort((a, b) => b.amount - a.amount || byLargest(a, b))
+    .map((s) => ({ key: s.key, label: s.label, amount: s.byMonth[detailIndex] ?? 0, total: s.total, archived: s.archived, color: s.color }))
+    .sort((a, b) => Number(a.archived) - Number(b.archived) || b.amount - a.amount || byLargest(a, b))
 }
 
 export interface ChartColumn { dataKey: string; label: string }

@@ -69,7 +69,7 @@ export function buildExport(input: ExportInput) {
         due_day: a.dueDay ?? null,
         balance: { amount_minor: a.currentBalanceMinor, currency: a.currency, derived: true },
       })),
-      categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c) })),
+      categories: categories.map((c) => ({ id: c.id, name: c.name, parent_id: c.parentId, kind: kindOf(c), archived_at: c.archivedAt ?? null, color: c.color ?? null })), // additive (spec 11.2): schema_version stays 1
       budgets: budgets.map((b) => ({ id: b.id, category_id: b.categoryId, month: b.month, amount_minor: b.amountMinor, rollover: b.rollover === true, currency: wallet.currency })),
       // Recurring rules (spec 9.3), field by field. A null payer is "whoever confirms" (or an anonymized payer): no label for it.
       recurring_rules: recurringRules.map((r) => {

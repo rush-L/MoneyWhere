@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { confirmPayer, confirmPrefill, frequencyText, handledKeys, inUseMessage, nextOccurrence, parseRule, recurringMarker, ruleName, ruleToInput, rulesUsingAccount, rulesUsingCategory, toRuleRef, withLink, type RecurringRule, type RuleInput } from './recurring'
+import { archiveBlockedByRule, ruleBlocksArchive, confirmPayer, confirmPrefill, frequencyText, handledKeys, inUseMessage, nextOccurrence, parseRule, recurringMarker, ruleName, ruleToInput, rulesUsingAccount, rulesUsingCategory, toRuleRef, withLink, type RecurringRule, type RuleInput } from './recurring'
 import { parseTransaction } from '../transactions/transaction'
 import { occurrenceKey } from '../../domain/finance'
 
@@ -131,5 +131,17 @@ describe('in-use messages', () => {
     const rules = [rule({ id: 'x', account_id: 'a1' }), rule({ id: 'y', type: 'transfer', account_id: 'a2', destination_account_id: 'a1', category_id: null }), rule({ id: 'z', account_id: 'a3', category_id: 'c9' })]
     expect(rulesUsingAccount(rules, 'a1').map((r) => r.id)).toEqual(['x', 'y'])
     expect(rulesUsingCategory(rules, 'c9').map((r) => r.id)).toEqual(['z'])
+  })
+})
+
+describe('archiving a category a rule uses (spec 11.2)', () => {
+  it('names the rule and says what to do', () => {
+    expect(archiveBlockedByRule(rule())).toBe('This category is used by the recurring rule "Rent", which has not ended. End or delete the rule first, then archive the category.')
+    expect(archiveBlockedByRule(rule({ note: null }))).toContain('Expense of')
+  })
+  it('a rule blocks until its end date has passed; no end date and a paused rule always count', () => {
+    expect(ruleBlocksArchive({ end_date: null }, '2026-12-05')).toBe(true)
+    expect(ruleBlocksArchive({ end_date: '2026-12-05' }, '2026-12-05')).toBe(true)
+    expect(ruleBlocksArchive({ end_date: '2026-12-04' }, '2026-12-05')).toBe(false)
   })
 })

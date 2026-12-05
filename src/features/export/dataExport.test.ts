@@ -99,10 +99,16 @@ describe('data shape (exact keys)', () => {
   it('categories carry their kind (expense by default for a kind-less snapshot)', () => {
     expect(w.categories.map((c) => c.kind)).toEqual(['expense', 'expense'])
   })
+  it('categories export archived_at and color additively, and a snapshot without them exports as active and uncoloured', () => {
+    expect(doc.schema_version).toBe(1)
+    const withState = buildExport({ ...input, wallets: [{ ...input.wallets[0]!, categories: [{ id: 'c1', walletId: 'w1', parentId: null, name: 'Food', kind: 'expense', archivedAt: '2026-11-01T00:00:00Z', color: 'teal' }] }] })
+    expect(withState.wallets[0]!.categories).toEqual([{ id: 'c1', name: 'Food', parent_id: null, kind: 'expense', archived_at: '2026-11-01T00:00:00Z', color: 'teal' }])
+    expect(w.categories.map((c) => [c.archived_at, c.color])).toEqual([[null, null], [null, null]])
+  })
   it('categories keep the hierarchy; budgets keep YYYY-MM-01 and add the rollover setting and the currency', () => {
     expect(w.categories).toEqual([
-      { id: 'c1', name: 'Food', parent_id: null, kind: 'expense' },
-      { id: 'c2', name: 'Groceries', parent_id: 'c1', kind: 'expense' },
+      { id: 'c1', name: 'Food', parent_id: null, kind: 'expense', archived_at: null, color: null },
+      { id: 'c2', name: 'Groceries', parent_id: 'c1', kind: 'expense', archived_at: null, color: null },
     ])
     expect(w.budgets).toEqual([{ id: 'b1', category_id: 'c1', month: '2026-10-01', amount_minor: 50000, rollover: true, currency: 'PHP' }])
   })

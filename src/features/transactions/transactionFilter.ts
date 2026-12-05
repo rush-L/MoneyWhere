@@ -1,4 +1,4 @@
-import { KIND_LABEL, kindOf, type Category } from '../categories/category'
+import { colorOf, isCategoryArchived, KIND_LABEL, kindOf, type Category, type CategoryColor } from '../categories/category'
 import type { TransactionRow } from './transaction'
 
 /** Search and filter state. Empty strings / arrays mean "not set". Dates are 'YYYY-MM-DD' (the stored transaction date, no timezone). */
@@ -40,19 +40,27 @@ export const hasFilters = (f: TxFilters) =>
 /**
  * Category filter options: expense categories as "Parent › Child", then flat income categories. When both kinds exist
  * each label starts with its kind ("Expense · Food", "Income · Salary"), because the same name can exist in both.
+ * Archived categories (and subcategories of one) stay listed so old transactions can still be filtered, marked "(Archived)"
+ * and placed after every active one (spec 11.2). `color` is the category's own or its parent's; the page draws the swatch.
  */
-export function categoryFilterOptions(all: readonly Category[]): { value: string; label: string }[] {
+export function categoryFilterOptions(all: readonly Category[]): { value: string; label: string; color: CategoryColor | null; swatch: true }[] {
   const byName = (a: Category, b: Category) => a.name.localeCompare(b.name)
   const expense = all.filter((c) => kindOf(c) === 'expense')
   const income = all.filter((c) => kindOf(c) === 'income').sort(byName)
-  const out: { value: string; label: string }[] = []
-  for (const p of expense.filter((c) => c.parentId === null).sort(byName)) {
-    out.push({ value: p.id, label: p.name })
-    for (const c of expense.filter((x) => x.parentId === p.id).sort(byName)) out.push({ value: c.id, label: `${p.name} › ${c.name}` })
-  }
-  const both = out.length > 0 && income.length > 0
+  const out: { value: string; label: string; archived: boolean; color: CategoryColor | null }[] = []
+  const entry = (c: Category, label: string) => out.push({ value: c.id, label, archived: isCategoryArchived(c, all), color: colorOf(c, all) })
+  const both = expense.length > 0 && income.length > 0
   const tag = (kind: 'expense' | 'income', label: string) => (both ? `${KIND_LABEL[kind]} · ${label}` : label)
-  return [...out.map((o) => ({ ...o, label: tag('expense', o.label) })), ...income.map((c) => ({ value: c.id, label: tag('income', c.name) }))]
+  for (const p of expense.filter((c) => c.parentId === null).sort(byName)) {
+    entry(p, tag('expense', p.name))
+    for (const c of expense.filter((x) => x.parentId === p.id).sort(byName)) entry(c, tag('expense', `${p.name} › ${c.name}`))
+  }
+  for (const c of income) entry(c, tag('income', c.name))
+  const rank = (o: { archived: boolean }) => (o.archived ? 1 : 0)
+  return out
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i) // active first, each keeping its order
+    .map(({ o }) => ({ value: o.value, label: o.archived ? `${o.label} (Archived)` : o.label, color: o.color, swatch: true as const }))
 }
 
 /** Case-insensitive substring over note, account name(s), category and parent category, payer / recipient label and type label. Never ids. */

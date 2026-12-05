@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { formatMinor, formatPeso } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { isCreditType, type Account } from '../accounts/account'
 import { createAccountService } from '../accounts/accountService'
-import { groupCategories, incomeCategories, type Category } from '../categories/category'
+import { activeCategories, colorOf, type Category, type CategoryColor } from '../categories/category'
+import { CategoryPicker } from '../categories/CategoryPicker'
+import { Swatch } from '../categories/Swatch'
 import { createCategoryService } from '../categories/categoryService'
 import { readThrough, walletKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
@@ -29,7 +31,7 @@ import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 
 /** A native checkbox group: any number of values, combined with OR by the filter. */
-function CheckGroup({ legend, options, selected, onChange }: { legend: string; options: { value: string; label: string }[]; selected: string[]; onChange: (v: string[]) => void }) {
+function CheckGroup({ legend, options, selected, onChange }: { legend: string; options: { value: string; label: string; color?: CategoryColor | null; swatch?: boolean }[]; selected: string[]; onChange: (v: string[]) => void }) {
   if (options.length === 0) return null
   return (
     <fieldset className="filter-group">
@@ -37,6 +39,7 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
       {options.map((o) => (
         <label key={o.value} className="check">
           <input type="checkbox" checked={selected.includes(o.value)} onChange={(e) => onChange(e.target.checked ? [...selected, o.value] : selected.filter((v) => v !== o.value))} />
+          {o.swatch && <Swatch color={o.color} />}
           {o.label}
         </label>
       ))}
@@ -199,7 +202,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const onHeard = useCallback(
     (text: string) => {
       setHeard(text)
-      const fill = parseVoice(text, accounts, categories)
+      const fill = parseVoice(text, accounts, activeCategories(categories)) // an archived category is not a voice match (spec 11.2)
       setForm((f) => ({ ...f, ...fill, date: f.date }))
     },
     [accounts, categories],
@@ -321,8 +324,6 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     } else setFormOpen(false)
   }
 
-  const groups = groupCategories(categories) // expense categories, two levels
-  const incomeOptions = useMemo(() => incomeCategories(categories), [categories]) // flat
   const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
   // The other side's account is left out so the same account cannot be picked twice.
@@ -345,10 +346,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // Row text only rearranges what the row already showed: the note leads when there is one, else the category (or the transfer route).
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
   const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t)) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
-  const rowMeta = (t: TransactionRow) =>
+  // The swatch always sits beside the category's name: in the title when the title is the category, else in the meta line.
+  const catOf = (t: TransactionRow) => (t.type !== 'transfer' && t.category_id ? categories.find((c) => c.id === t.category_id) : undefined)
+  const catSwatch = (t: TransactionRow) => { const c = catOf(t); return c ? <Swatch color={colorOf(c, categories)} /> : null }
+  const rowMeta = (t: TransactionRow): ReactNode =>
     t.type === 'transfer'
       ? t.note?.trim() ? route(t) : null
-      : [accountName(t.account_id), t.category_id && t.note?.trim() ? categoryName(t.category_id) : null, `${t.type === 'income' ? 'Received by' : 'Paid by'}: ${paidBy(t)}`].filter(Boolean).join(' · ')
+      : <>{accountName(t.account_id)}{t.category_id && t.note?.trim() ? <> · <span className="with-swatch">{catSwatch(t)}{categoryName(t.category_id)}</span></> : null} · {t.type === 'income' ? 'Received by' : 'Paid by'}: {paidBy(t)}</>
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
   const days: { date: string; rows: LocalTransaction[] }[] = []
   for (const t of filtered ?? []) {
@@ -401,7 +405,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 <div className="tx-top">
                   <span className="tx-icon" aria-hidden="true">{typeIcon(t)}</span>
                   <div className="tx-body">
-                    <strong className="tx-title">{rowTitle(t)}</strong>
+                    <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}</span>
                   </div>
@@ -488,35 +492,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {form.type !== 'transfer' && recent.length > 0 && (
               <div className="chips" role="group" aria-label="Recent categories">
                 {recent.map((c) => (
-                  <button key={c.id} type="button" className="chip" aria-pressed={form.categoryId === c.id} disabled={busy} onClick={() => setForm({ ...form, categoryId: c.id })}>{c.name}</button>
+                  <button key={c.id} type="button" className="chip" aria-pressed={form.categoryId === c.id} disabled={busy} onClick={() => setForm({ ...form, categoryId: c.id })}><Swatch color={colorOf(c, categories)} />{c.name}</button>
                 ))}
               </div>
             )}
-            {form.type === 'expense' && (
-              <Field label="Category">
-                <select value={form.categoryId} onChange={set('categoryId')} disabled={busy}>
-                  <option value="">Choose…</option>
-                  {groups.map((g) =>
-                    g.children.length === 0 ? (
-                      <option key={g.category.id} value={g.category.id}>{g.category.name}</option>
-                    ) : (
-                      <optgroup key={g.category.id} label={g.category.name}>
-                        <option value={g.category.id}>{g.category.name} (general)</option>
-                        {g.children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </optgroup>
-                    ),
-                  )}
-                </select>
-              </Field>
-            )}
-            {form.type === 'income' && incomeOptions.length > 0 && (
-              <Field label="Category (optional)">
-                <select value={form.categoryId} onChange={set('categoryId')} disabled={busy}>
-                  <option value="">None</option>
-                  {incomeOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </Field>
-            )}
+            {form.type !== 'transfer' && <CategoryPicker categories={categories} kind={form.type === 'income' ? 'income' : 'expense'} value={form.categoryId} onChange={(categoryId) => setForm({ ...form, categoryId })} disabled={busy} />}
             <Field label="Transaction Date">
               <input type="date" value={form.date} onChange={set('date')} disabled={busy} />
             </Field>

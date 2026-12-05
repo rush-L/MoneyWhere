@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
-import { groupCategories, incomeCategories } from '../categories/category'
+import { CategoryPicker } from '../categories/CategoryPicker'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { staleNote } from '../offline/syncLabels'
 import { memberLabels, participantLabel } from '../wallets/membership'
@@ -62,8 +62,6 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
   const canManage = (r: RecurringRule) => isOwner || r.created_by === userId
   const set = (k: keyof RuleInput) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value })
   const transfer = form.type === 'transfer'
-  const groups = groupCategories(categories)
-  const incomeOptions = useMemo(() => incomeCategories(categories), [categories])
   const memberIds = [...new Set([...(labels?.keys() ?? []), userId, form.paidByUserId].filter(Boolean))]
   const accountOptions = (exclude: string) => accounts.filter((a) => !transfer || a.id !== exclude).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)
   const canEditNow = online && !stale // never change anything from an unconfirmed snapshot
@@ -224,31 +222,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
               </select>
             </Field>
           )}
-          {form.type === 'expense' && (
-            <Field label="Category">
-              <select value={form.categoryId} onChange={set('categoryId')} disabled={busy}>
-                <option value="">Choose…</option>
-                {groups.map((g) =>
-                  g.children.length === 0 ? (
-                    <option key={g.category.id} value={g.category.id}>{g.category.name}</option>
-                  ) : (
-                    <optgroup key={g.category.id} label={g.category.name}>
-                      <option value={g.category.id}>{g.category.name} (general)</option>
-                      {g.children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </optgroup>
-                  ),
-                )}
-              </select>
-            </Field>
-          )}
-          {form.type === 'income' && incomeOptions.length > 0 && (
-            <Field label="Category (optional)">
-              <select value={form.categoryId} onChange={set('categoryId')} disabled={busy}>
-                <option value="">None</option>
-                {incomeOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </Field>
-          )}
+          {!transfer && <CategoryPicker categories={categories} kind={form.type === 'income' ? 'income' : 'expense'} value={form.categoryId} onChange={(categoryId) => setForm({ ...form, categoryId })} disabled={busy} />}
           <div className="rec-repeat">
             <Field label="Repeats">
               <select value={form.frequency} onChange={set('frequency')} disabled={busy}>

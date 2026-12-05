@@ -138,7 +138,7 @@ describe('several wallets', () => {
 })
 
 describe('category views', () => {
-  const mk = (n: number, total: number): { key: string; label: string; byMonth: number[]; total: number } => ({ key: `k${n}`, label: `Cat ${n}`, byMonth: [total, 0], total })
+  const mk = (n: number, total: number): { key: string; label: string; byMonth: number[]; total: number; archived: boolean } => ({ key: `k${n}`, label: `Cat ${n}`, byMonth: [total, 0], total, archived: false })
   const series = [mk(1, 100), mk(2, 700), mk(3, 300), mk(4, 500), mk(5, 200), mk(6, 50), mk(7, 20)]
   it('chart: top 5 by period total plus All other categories', () => {
     const c = chartSeries(series, ['2026-09-01', OCT])
@@ -150,7 +150,7 @@ describe('category views', () => {
     expect(chartSeries(series.slice(0, 3), ['2026-09-01', OCT]).columns).toHaveLength(3)
   })
   it('breakdown lists every category, largest detail month first, ties by label then key', () => {
-    const rows = breakdown([mk(3, 5), mk(1, 5), { ...mk(2, 5), key: 'a' }, { key: 'z', label: 'Zero', byMonth: [0, 9], total: 9 }], 0)
+    const rows = breakdown([mk(3, 5), mk(1, 5), { ...mk(2, 5), key: 'a' }, { key: 'z', label: 'Zero', byMonth: [0, 9], total: 9, archived: false }], 0)
     expect(rows.map((r) => r.label)).toEqual(['Cat 1', 'Cat 2', 'Cat 3', 'Zero'])
     expect(rows[3]).toMatchObject({ amount: 0, total: 9 })
   })
@@ -433,5 +433,46 @@ describe('Net Worth reconciles with the Dashboard for one wallet in the current 
     expect(m.totals.totalBalance).toBe(500000 - 20000 + 300000 - 3000 + 1000000 - 400000 - 60000 - 1000)
     expect(m.totals.owed).toBe(-(-100000 - 150000 + 400000 - 8000 - 25000) + 2000000 - 60000)
     expect(m.totals.netWorth).toBe(m.totals.totalBalance - m.totals.owed)
+  })
+})
+
+describe('archived categories and colours in Reports (spec 11.2)', () => {
+  const archivedCats: Category[] = [
+    { ...cat('food', 'Food'), color: 'blue' }, cat('groc', 'Groceries', 'food'), { ...cat('fun', 'Fun'), archivedAt: '2026-10-20T00:00:00Z' },
+    cat('salary', 'Salary', null, 'income'), { ...cat('gift', 'Gift', null, 'income'), color: 'pink' },
+  ]
+  const rows = [
+    row('e1', { amount_minor: 1000, category_id: 'fun' }), row('e2', { amount_minor: 100, category_id: 'food' }), row('e3', { amount_minor: 50, category_id: 'groc' }),
+    row('i1', { type: 'income', amount_minor: 900, category_id: 'salary' }), row('i2', { type: 'income', amount_minor: 100, category_id: null }),
+  ]
+  const wr = buildWalletReport(W1, rows, archivedCats, [], [OCT])
+  const plain = buildWalletReport(W1, rows, cats, [], [OCT])
+  it('an archived category keeps its figures and is marked; the others are not', () => {
+    const fun = wr.expense.find((s) => s.categoryId === 'fun')!
+    expect(fun).toMatchObject({ archived: true, byMonth: [1000] })
+    expect(wr.expense.find((s) => s.categoryId === 'food')).toMatchObject({ archived: false, color: 'blue' })
+    expect(wr.months[0]).toEqual(plain.months[0]) // archiving changes no figure
+  })
+  it('lists archived categories after the active ones, even when larger', () => {
+    const c = combineReports([wr])
+    if (c.kind !== 'ok') throw new Error('expected a report')
+    const rowsOut = breakdown(c.expense, 0)
+    expect(rowsOut.map((r) => [r.label, r.archived])).toEqual([['Food', false], ['Fun', true]])
+    expect(rowsOut[1]!.amount).toBeGreaterThan(rowsOut[0]!.amount)
+  })
+  it('a subcategory of an archived parent is archived; spending still rolls up unchanged', () => {
+    const parentArchived = [{ ...cat('food', 'Food'), archivedAt: 'x' }, cat('groc', 'Groceries', 'food')]
+    const r = buildWalletReport(W1, [row('e1', { amount_minor: 70, category_id: 'groc' })], parentArchived, [], [OCT])
+    expect(r.expense[0]).toMatchObject({ categoryId: 'food', archived: true, byMonth: [70] })
+  })
+  it('a snapshot without the new fields reads as active and uncoloured; Uncategorized income has no swatch', () => {
+    expect(plain.expense.every((s) => !s.archived && s.color === null)).toBe(true)
+    const un = plain.income.find((s) => s.categoryId === null)!
+    expect(un).toMatchObject({ archived: false })
+    expect(un.color).toBeUndefined()
+    const c = combineReports([wr])
+    if (c.kind !== 'ok') throw new Error('expected a report')
+    expect(c.income.find((s) => s.key.endsWith('uncategorized'))!.color).toBeUndefined()
+    expect(c.income.find((s) => s.label === 'Salary')).toMatchObject({ archived: false, color: null })
   })
 })

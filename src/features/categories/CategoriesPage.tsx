@@ -5,9 +5,15 @@ import { useOffline } from '../offline/hooks/OfflineProvider'
 import { categoriesKey, pendingCategoryUse } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import type { Wallet } from '../wallets/wallet'
-import { categoriesOfKind, categoryCounts, countLine, groupCategories, incomeCategories, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category, type CategoryKind } from './category'
+import { archiveAction, archivedListing, categoriesOfKind, categoryCounts, colorOf, countLine, groupCategories, incomeCategories, parseCategoryName, pendingDeleteBlock, PENDING_DELETE_MESSAGE, type Category, type CategoryColor, type CategoryKind } from './category'
+import { archiveBlock } from './categoryArchive'
 import { CategoryCard } from './CategoryCard'
+import { ColorPicker } from './ColorPicker'
 import { createCategoryService } from './categoryService'
+import { Swatch } from './Swatch'
+import { createBudgetService } from '../budgets/budgetService'
+import { createRecurringService } from '../recurring/recurringService'
+import { todayLocal } from '../transactions/transaction'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
@@ -30,6 +36,8 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
   const [name, setName] = useState('')
   const [parentId, setParentId] = useState('')
   const [kind, setKind] = useState<CategoryKind>('expense') // chosen when adding; never changes afterwards
+  const [newColor, setNewColor] = useState<CategoryColor | null>(null) // top-level categories only
+  const [coloring, setColoring] = useState<string | null>(null) // the category whose colour picker is open
   const [renaming, setRenaming] = useState<Category | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -90,7 +98,8 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     ev.preventDefault()
     const parsed = parseCategoryName(name)
     if (!parsed.ok) return setFormError(parsed.error)
-    void run(() => service!.create(wallet.id, parsed.name, kind === 'expense' ? parentId || null : null, kind), () => { setName(''); setParentId(''); setKind('expense'); setAddOpen(false) })
+    const top = kind === 'income' || !parentId
+    void run(() => service!.create(wallet.id, parsed.name, kind === 'expense' ? parentId || null : null, kind, top ? newColor : null), () => { setName(''); setParentId(''); setKind('expense'); setNewColor(null); setAddOpen(false) })
   }
 
   function saveRename(ev: FormEvent) {
@@ -98,6 +107,46 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     const parsed = parseCategoryName(renameValue)
     if (!parsed.ok) return setFormError(parsed.error)
     void run(() => service!.rename(renaming!, parsed.name), () => setRenaming(null))
+  }
+
+  /**
+   * Archive or unarchive (owner, online only, never queued). Archiving is checked here first against the loaded budgets and rules
+   * using the device's local day; the server checks again with its own date. The reason is shown on the card.
+   */
+  async function toggleArchive(c: Category, archive: boolean) {
+    setFormError(null)
+    setBlocked(null)
+    setConfirmDelete(null)
+    if (!online) return setBlocked({ id: c.id, text: 'Archiving needs an internet connection.' })
+    setBusy(true)
+    try {
+      if (archive) {
+        const [budgets, rules] = await Promise.all([createBudgetService(supabase!).listAll(wallet.id), createRecurringService(supabase!).list(wallet.id)])
+        const why = archiveBlock(c, categories ?? [], budgets, rules, todayLocal())
+        if (why) return setBlocked({ id: c.id, text: why })
+      }
+      await service!.setArchived(c, archive)
+      await load()
+    } catch (e) {
+      setBlocked({ id: c.id, text: e instanceof Error ? e.message : 'Something went wrong.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveColor(c: Category, color: CategoryColor | null) {
+    setFormError(null)
+    setBlocked(null)
+    if (!online) return setBlocked({ id: c.id, text: 'Changing the colour needs an internet connection.' })
+    setBusy(true)
+    try {
+      await service!.setColor(c, color)
+      await load()
+    } catch (e) {
+      setBlocked({ id: c.id, text: e instanceof Error ? e.message : 'Something went wrong.' })
+    } finally {
+      setBusy(false)
+    }
   }
 
   function startRename(c: Category) {
@@ -152,6 +201,9 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
 
   /** Owner actions for one category or subcategory: Rename / Delete, or the delete confirmation, or why delete was refused. */
   function actionsFor(c: Category, childCount = 0) {
+    const list = categories ?? []
+    const archiveStep = archiveAction(c, list)
+    const parentOf = list.find((p) => p.id === c.parentId)?.name
     if (!isOwner || renaming?.id === c.id) return null
     if (confirmDelete === c.id) {
       return (
@@ -167,18 +219,33 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
     return (
       <>
         {blocked?.id === c.id && <small role="alert" className="error cat-blocked">{blocked.text}</small>}
+        {coloring === c.id && c.parentId === null && (
+          <ColorPicker legend={`Colour for ${c.name}`} name={`color-${c.id}`} value={colorOf(c, list)} onChange={(color) => void saveColor(c, color)} disabled={busy} />
+        )}
         <div className="actions">
           <Button variant="secondary" onClick={() => startRename(c)}>Rename</Button>
+          {c.parentId === null && <Button variant="secondary" aria-expanded={coloring === c.id} onClick={() => setColoring(coloring === c.id ? null : c.id)}>Colour</Button>}
+          {archiveStep === 'unarchive-parent-first' ? (
+            <small className="cat-meta">Unarchive {parentOf ?? 'its parent'} first.</small>
+          ) : (
+            <Button variant="secondary" disabled={busy} onClick={() => void toggleArchive(c, archiveStep === 'archive')}>{archiveStep === 'archive' ? 'Archive' : 'Unarchive'}</Button>
+          )}
           <Button variant="ghost" className="text-danger" onClick={() => requestDelete(c)}>Delete</Button>
         </div>
       </>
     )
   }
 
-  const groups = categories ? groupCategories(categories) : [] // expense: two levels
-  const income = categories ? incomeCategories(categories) : [] // income: flat
-  const counts = categories ? categoryCounts(categoriesOfKind(categories, 'expense')) : null
+  const all = categories ?? []
+  const everyGroup = groupCategories(all) // expense: two levels
+  const groups = everyGroup.filter((g) => !g.category.archivedAt).map((g) => ({ category: g.category, children: g.children.filter((c) => !c.archivedAt) })) // active only
+  const income = incomeCategories(all).filter((c) => !c.archivedAt) // income: flat
+  const listing = archivedListing(all)
+  const counts = categories ? categoryCounts(categoriesOfKind(groups.flatMap((g) => [g.category, ...g.children]), 'expense')) : null
   const parentName = groups.find((g) => g.category.id === parentId)?.category.name
+  const nameNode = (c: Category) => <strong className="with-swatch"><Swatch color={colorOf(c, all)} />{c.name}</strong>
+  const titleOf = (c: Category) => (renaming?.id === c.id ? renameForm(c) : nameNode(c))
+  const subCount = (n: number) => `${n} ${n === 1 ? 'subcategory' : 'subcategories'}`
 
   return (
     <>
@@ -188,7 +255,7 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
         actions={isOwner ? <Button className="add-desktop" onClick={() => openAdd()}>+ Add category</Button> : undefined}
       />
       {isOwner && <button type="button" className="fab" aria-label="Add category" onClick={() => openAdd()}>+</button>}
-            {loadError && online && <State kind="error">{loadError}</State>}
+      {loadError && online && <State kind="error">{loadError}</State>}
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {!online && !categories && <State kind="empty">Categories aren't available offline yet. Connect to the internet to see them.</State>}
       {!categories && !loadError && online && <State kind="loading">Loading categories…</State>}
@@ -202,27 +269,27 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
             {isOwner && <Button variant="secondary" onClick={() => openAdd()}>+ Add expense category</Button>}
           </div>
           {counts && groups.length > 0 && <p className="count-line">{countLine(counts)}</p>}
-          {groups.length === 0 && <p className="note">No expense categories yet.</p>}
+          {groups.length === 0 && <p className="note">No active expense categories.</p>}
           {groups.length > 0 && (
-        <ul className="category-list">
-          {groups.map((g) => (
-            <CategoryCard
-              key={g.category.id}
-              title={renaming?.id === g.category.id ? renameForm(g.category) : <strong>{g.category.name}</strong>}
-              meta={g.children.length === 0 ? 'No subcategories' : `${g.children.length} ${g.children.length === 1 ? 'subcategory' : 'subcategories'}`}
-              actions={actionsFor(g.category, g.children.length)}
-              footer={isOwner && <div className="actions"><Button variant="secondary" onClick={() => openAdd(g.category.id)}>+ Add subcategory</Button></div>}
-            >
-              {g.children.length > 0 &&
-                g.children.map((c) => (
-                  <li key={c.id} className="cat-row">
-                    {renaming?.id === c.id ? renameForm(c) : <strong>{c.name}</strong>}
-                    {actionsFor(c)}
-                  </li>
-                ))}
-            </CategoryCard>
-          ))}
-        </ul>
+            <ul className="category-list">
+              {groups.map((g) => (
+                <CategoryCard
+                  key={g.category.id}
+                  title={titleOf(g.category)}
+                  meta={g.children.length === 0 ? 'No subcategories' : subCount(g.children.length)}
+                  actions={actionsFor(g.category, g.children.length)}
+                  footer={isOwner && <div className="actions"><Button variant="secondary" onClick={() => openAdd(g.category.id)}>+ Add subcategory</Button></div>}
+                >
+                  {g.children.length > 0 &&
+                    g.children.map((c) => (
+                      <li key={c.id} className="cat-row">
+                        {titleOf(c)}
+                        {actionsFor(c)}
+                      </li>
+                    ))}
+                </CategoryCard>
+              ))}
+            </ul>
           )}
         </section>
       )}
@@ -233,15 +300,39 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
             {isOwner && <Button variant="secondary" onClick={() => openAdd('', 'income')}>+ Add income category</Button>}
           </div>
           <p className="count-line">Optional on income transactions. They have no subcategories and no budgets.</p>
-          {income.length === 0 && <p className="note">No income categories yet.</p>}
+          {income.length === 0 && <p className="note">No active income categories.</p>}
           {income.length > 0 && (
             <ul className="category-list">
               {income.map((c) => (
-                <CategoryCard key={c.id} title={renaming?.id === c.id ? renameForm(c) : <strong>{c.name}</strong>} actions={actionsFor(c)} />
+                <CategoryCard key={c.id} title={titleOf(c)} actions={actionsFor(c)} />
               ))}
             </ul>
           )}
         </section>
+      )}
+      {listing.count > 0 && (
+        <details className="archived-section">
+          <summary>Archived ({listing.count})</summary>
+          <p className="count-line">Archived categories are left out of new entries. Their history, budgets and reports are unchanged.</p>
+          <ul className="category-list">
+            {listing.roots.map((c) => {
+              const kids = everyGroup.find((g) => g.category.id === c.id)?.children ?? []
+              return (
+                <CategoryCard
+                  key={c.id}
+                  title={titleOf(c)}
+                  meta={kids.length === 0 ? (c.kind === 'income' ? 'Income' : 'No subcategories') : `${subCount(kids.length)}, hidden with it`}
+                  actions={actionsFor(c, kids.length)}
+                >
+                  {kids.length > 0 && kids.map((k) => <li key={k.id} className="cat-row">{titleOf(k)}<small className="cat-meta">Archived with {c.name}</small></li>)}
+                </CategoryCard>
+              )
+            })}
+            {listing.subs.map((c) => (
+              <CategoryCard key={c.id} title={titleOf(c)} meta={`Subcategory of ${all.find((p) => p.id === c.parentId)?.name ?? 'its category'}`} actions={actionsFor(c)} />
+            ))}
+          </ul>
+        </details>
       )}
       {formError && !addOpen && <p role="alert" className="error">{formError}</p>}
       {isOwner ? (
@@ -262,6 +353,7 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
                 </select>
               </Field>
             )}
+            {(kind === 'income' || !parentId) && <ColorPicker legend="Colour (optional)" name="new-color" value={newColor} onChange={setNewColor} disabled={busy} />}
             {formError && <p role="alert" className="error">{formError}</p>}
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Category'}</Button>
           </form>

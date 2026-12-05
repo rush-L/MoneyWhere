@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from '../../lib/supabase'
+import { Swatch } from '../categories/Swatch'
 import { BudgetProgress } from '../../ui/BudgetProgress'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -394,7 +395,7 @@ function CategorySection({ title, empty, series, months, detail, detailIndex, on
             <Table label={`${title}, ${monthLabel(detail)} and six-month total`} head={['Category', monthLabel(detail), 'Six months']}>
               {list.map((x) => (
                 <tr key={x.key}>
-                  <th scope="row">{x.label}</th>
+                  <th scope="row">{x.color !== undefined && <Swatch color={x.color} />}{x.label}{x.archived && <span className="archived-tag"> · Archived</span>}</th>
                   <td><Money minor={x.amount} /></td>
                   <td><Money minor={x.total} /></td>
                 </tr>
