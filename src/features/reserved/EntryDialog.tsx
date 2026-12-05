@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { formatPeso, type EntryKind } from '../../domain/finance'
+import { formatMinor, formatPeso, type EntryKind } from '../../domain/finance'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
@@ -10,25 +10,28 @@ import { parseEntry, type NewEntry } from './reserved'
  * Reserve or release money in a fund (spec 12.3). Not a transaction: it moves no money. `cap` is the most the form allows (free money
  * for a reserve, Reserved for a release); that is a UI rule, the server checks amounts but never balances. `save` throws a
  * ReservedFundError with a user-safe message, which is shown in the dialog.
+ * `occurrence` (a scheduled reserve, spec 12.3): the form opens with the occurrence date and the suggested amount (both can be changed;
+ * the cap stays) and the saved entry carries `occurrence_date`.
  */
-export function EntryDialog({ open, onClose, kind, fundName, cap, save }: { open: boolean; onClose: () => void; kind: EntryKind; fundName: string; cap: number; save: (v: NewEntry) => Promise<void> }) {
+export type Occurrence = { date: string; suggested: number }
+export function EntryDialog({ open, onClose, kind, fundName, cap, save, occurrence }: { open: boolean; onClose: () => void; kind: EntryKind; fundName: string; cap: number; save: (v: NewEntry) => Promise<void>; occurrence?: Occurrence | null }) {
   return (
     <Dialog open={open} onClose={onClose} sheet title={kind === 'reserve' ? `Reserve into ${fundName}` : `Release from ${fundName}`}>
-      {open && <EntryForm key={kind} kind={kind} cap={cap} save={save} onDone={onClose} />}
+      {open && <EntryForm key={`${kind}:${occurrence?.date ?? ''}`} kind={kind} cap={cap} save={save} onDone={onClose} occurrence={occurrence ?? null} />}
     </Dialog>
   )
 }
 
-function EntryForm({ kind, cap, save, onDone }: { kind: EntryKind; cap: number; save: (v: NewEntry) => Promise<void>; onDone: () => void }) {
-  const [amount, setAmount] = useState('')
-  const [date, setDate] = useState(() => todayLocal())
+function EntryForm({ kind, cap, save, onDone, occurrence }: { kind: EntryKind; cap: number; save: (v: NewEntry) => Promise<void>; onDone: () => void; occurrence: Occurrence | null }) {
+  const [amount, setAmount] = useState(() => (occurrence && occurrence.suggested > 0 ? formatMinor(occurrence.suggested) : ''))
+  const [date, setDate] = useState(() => occurrence?.date ?? todayLocal())
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submit(ev: FormEvent) {
     ev.preventDefault()
-    const parsed = parseEntry(kind, { amount, date, note }, cap)
+    const parsed = parseEntry(kind, { amount, date, note }, cap, occurrence?.date)
     if (!parsed.ok) return setError(parsed.error)
     setBusy(true)
     setError(null)

@@ -60,6 +60,89 @@ describe('EntryDialog caps', () => {
   })
 })
 
+describe('EntryDialog for a scheduled occurrence', () => {
+  it('opens with the occurrence date and the suggested amount, saves the occurrence date, and keeps the Free cap', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    render(<EntryDialog open onClose={() => {}} kind="reserve" fundName="Christmas" cap={20000} save={save} occurrence={{ date: '2026-12-01', suggested: 20000 }} />)
+    expect((screen.getByLabelText('Amount (₱)') as HTMLInputElement).value).toBe('200.00')
+    expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-12-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect(save).toHaveBeenCalledWith({ kind: 'reserve', amount_minor: 20000, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' })
+  })
+  it('refuses more than Free even when the schedule suggests more, and the amount stays editable', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    render(<EntryDialog open onClose={() => {}} kind="reserve" fundName="Christmas" cap={10000} save={save} occurrence={{ date: '2026-12-01', suggested: 50000 }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect(screen.getByRole('alert').textContent).toBe(capMessage('reserve', 10000))
+    expect(save).not.toHaveBeenCalled()
+    await userEvent.clear(screen.getByLabelText('Amount (₱)'))
+    await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ amount_minor: 10000, occurrence_date: '2026-12-01' }))
+  })
+  it('shows "already recorded" from the server and stays open', async () => {
+    const save = vi.fn().mockRejectedValue(new Error('This reserve was already recorded.'))
+    render(<EntryDialog open onClose={() => {}} kind="reserve" fundName="Christmas" cap={50000} save={save} occurrence={{ date: '2026-12-01', suggested: 100 }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('This reserve was already recorded.')
+  })
+  it('a plain reserve has no occurrence date', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    render(<EntryDialog open onClose={() => {}} kind="reserve" fundName="Christmas" cap={50000} save={save} />)
+    await userEvent.type(screen.getByLabelText('Amount (₱)'), '5')
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect(save.mock.calls[0]![0]).not.toHaveProperty('occurrence_date')
+  })
+})
+
+describe('FundFormDialog schedule section', () => {
+  const accounts = [{ id: 'bpi', name: 'BPI', type: 'bank' as const }]
+  const open = (editing: ReservedFund | null = null) => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    render(<FundFormDialog open onClose={() => {}} editing={editing} accounts={accounts} items={[]} events={[]} accountLocked={false} save={save} />)
+    return save
+  }
+  it('is off by default and shows its fields only when switched on', async () => {
+    open()
+    const box = screen.getByLabelText('Reserve on a schedule') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(screen.queryByLabelText('Amount each time (₱)')).toBeNull()
+    await userEvent.click(box)
+    for (const l of ['Amount each time (₱)', 'Repeat', 'First reserve date', 'Last reserve date (optional)']) expect(screen.getByLabelText(l)).toBeTruthy()
+    expect(screen.getByLabelText(/^Every/)).toBeTruthy()
+    expect((screen.getByLabelText('First reserve date') as HTMLInputElement).value).toMatch(/^\d{4}-\d{2}-\d{2}$/) // starts on today
+  })
+  it('saves the schedule with the fund, all five fields together', async () => {
+    const save = open()
+    await userEvent.type(screen.getByLabelText('Name'), 'Christmas')
+    await userEvent.click(screen.getByLabelText('Reserve on a schedule'))
+    await userEvent.type(screen.getByLabelText('Amount each time (₱)'), '500')
+    await userEvent.selectOptions(screen.getByLabelText('Repeat'), 'weekly')
+    await userEvent.selectOptions(screen.getByLabelText(/^Every/), '2')
+    await userEvent.clear(screen.getByLabelText('First reserve date'))
+    await userEvent.type(screen.getByLabelText('First reserve date'), '2026-12-01')
+    await userEvent.type(screen.getByLabelText('Last reserve date (optional)'), '2027-03-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Create fund' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ schedule_amount_minor: 50000, schedule_frequency: 'weekly', schedule_interval: 2, schedule_start_date: '2026-12-01', schedule_end_date: '2027-03-01' }))
+  })
+  it('refuses a schedule without an amount and saves nothing', async () => {
+    const save = open()
+    await userEvent.type(screen.getByLabelText('Name'), 'Christmas')
+    await userEvent.click(screen.getByLabelText('Reserve on a schedule'))
+    await userEvent.click(screen.getByRole('button', { name: 'Create fund' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/schedule amount/)
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('editing shows the saved schedule, and switching it off removes it', async () => {
+    const save = open(fund({ id: 'f1', schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-12-01', schedule_end_date: null }))
+    expect((screen.getByLabelText('Reserve on a schedule') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Amount each time (₱)') as HTMLInputElement).value).toBe('500.00')
+    await userEvent.click(screen.getByLabelText('Reserve on a schedule'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save fund' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ schedule_amount_minor: null, schedule_frequency: null, schedule_interval: null, schedule_start_date: null, schedule_end_date: null }))
+  })
+})
+
 describe('FundFormDialog', () => {
   const accounts = [{ id: 'bpi', name: 'BPI', type: 'bank' as const }, { id: 'cash', name: 'Cash', type: 'cash' as const }]
   const items = [{ id: 'i1', name: 'Laptop', target_minor: 5000000 }]
@@ -71,7 +154,7 @@ describe('FundFormDialog', () => {
     await userEvent.type(screen.getByLabelText('Name'), '  Christmas ')
     await userEvent.type(screen.getByLabelText('Target amount (₱, optional)'), '2000')
     await userEvent.click(screen.getByRole('button', { name: 'Create fund' }))
-    expect(save).toHaveBeenCalledWith({ account_id: 'bpi', name: 'Christmas', target_amount_minor: 200000, target_date: null, note: null, wishlist_item_id: null, event_id: null })
+    expect(save).toHaveBeenCalledWith({ account_id: 'bpi', name: 'Christmas', target_amount_minor: 200000, target_date: null, note: null, wishlist_item_id: null, event_id: null, schedule_amount_minor: null, schedule_frequency: null, schedule_interval: null, schedule_start_date: null, schedule_end_date: null })
   })
   it('linking a wishlist item prefills the name and target, and both stay editable', async () => {
     const save = vi.fn().mockResolvedValue(undefined)

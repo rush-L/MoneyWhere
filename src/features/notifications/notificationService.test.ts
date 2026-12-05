@@ -8,6 +8,7 @@ import { openOfflineDb } from '../offline/db/idb'
 import { dashboardKey } from '../offline/localFinance'
 import { freshStores } from '../offline/testing'
 import { recurringKey } from '../recurring/recurring'
+import { fundsKey } from '../reserved/reserved'
 import type { Wallet } from '../wallets/wallet'
 import { loadBaseline } from './notificationData'
 import { activityOnOpen, ACTIVITY_COLUMNS, ACTIVITY_LIMIT, createNotificationService, loadReadState, NotificationError, saveReadState } from './notificationService'
@@ -178,14 +179,26 @@ describe('loadBaseline: offline and failures', () => {
     await cache.put(walletsKey('u1'), [wallet('w1', 'Home'), wallet('w2', 'Family'), wallet('w3', 'Old', '2026-01-01T00:00:00Z')])
     await cache.put(dashboardKey('u1', 'w1', month), dash)
     await cache.put(recurringKey('u1', 'w1'), { rules: [], skips: [], links: [], accounts: [], categories: [] })
+    await cache.put(fundsKey('u1', 'w1'), { funds: [], entries: [], linked: [] }) // a snapshot saved before scheduled reserving: no skips, no schedule fields
     const b = await loadBaseline(cache, down, 'u1', [], NOW)
     expect(b.today).toBe('2026-12-05')
     expect(b.walletsLoaded).toBe(true)
-    expect(b.wallets.map((w) => [w.wallet.name, w.inputs !== null && w.recurring !== null])).toEqual([['Home', true], ['Family', false]]) // the archived wallet is not covered
+    expect(b.wallets.map((w) => [w.wallet.name, w.inputs !== null && w.recurring !== null && w.funds !== null])).toEqual([['Home', true], ['Family', false]]) // the archived wallet is not covered
     expect(b.wishlist).toBeNull()
     const c = buildNotifications(b, [])
     expect(c.missing).toEqual(['Family', 'Wishlist'])
     expect(c.retain.scopes).toEqual(['w2', 'wishlist'])
+    spy.mockRestore()
+  })
+  it('a wallet whose funds were never saved is named and left out, with its keys kept, even when everything else is saved', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { cache } = await freshStores()
+    await cache.put(walletsKey('u1'), [wallet('w1', 'Home')])
+    await cache.put(dashboardKey('u1', 'w1', month), dash)
+    await cache.put(recurringKey('u1', 'w1'), { rules: [], skips: [], links: [], accounts: [], categories: [] })
+    const c = buildNotifications(await loadBaseline(cache, down, 'u1', [], NOW), [])
+    expect(c.missing).toEqual(['Home', 'Wishlist'])
+    expect(c.retain.scopes).toEqual(['w1', 'wishlist'])
     spy.mockRestore()
   })
   it('with no saved wallet list and no server, nothing is known: every read key is kept', async () => {

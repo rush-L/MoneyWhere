@@ -5,6 +5,8 @@ import { PageHeader } from '../../ui/PageHeader'
 import { Section } from '../../ui/Section'
 import { State } from '../../ui/State'
 import { formatDate } from '../../ui/formatDate'
+import { Badge } from '../../ui/Badge'
+import { formatPeso } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { isCreditType } from '../accounts/account'
 import { useOffline } from '../offline/hooks/OfflineProvider'
@@ -13,10 +15,10 @@ import { describeSync, staleNote } from '../offline/syncLabels'
 import { participantLabel } from '../wallets/membership'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import { isWishlistItemOpen, wishlistFundPrefill, type QuickPrefill } from '../wishlist/wishlist'
-import { EntryDialog } from './EntryDialog'
+import { EntryDialog, type Occurrence } from './EntryDialog'
 import { FundCard } from './ReservedOverview'
 import { FundFormDialog } from './FundFormDialog'
-import { canDeleteFund, canSpendFrom, freeOf, fundSpendPrefill, linkLabel, NEEDS_CONNECTION } from './reserved'
+import { canDeleteFund, canSpendFrom, freeOf, fundSchedule, fundSpendPrefill, handledReserveKeys, linkLabel, nextScheduledDate, NEEDS_CONNECTION, scheduledReserves, scheduleText, skipsOfFund } from './reserved'
 import { buildFunds } from './reserved'
 import { useReservedData } from './reservedData'
 import { createReservedFundService } from './reservedFundService'
@@ -31,6 +33,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
   const service = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
   const canWrite = useCanWriteFunds(stale)
   const [entryKind, setEntryKind] = useState<EntryKind | null>(null)
+  const [occurrence, setOccurrence] = useState<Occurrence | null>(null) // the scheduled reserve being recorded, if any
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -56,6 +59,12 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
   const choices = linkChoices(data, fund.id)
   const assets = accounts.filter((a) => !isCreditType(a.type))
   const today = todayLocal()
+  // Scheduled reserving (spec 12.3): the same functions as the Dashboard card and the notification centre. A snapshot saved before it has no schedule and no skips.
+  const schedule = fundSchedule(fund)
+  const mine = scheduledReserves([view], data.skips, today)
+  const occurrences = [...mine.due, ...mine.upcoming]
+  const nextDate = schedule ? nextScheduledDate(schedule, handledReserveKeys(view.entries, data.skips), fund.id, today) : null
+  const skipped = skipsOfFund(data.skips, fund.id)
 
   // Spend from fund: the add-expense form with the fund's account; a fund linked to a wishlist item that is not bought yet opens Mark bought with both links.
   function spend() {
@@ -90,7 +99,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
       {!online && <p className="note info">{NEEDS_CONNECTION}</p>}
       <FundCard view={view} accountName={account?.name ?? 'Unknown account'} creator={who(fund.created_by)} link={linkLabel(fund, itemNames, eventNames)}>
         <div className="actions rf-actions">
-          <Button disabled={!canWrite || busy} onClick={() => { setActionError(null); setEntryKind('reserve') }}>Reserve</Button>
+          <Button disabled={!canWrite || busy} onClick={() => { setActionError(null); setOccurrence(null); setEntryKind('reserve') }}>Reserve</Button>
           <Button variant="secondary" disabled={!canWrite || busy || view.reserved <= 0} onClick={() => { setActionError(null); setEntryKind('release') }}>Release</Button>
           <Button variant="secondary" disabled={!canSpendFrom(archived, view.reserved)} onClick={spend}>Spend from fund</Button>
         </div>
@@ -108,6 +117,43 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
         </div>
       )}
       {actionError && <p role="alert" className="error">{actionError}</p>}
+
+      {(schedule || skipped.length > 0) && (
+        <div className="card" data-testid="fund-schedule">
+          <Section title="Scheduled reserve">
+            {schedule ? <p className="rf-note"><strong>{scheduleText(schedule)}</strong></p> : <p className="ev-empty">No schedule.</p>}
+            {schedule && view.progress?.full && <p className="note">Fully reserved: nothing is due while the target is met.</p>}
+            {schedule && !view.progress?.full && occurrences.length === 0 && <p className="note">{nextDate ? `Next on ${formatDate(nextDate)}.` : 'The schedule has ended.'}</p>}
+            {occurrences.length > 0 && (
+              <ul className="rf-list">
+                {occurrences.map((o) => (
+                  <li key={o.date}>
+                    <span className="rf-item"><strong>{formatDate(o.date)}{o.overdue && <> <Badge tone="over">Overdue</Badge></>}</strong><small>Suggested {formatPeso(o.suggested)}</small></span>
+                    <span className="actions">
+                      <Button disabled={!canWrite || busy} onClick={() => { setActionError(null); setOccurrence({ date: o.date, suggested: o.suggested }); setEntryKind('reserve') }} aria-label={`Reserve for ${formatDate(o.date)}`}>Reserve</Button>
+                      <Button variant="secondary" disabled={!canWrite || busy} onClick={() => void run(async () => { await service!.skip(fund.id, o.date); await reload() })} aria-label={`Skip ${formatDate(o.date)}`}>Skip</Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {mine.earlierTotal > 0 && <p className="note">and {mine.earlierTotal} earlier. Reserve or skip the ones above and the next older ones will appear.</p>}
+            {skipped.length > 0 && (
+              <>
+                <h3 className="due-heading">Skipped</h3>
+                <ul className="rf-list rf-skipped">
+                  {skipped.map((k) => (
+                    <li key={k.occurrence_date}>
+                      <span className="rf-item"><strong>{formatDate(k.occurrence_date)}</strong></span>
+                      <Button variant="ghost" disabled={!canWrite || busy} onClick={() => void run(async () => { await service!.unskip(fund.id, k.occurrence_date); await reload() })} aria-label={`Unskip ${formatDate(k.occurrence_date)}`}>Unskip</Button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Section>
+        </div>
+      )}
 
       <div className="card">
         <Section title="Entries">
@@ -151,6 +197,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
             kind={entryKind ?? 'reserve'}
             fundName={fund.name}
             cap={entryKind === 'release' ? view.reserved : free}
+            occurrence={occurrence}
             save={async (v) => { await service.addEntry(fund.id, v); await reload() }}
           />
           <FundFormDialog

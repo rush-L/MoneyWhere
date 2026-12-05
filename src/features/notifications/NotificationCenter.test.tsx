@@ -61,6 +61,17 @@ describe('NotificationCenter', () => {
     expect(within(panel).getByText('Rent is due').closest('button')?.textContent).toContain('New')
   })
 
+  it('shows a "Reserved funds" group between Wishlist and Activity and hands the tapped notice to onNavigate', async () => {
+    const full = notice({ key: 'w1:fund:f1:full', group: 'reserved', text: 'Christmas is fully reserved', target: 'reserved' })
+    setState({ open: true, notices: [notice({ key: 'wl', group: 'wishlist', text: 'Still want the Bike?', target: 'wishlist' }), full], activity: { kind: 'ready', notices: [notice({ key: 'activity:x', group: 'activity', text: 'Bella added 2 transactions in Home', target: 'transactions' })], truncated: false } })
+    const onNavigate = vi.fn()
+    const { container } = render(<NotificationCenter userId="u1" onNavigate={onNavigate} />)
+    const panel = container.querySelector('dialog') as HTMLElement
+    expect(within(panel).getAllByRole('heading', { level: 3, hidden: true }).map((h) => h.textContent)).toEqual(['Wishlist', 'Reserved funds', 'Activity'])
+    await userEvent.click(within(panel).getByText('Christmas is fully reserved'))
+    expect(onNavigate).toHaveBeenCalledWith(full)
+  })
+
   it('shows the empty state when there is nothing', () => {
     setState({ open: true, activity: { kind: 'ready', notices: [], truncated: false } })
     render(<NotificationCenter userId="u1" onNavigate={() => {}} />)

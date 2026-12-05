@@ -194,3 +194,12 @@ export function dayInMonthOf(anchor: string, day: number): string {
   const [y, m] = parts(anchor)
   return fmt(y, m, Math.min(day, daysInMonth(y, m)))
 }
+
+const SHORT_DAY = new Intl.DateTimeFormat('en-PH', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+/** "2026-12-09" -> "9 Dec". Display only. */
+export function shortDay(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return date
+  const p = Object.fromEntries(SHORT_DAY.formatToParts(d).map((x) => [x.type, x.value]))
+  return `${p.day} ${p.month}`
+}

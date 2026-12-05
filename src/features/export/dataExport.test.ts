@@ -69,8 +69,9 @@ const wallet: WalletExportInput = {
   recurringSkips: [{ rule_id: 'r1', occurrence_date: '2026-11-01' }],
   wishlistItems: [item({ id: 'i1' }), item({ id: 'i2', created_by: GONE, name: 'Chair' }), item({ id: 'i3', created_by: BELLA })],
   installmentPlans: [plan({ id: 'ip1' }), plan({ id: 'ip2', created_by: GONE, ended_at: '2026-12-01T00:00:00Z', purchase_transaction_id: null, note: null }), plan({ id: 'ip3', created_by: null })],
-  reservedFunds: [fundRow({ id: 'f1' }), fundRow({ id: 'f2', name: 'Laptop', created_by: GONE, target_amount_minor: null, target_date: null, note: null, wishlist_item_id: 'i1' })],
-  reservedFundEntries: [entryRow({ id: 'e1', fund_id: 'f1' }), entryRow({ id: 'e2', fund_id: 'f1', kind: 'release', amount_minor: 100000, created_by: BELLA, note: 'oops' }), entryRow({ id: 'e3', fund_id: 'f2', created_by: null })],
+  reservedFunds: [fundRow({ id: 'f1', schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-11-01', schedule_end_date: null }), fundRow({ id: 'f2', name: 'Laptop', created_by: GONE, target_amount_minor: null, target_date: null, note: null, wishlist_item_id: 'i1' })],
+  reservedFundSkips: [{ fund_id: 'f1', occurrence_date: '2026-12-01' }, { fund_id: 'f1', occurrence_date: '2026-11-15' }],
+  reservedFundEntries: [entryRow({ id: 'e1', fund_id: 'f1', occurrence_date: '2026-11-01' }), entryRow({ id: 'e2', fund_id: 'f1', kind: 'release', amount_minor: 100000, created_by: BELLA, note: 'oops' }), entryRow({ id: 'e3', fund_id: 'f2', created_by: null })],
 }
 const input: ExportInput = {
   userId: ME, exportedAt: NOW, profile: { displayName: 'Me Myself', avatarUrl: 'https://img.example/me.png' }, wallets: [wallet],
@@ -315,12 +316,14 @@ describe('reserved funds (spec 12.3)', () => {
     expect(w.reserved_funds[0]).toEqual({
       id: 'f1', name: 'Christmas', account_id: 'a1', target_amount_minor: 2000000, currency: 'PHP', target_date: '2026-12-20', wishlist_item_id: null, event_id: null, note: 'gifts',
       created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-02T00:00:00Z',
+      schedule: { amount_minor: 50000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-11-01', end_date: null },
+      skipped_occurrences: ['2026-11-15', '2026-12-01'],
       entries: [
-        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
-        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: '2026-11-01', note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: null, note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
       ],
     })
-    expect(w.reserved_funds[1]).toMatchObject({ wishlist_item_id: 'i1', target_amount_minor: null, created_by: null, created_by_label: 'Former member' })
+    expect(w.reserved_funds[1]).toMatchObject({ schedule: null, skipped_occurrences: [], wishlist_item_id: 'i1', target_amount_minor: null, created_by: null, created_by_label: 'Former member' })
     expect(w.reserved_funds[1]!.entries).toEqual([expect.objectContaining({ id: 'e3', created_by: null, created_by_label: 'Former member' })])
     expect(JSON.stringify(w.reserved_funds)).not.toContain(GONE)
   })
@@ -330,7 +333,7 @@ describe('reserved funds (spec 12.3)', () => {
     expect(out.schema_version).toBe(1)
   })
   it('a wallet without funds exports an empty list', () => {
-    const out = buildExport({ ...input, wallets: [{ ...wallet, reservedFunds: [], reservedFundEntries: [] }] })
+    const out = buildExport({ ...input, wallets: [{ ...wallet, reservedFunds: [], reservedFundEntries: [], reservedFundSkips: [] }] })
     expect(out.wallets[0]!.reserved_funds).toEqual([])
     expect(out.counts.reserved_funds).toBe(0)
   })

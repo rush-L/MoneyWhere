@@ -31,6 +31,7 @@ const wallets = [{ id: 'w1', name: 'Home', currency: 'PHP', mode: 'shared_log', 
 const base = (extra: Tables = {}): Tables => ({
   reserved_funds: [],
   reserved_fund_entries: [],
+  reserved_fund_skips: [],
   profiles: [{ id: ME, display_name: 'Me', avatar_url: null, created_at: 'a', updated_at: 'b' }],
   wallets,
   list_wallet_members: [{ user_id: ME, role: 'owner', joined_at: 'x', display_name: 'Me', avatar_url: null }],
@@ -54,6 +55,16 @@ const budgetRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ id: `b${i}`, wallet_id: 'w1', category_id: 'c1', month: '2026-10-01', amount_minor: i + 1 }))
 
 describe('loadExport', () => {
+  it('includes a fund schedule, the occurrence dates of its entries and its skipped occurrences', async () => {
+    const reserved_funds = [{ id: 'f1', wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: null, target_date: null, wishlist_item_id: null, event_id: null, note: null, created_by: ME, created_at: 'x', schedule_amount_minor: 50000, schedule_frequency: 'weekly', schedule_interval: 2, schedule_start_date: '2026-11-01', schedule_end_date: '2027-01-01' }]
+    const reserved_fund_entries = [{ id: 'e1', fund_id: 'f1', wallet_id: 'w1', kind: 'reserve', amount_minor: 5000, entry_date: '2026-11-01', note: null, created_by: ME, created_at: 'y', occurrence_date: '2026-11-01' }]
+    const doc = await loadExport(fakeClient(base({ reserved_funds, reserved_fund_entries, reserved_fund_skips: [{ fund_id: 'f1', occurrence_date: '2026-11-15' }] })).client, ME)
+    expect(doc.wallets[0]!.reserved_funds[0]).toMatchObject({
+      schedule: { amount_minor: 50000, frequency: 'weekly', interval: 2, start_date: '2026-11-01', end_date: '2027-01-01' },
+      skipped_occurrences: ['2026-11-15'],
+      entries: [{ id: 'e1', occurrence_date: '2026-11-01' }],
+    })
+  })
   it('includes the wallet reserved funds with their entries, and the link on transactions', async () => {
     const reserved_funds = [{ id: 'f1', wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: 100000, target_date: null, wishlist_item_id: null, event_id: null, note: null, created_by: ME, created_at: 'x' }]
     const reserved_fund_entries = [{ id: 'e1', fund_id: 'f1', wallet_id: 'w1', kind: 'reserve', amount_minor: 5000, entry_date: '2026-11-01', note: null, created_by: ME, created_at: 'y' }]

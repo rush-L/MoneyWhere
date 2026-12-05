@@ -46,7 +46,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -54,7 +54,7 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
   const [error, setError] = useState(false)
   const [budgetsOpen, setBudgetsOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState<string | null>(null)
-  const [reservedOpen, setReservedOpen] = useState(false)
+  const [reservedOpen, setReservedOpen] = useState(initialReserved && !!initialWalletId)
 
   const load = useCallback(
     () => {
@@ -165,7 +165,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onEvent, onConfi
         )}
       </div>
       <ActiveEventCard wallet={wallet} userId={userId} onOpen={onEvent} />
-      <UpcomingDueCard wallet={wallet} userId={userId} onConfirm={onConfirm} />
+      <UpcomingDueCard wallet={wallet} userId={userId} onConfirm={onConfirm} dashboard={snap} onReload={() => void load()} />
       <div className={`dash-cols${alerts.length ? '' : ' solo'}`}>
         {data.budgetCount > 0 && (
           <div className="card">

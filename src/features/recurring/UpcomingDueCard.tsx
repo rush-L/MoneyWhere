@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react'
 import { classifyOccurrences, type OccurrenceRef } from '../../domain/finance'
+import type { DashboardInputs } from '../dashboard/dashboard'
 import { classifyPayments, handledPayments, installmentPrefill, paymentTitle, type InstallmentPrefill, type PaymentRef } from '../installments/installments'
 import { useOffline } from '../offline/hooks/OfflineProvider'
+import { projectAccounts } from '../offline/localFinance'
+import { EntryDialog } from '../reserved/EntryDialog'
+import { buildFunds, freeOf, NEEDS_CONNECTION as FUNDS_NEEDS_CONNECTION, reserveTitle, scheduledReserves, type ScheduledReserve } from '../reserved/reserved'
+import { createReservedFundService } from '../reserved/reservedFundService'
 import { staleNote } from '../offline/syncLabels'
 import { formatDay, todayLocal } from '../transactions/transaction'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -28,14 +33,19 @@ const byDate = (a: DueRow, b: DueRow) => (a.date < b.date ? -1 : a.date > b.date
  * on the device from the rule snapshot plus server links, skips and EVERY outbox item. Confirm works offline (it opens the
  * add form); Skip needs a connection. Hidden when there is nothing to show, for a wallet with no rules, and for an
  * archived wallet. A failed load shows nothing rather than blocking the Dashboard.
+ *
+ * Scheduled reserves of the wallet's funds (spec 12.3) are listed after the recurring occurrences and installment payments, from the
+ * Dashboard's own snapshot (`dashboard`: accounts, funds, entries, skips) so they match the Reserved view. Reserve and Skip need a connection.
  */
-export function UpcomingDueCard({ wallet, userId, onConfirm }: { wallet: Wallet; userId: string; onConfirm: (p: DuePrefill) => void }) {
+export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, onReload }: { wallet: Wallet; userId: string; onConfirm: (p: DuePrefill) => void; dashboard?: DashboardInputs | null; onReload?: () => void }) {
   const { items, online } = useOffline()
   const { data, stale, checking, reload } = useRecurringData(wallet.id, userId)
   const today = useMemo(() => todayLocal(), [])
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const service = useMemo(() => (supabase ? createRecurringService(supabase) : null), [])
+  const fundService = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
+  const [reserving, setReserving] = useState<ScheduledReserve | null>(null)
 
   const lists = useMemo(() => {
     if (!data) return null
@@ -49,7 +59,16 @@ export function UpcomingDueCard({ wallet, userId, onConfirm }: { wallet: Wallet;
     return { due: rows(rules.due, payments.due), upcoming: rows(rules.upcoming, payments.upcoming), earlierTotal: rules.earlierTotal + payments.earlierTotal }
   }, [data, items, wallet.id, today])
 
-  if (isArchived(wallet) || !data || !lists || (lists.due.length === 0 && lists.upcoming.length === 0)) return null
+  // Scheduled reserves: same functions as the Reserved view and the notification centre; a snapshot without funds (or without skips) shows none.
+  const reserves = useMemo(() => {
+    if (!dashboard?.funds) return null
+    const mine = items.filter((i) => i.wallet_id === wallet.id)
+    const figures = buildFunds(dashboard.funds, mine, wallet.id)
+    return { figures, accounts: projectAccounts(dashboard, mine, wallet.id), lists: scheduledReserves(figures.funds, dashboard.funds.skips, today) }
+  }, [dashboard, items, wallet.id, today])
+  const reserveCount = reserves ? reserves.lists.due.length + reserves.lists.upcoming.length : 0
+
+  if (isArchived(wallet) || !data || !lists || (lists.due.length === 0 && lists.upcoming.length === 0 && reserveCount === 0)) return null
 
   const ruleOf = (id: string) => data.rules.find((r) => r.id === id)
   const accountName = (id: string | null) => data.accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
@@ -69,6 +88,44 @@ export function UpcomingDueCard({ wallet, userId, onConfirm }: { wallet: Wallet;
       setBusyKey(null)
     }
   }
+
+  async function skipReserve(r: ScheduledReserve) {
+    if (!fundService) return
+    const key = `fund:${r.view.fund.id}|${r.date}`
+    setBusyKey(key)
+    setError(null)
+    try {
+      await fundService.skip(r.view.fund.id, r.date)
+      onReload?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not skip this reserve.')
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const reserveRow = (r: ScheduledReserve) => {
+    const key = `fund:${r.view.fund.id}|${r.date}`
+    const title = reserveTitle(r.view.fund.name)
+    const account = reserves?.accounts.find((a) => a.id === r.view.fund.account_id)
+    return (
+      <li key={key} className="due-item">
+        <div className="due-top">
+          <div className="due-body">
+            <strong className="due-title">{title}</strong>
+            <small className="tx-meta">{account?.name ?? 'Unknown account'} · <time dateTime={r.date}>{formatDay(r.date)}</time></small>
+            {r.overdue && <span><Badge tone="over">Overdue</Badge></span>}
+          </div>
+          <strong className="due-amount"><Money minor={r.suggested} /></strong>
+        </div>
+        <div className="actions">
+          <Button disabled={!online || busyKey !== null} onClick={() => setReserving(r)} aria-label={`Reserve for ${r.view.fund.name}, ${formatDay(r.date)}`}>Reserve</Button>
+          <Button variant="secondary" disabled={!online || busyKey !== null} onClick={() => void skipReserve(r)} aria-label={`Skip ${title}, ${formatDay(r.date)}`}>{busyKey === key ? 'Skipping…' : 'Skip'}</Button>
+        </div>
+      </li>
+    )
+  }
+  const reserveFree = reserving && reserves ? freeOf(reserves.accounts.find((a) => a.id === reserving.view.fund.account_id)?.currentBalanceMinor ?? 0, reserves.figures.byAccount.get(reserving.view.fund.account_id) ?? 0) : 0
 
   const paymentRow = (p: PaymentRef, key: string, overdue: boolean) => {
     const plan = data.plans?.find((x) => x.id === p.planId)
@@ -120,21 +177,33 @@ export function UpcomingDueCard({ wallet, userId, onConfirm }: { wallet: Wallet;
       <Section title="Upcoming & due">
         {stale && <p role="status" className="note">{staleNote(checking)}</p>}
         {!online && <p role="status" className="note">{NEEDS_CONNECTION}</p>}
+        {!online && reserveCount > 0 && <p role="status" className="note">{FUNDS_NEEDS_CONNECTION}</p>}
         {error && <p role="alert" className="error">{error}</p>}
-        {lists.due.length > 0 && (
+        {(lists.due.length > 0 || (reserves?.lists.due.length ?? 0) > 0) && (
           <>
             <h3 className="due-heading">Due</h3>
-            <ul className="due-list">{lists.due.map(row)}</ul>
-            {lists.earlierTotal > 0 && <p className="note">and {lists.earlierTotal} earlier. Confirm or skip the ones above and the next older ones will appear.</p>}
+            <ul className="due-list">{lists.due.map(row)}{reserves?.lists.due.map(reserveRow)}</ul>
+            {lists.earlierTotal + (reserves?.lists.earlierTotal ?? 0) > 0 && <p className="note">and {lists.earlierTotal + (reserves?.lists.earlierTotal ?? 0)} earlier. Confirm or skip the ones above and the next older ones will appear.</p>}
           </>
         )}
-        {lists.upcoming.length > 0 && (
+        {(lists.upcoming.length > 0 || (reserves?.lists.upcoming.length ?? 0) > 0) && (
           <>
             <h3 className="due-heading">Upcoming · next 7 days</h3>
-            <ul className="due-list">{lists.upcoming.map(row)}</ul>
+            <ul className="due-list">{lists.upcoming.map(row)}{reserves?.lists.upcoming.map(reserveRow)}</ul>
           </>
         )}
       </Section>
+      {reserving && fundService && (
+        <EntryDialog
+          open
+          onClose={() => setReserving(null)}
+          kind="reserve"
+          fundName={reserving.view.fund.name}
+          cap={reserveFree}
+          occurrence={{ date: reserving.date, suggested: reserving.suggested }}
+          save={async (v) => { await fundService.addEntry(reserving.view.fund.id, v); onReload?.() }}
+        />
+      )}
     </div>
   )
 }

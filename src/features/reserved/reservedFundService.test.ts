@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { accountInUseMessage, type NewFund } from './reserved'
+import { accountInUseMessage, ALREADY_RESERVED, NO_SCHEDULE, type NewFund } from './reserved'
 import { ACCOUNT_LOCKED_MESSAGE, CREDIT_MESSAGE, createReservedFundService, DENIED, LINK_TAKEN_MESSAGE, ReservedFundError, writeMessage } from './reservedFundService'
 
 type Call = [string, ...unknown[]]
@@ -21,7 +21,7 @@ function fakeClient(result: (calls: Call[], table?: string) => { data: unknown; 
   return { client: { from: (t: string) => { calls.push(['from', t]); return makeBuilder(t) } } as never, calls }
 }
 
-const fund: NewFund = { account_id: 'a1', name: 'Christmas', target_amount_minor: 100000, target_date: null, note: null, wishlist_item_id: null, event_id: null }
+const fund: NewFund = { account_id: 'a1', name: 'Christmas', target_amount_minor: 100000, target_date: null, note: null, wishlist_item_id: null, event_id: null, ...NO_SCHEDULE }
 
 describe('reads', () => {
   it('lists the funds, entries and linked expenses of one wallet', async () => {
@@ -31,7 +31,8 @@ describe('reads', () => {
     expect(calls).toContainEqual(['from', 'reserved_funds'])
     expect(calls).toContainEqual(['from', 'reserved_fund_entries'])
     expect(calls).toContainEqual(['from', 'transactions'])
-    expect(calls.filter((c) => c[0] === 'eq' && c[1] === 'wallet_id').length).toBe(3)
+    expect(calls).toContainEqual(['from', 'reserved_fund_skips'])
+    expect(calls.filter((c) => c[0] === 'eq' && c[1] === 'wallet_id').length).toBe(4)
     expect(calls).toContainEqual(['not', 'reserved_fund_id', 'is', null])
   })
   it('pages past the 1000-row cap so a linked expense is never cut off', async () => {
@@ -85,6 +86,58 @@ describe('writes', () => {
     const { client } = fakeClient(() => ({ data: null, error: { code: 'MW008', message: 'a reserved fund must be held on a cash, e-wallet or bank account (secret detail)' } }))
     const e = await createReservedFundService(client).create('w', fund).catch((x: unknown) => x)
     expect((e as Error).message).toBe(CREDIT_MESSAGE)
+  })
+})
+
+describe('scheduled reserving', () => {
+  it('an occurrence entry sends its occurrence date; 23505 reads as already recorded', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ok = fakeClient(() => ({ data: null, error: null }))
+    await createReservedFundService(ok.client).addEntry('f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' })
+    expect(ok.calls).toContainEqual(['insert', { fund_id: 'f1', kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' }])
+    const dup = fakeClient(() => ({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "reserved_fund_entries_occurrence_key"' } }))
+    const e = await createReservedFundService(dup.client).addEntry('f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' }).catch((x: unknown) => x)
+    expect(e).toBeInstanceOf(ReservedFundError)
+    expect((e as Error).message).toBe(ALREADY_RESERVED)
+    expect((e as Error).message).toBe('This reserve was already recorded.')
+    expect((e as Error).message).not.toContain('reserved_fund_entries_occurrence_key')
+  })
+  it('skip inserts the fund and date only; MW010 reads as already recorded; an existing skip counts as done', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ok = fakeClient(() => ({ data: null, error: null }))
+    await createReservedFundService(ok.client).skip('f1', '2026-12-01')
+    expect(ok.calls).toContainEqual(['from', 'reserved_fund_skips'])
+    expect(ok.calls).toContainEqual(['insert', { fund_id: 'f1', occurrence_date: '2026-12-01' }])
+    const taken = fakeClient(() => ({ data: null, error: { code: 'MW010', message: 'occurrence already reserved (secret)' } }))
+    const e = await createReservedFundService(taken.client).skip('f1', '2026-12-01').catch((x: unknown) => x)
+    expect((e as Error).message).toBe(ALREADY_RESERVED)
+    const twice = fakeClient(() => ({ data: null, error: { code: '23505', message: 'dup' } }))
+    await expect(createReservedFundService(twice.client).skip('f1', '2026-12-01')).resolves.toBeUndefined()
+    const other = fakeClient(() => ({ data: null, error: { code: 'XX000', message: 'internals' } }))
+    const o = await createReservedFundService(other.client).skip('f1', '2026-12-01').catch((x: unknown) => x)
+    expect((o as Error).message).toBe('Could not skip this reserve. Please try again.')
+  })
+  it('unskip deletes one fund and date; a failure is safe', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ok = fakeClient(() => ({ data: null, error: null }))
+    await createReservedFundService(ok.client).unskip('f1', '2026-12-01')
+    expect(ok.calls).toContainEqual(['delete'])
+    expect(ok.calls).toContainEqual(['eq', 'fund_id', 'f1'])
+    expect(ok.calls).toContainEqual(['eq', 'occurrence_date', '2026-12-01'])
+    const bad = fakeClient(() => ({ data: null, error: { code: 'XX000', message: 'internals' } }))
+    const e = await createReservedFundService(bad.client).unskip('f1', '2026-12-01').catch((x: unknown) => x)
+    expect((e as Error).message).toBe('Could not undo the skip. Please try again.')
+  })
+  it('a fund save with a schedule sends the five columns; clearing sends nulls', async () => {
+    const { client, calls } = fakeClient(() => ({ data: [{ id: 'f1' }], error: null }))
+    const svc = createReservedFundService(client)
+    await svc.update('f1', { ...fund, schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-12-01', schedule_end_date: null })
+    expect(calls).toContainEqual(['update', expect.objectContaining({ schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-12-01', schedule_end_date: null })])
+    await svc.update('f1', fund)
+    expect(calls).toContainEqual(['update', expect.objectContaining(NO_SCHEDULE)])
+  })
+  it('a refused schedule (23514) reads as a check-the-fund sentence', () => {
+    expect(writeMessage({ code: '23514', message: 'violates check constraint "reserved_funds_schedule_check"' }, 'x')).toMatch(/schedule/)
   })
 })
 

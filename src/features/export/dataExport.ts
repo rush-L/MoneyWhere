@@ -11,7 +11,7 @@ import { kindOf, type Category } from '../categories/category'
 import type { WalletEvent } from '../events/events'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
-import type { FundEntry, ReservedFund } from '../reserved/reserved'
+import { fundSchedule, type FundEntry, type FundSkip, type ReservedFund } from '../reserved/reserved'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
@@ -38,6 +38,8 @@ export interface WalletExportInput {
   /** The reserved funds of this wallet and their entries (spec 12.3). */
   reservedFunds: readonly ReservedFund[]
   reservedFundEntries: readonly FundEntry[]
+  /** The skipped scheduled reserves of this wallet's funds (spec 12.3). */
+  reservedFundSkips: readonly FundSkip[]
 }
 
 export interface ExportInput {
@@ -77,7 +79,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -164,8 +166,10 @@ export function buildExport(input: ExportInput) {
         category_limits: e.categoryLimits.map((l) => ({ category_id: l.categoryId, limit_minor: l.limitMinor })),
       })),
       // Reserved funds (spec 12.3) with their reserve / release entries, field by field. Additive: schema_version stays 1.
+      // `schedule` is the optional reserve schedule (null = none); an entry's occurrence_date links it to a scheduled occurrence; `skipped_occurrences` are the skipped dates.
       reserved_funds: reservedFunds.map((f) => {
         const by = person(f.created_by, names)
+        const sch = fundSchedule(f)
         return {
           id: f.id,
           name: f.name,
@@ -179,11 +183,13 @@ export function buildExport(input: ExportInput) {
           created_by: by.id,
           created_by_label: by.label,
           created_at: f.created_at,
+          schedule: sch ? { amount_minor: sch.amountMinor, currency: wallet.currency, frequency: sch.frequency, interval: sch.interval, start_date: sch.startDate, end_date: sch.endDate } : null,
+          skipped_occurrences: reservedFundSkips.filter((k) => k.fund_id === f.id).map((k) => k.occurrence_date).sort(),
           entries: reservedFundEntries
             .filter((e) => e.fund_id === f.id)
             .map((e) => {
               const who = person(e.created_by, names)
-              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
+              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, occurrence_date: e.occurrence_date ?? null, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
             }),
         }
       }),
