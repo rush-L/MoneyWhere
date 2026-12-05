@@ -94,7 +94,7 @@ describe('scheduled reserving on the hosted DEV project', () => {
     await svcB.addEntry(id, entry('2027-01-01'))
     await svcB.addEntry(id, entry(null))
     const rows = (await svcA.listEntries(WA)).filter((e) => e.fund_id === id)
-    expect(rows.map((e) => e.occurrence_date ?? null).sort()).toEqual([null, '2026-12-01', '2027-01-01'])
+    expect(rows.map((e) => e.occurrence_date ?? null).sort()).toEqual(['2026-12-01', '2027-01-01', null]) // Array.sort puts null after the date strings
     const release = await A.c.from('reserved_fund_entries').insert({ fund_id: id, kind: 'release', amount_minor: 100, entry_date: '2026-12-01', occurrence_date: '2026-12-08' })
     expect(release.error?.code).toBe('23514')
     const move = await A.c.from('reserved_fund_entries').update({ occurrence_date: '2026-12-08' }).eq('fund_id', id).select('id') // never updatable
