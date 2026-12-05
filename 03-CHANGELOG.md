@@ -2,6 +2,25 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Wishlist (2026-12-05)
+
+New spec section 9.4 "Wishlist" (from the roadmap items "Wishlist" and planned purchases), with changes to sections 6.1, 13, 13.1, 14, 17.1, 17.2, 21 and 25. New migration `20261103000000_wishlist.sql`. It is applied to DEV and **not yet applied to production**.
+
+- **Behavior:**
+  - New main-navigation tab **Wishlist** (five tabs). Items have a name, target, optional wallet, funding account, category, target date, note and waiting period (none, 1, 7, 30 days or a date). Statuses: Waiting, Still want it? (Keep or Drop), Planned, Bought, Cancelled (reopenable).
+  - An item without a wallet is private to its creator. With a wallet, every current member sees, edits, funds and buys it; only the creator or the owner deletes, unassigns or moves it.
+  - **Add funds** and **Withdraw** record normal transfers into or out of the funding account, linked to the item; **Funded** = in − out. **Mark bought** records a normal expense linked to the item, at most one per item. All three go through the outbox and work offline.
+  - Work time for each item from the viewer's own private income declaration on Profile, and an advisory *"Your wallet's Total Balance covers this"* hint.
+  - Deleting an item never changes a transaction; links to it show *From a deleted wishlist item*.
+- **Server:** `wishlist_items` with RLS (private: creator only; wallet: members; delete/move: creator or owner) and server-generated ids, so a deleted item's id can never be reused. `transactions.wishlist_item_id` is insert-only and has **no foreign key** on purpose: a dangling id means the item was deleted. An insert trigger refuses links to private or other-wallet items, incomes, and transfers that don't touch the funding account, and drops the link when the item no longer exists. Unique key `transactions_wishlist_purchase_key` allows one purchase per item. `MW005` refuses a wallet or funding-account change once transactions are linked. `unassign_wishlist_item` lets the owner hand another member's item back to private. `profiles` gains `net_monthly_income_minor` and `work_hours_per_week` (own-only). `delete_my_account` deletes the user's private items and anonymizes their wallet items.
+- **Offline:** item writes, Keep/Drop and the income declaration need a connection. A second purchase on replay becomes BLOCKED with *"This item was already bought."* The per-user wishlist snapshot is removed on sign-out.
+- **Export:** visible items, each transaction's `wishlist_item_id` and the user's own income declaration (additive, `schema_version` stays 1).
+- **Verified:**
+  - New `supabase/tests/wishlist.rls.test.ts` (42 tests on PGlite with the real migrations) and unit tests for status, Funded, work time, the hint and the BLOCKED purchase replay. `npm test`: 69 files, 1309 tests pass; typecheck, lint and build pass.
+  - DEV: migration applied (dry run first); new `supabase/hosted/wishlist.verify.ts` passed 5/5 with throwaway users (private visibility; client id refused; member edit, former member, outsider and anon denied, member can't delete another's item; funding, withdraw, outsider link refused, second purchase rejected as `ItemBoughtError`, immutable link, wallet lock, deleted item keeps links and a late insert is recorded without the link; income declaration own-only and absent from `list_wallet_members`).
+- **Known limitations:** a linked transaction's type and accounts stay editable like any transaction (a transfer edited into a second purchase is refused by the unique key). The Wishlist tab needs one online load before it works offline.
+- **Not verified:** browser check at 320-1440 px.
+
 ## Archived categories and colours (2026-12-05)
 
 New spec section 11.2 "Archived categories and colours" (from the roadmap item "Custom Categories"), with changes to sections 6.1, 14, 21 and 25. New migration `20261102000000_category_archive.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
