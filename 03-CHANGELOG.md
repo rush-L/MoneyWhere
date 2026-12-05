@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Credit cards, loans and Net Worth (2026-12-05)
 
-New spec sections 7.1 "Credit cards and loans" and 8.1 "Wallet totals and Net Worth" (promoted from the roadmap items "Credit Card Management", "Debt / Loan Management" and "Net Worth"), with changes to sections 2, 7, 8, 13, 13.1, 14, 16, 17.1, 21 and 25. New migration `20261101000000_credit_accounts.sql`. It is applied to DEV; production is not yet migrated.
+New spec sections 7.1 "Credit cards and loans" and 8.1 "Wallet totals and Net Worth" (promoted from the roadmap items "Credit Card Management", "Debt / Loan Management" and "Net Worth"), with changes to sections 2, 7, 8, 13, 13.1, 14, 16, 17.1, 21 and 25. New migration `20261101000000_credit_accounts.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - Balances keep their sign and the balance formula is unchanged. A negative credit-card or loan balance is what is owed, and is shown as *Owed*, *Paid off* or *In credit*.
