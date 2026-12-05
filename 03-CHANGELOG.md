@@ -2,6 +2,24 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Archived categories and colours (2026-12-05)
+
+New spec section 11.2 "Archived categories and colours" (from the roadmap item "Custom Categories"), with changes to sections 6.1, 14, 21 and 25. New migration `20261102000000_category_archive.sql`. It is applied to DEV and **not yet applied to production**.
+
+- **Behavior:**
+  - The owner can archive and unarchive a category. Archived categories leave every new-entry picker and quick suggestion (recent chips, voice entry), the budget form and the recurring rule form. History, filters and Reports still show them, marked *Archived*, after active ones. Figures are unchanged.
+  - Archiving a parent hides its subcategories; unarchiving restores those not archived on their own. Editing a transaction, rule or budget that uses an archived category keeps it as the current choice, marked *(archived)*.
+  - Archive is refused while a budget for the current or a later month, or a recurring rule that has not ended (paused included), uses the category or one of its subcategories. The message names the month or the rule. Unarchive is never refused.
+  - A name taken by an archived category is refused with *"An archived category has that name. Unarchive it instead."*
+  - Optional colour on top-level categories from eight named colours (`--c-cat-*` tokens, each ≥ 3:1 on surface and page background); subcategories show the parent's. Swatches on the Categories page, pickers, transaction rows, budget rows (also on the Dashboard) and Reports category rows.
+- **Server:** `categories.archived_at` (set to `now()` by the trigger, not insertable) and `categories.color` (palette CHECK, top-level-only CHECK), column grants, and the `categories_guard_archive` trigger raising `MW004` with a `budget:` or `rule:` detail. The server never refuses a transaction because its category is archived. No policy changes.
+- **Offline:** archive, unarchive and colour need a connection and are never queued; archiving is allowed with pending transactions for that category. The categories snapshot keeps both fields; an older snapshot reads as active and uncoloured.
+- **Export:** each category gains `archived_at` and `color` (additive, `schema_version` stays 1).
+- **Verified:**
+  - New `supabase/tests/category_archive.rls.test.ts` (32 tests on PGlite with the real migrations), plus unit tests for pickers, suggestions, effective archive state, colour inheritance, the archive pre-check and messages, filters, Reports and export. `npm test`: 65 files, 1190 tests pass; typecheck, lint and build pass.
+  - DEV: migration applied (dry run first); new `supabase/hosted/category_archive.verify.ts` passed 5/5 with throwaway users (owner colour and archive; member, former member, other-wallet owner and anon denied; later-month budget and a subcategory's live rule block with named messages; past budget and ended rule don't; a member's transaction with an archived category is accepted; unarchive; duplicate-name hint).
+- **Not verified:** browser check at 320-1440 px and screen-reader use of the colour picker. The older hosted suites could not run in this session: the Supabase CLI now needs `--yes` for `db query` in agent mode, and the sign-up rate limit was reached.
+
 ## Credit cards, loans and Net Worth (2026-12-05)
 
 New spec sections 7.1 "Credit cards and loans" and 8.1 "Wallet totals and Net Worth" (promoted from the roadmap items "Credit Card Management", "Debt / Loan Management" and "Net Worth"), with changes to sections 2, 7, 8, 13, 13.1, 14, 16, 17.1, 21 and 25. New migration `20261101000000_credit_accounts.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
