@@ -7,7 +7,7 @@
 --
 -- Access. Select for every current wallet member (RLS). There is NO direct insert / update / delete grant: owners write
 -- through the four RPCs below (create_event, update_event, end_event_now, delete_event), which check ownership, refuse an
--- archived wallet (MW002, like transaction writes; spec 12.2 makes events read-only there) and validate the category limits.
+-- validate the category limits. An archived wallet does NOT block them: the owner keeps managing events there, like budgets (spec 5).
 -- Former members, non-members and anon read nothing. Nothing here reads or writes a transaction, so deleting an event can
 -- never change one.
 --
@@ -19,7 +19,7 @@
 -- the other event so the app can name it.
 --
 -- Error codes: MWE01 overlap, MWE02 a NEW category limit on an archived category, MWE03 End now on an event that is not Active,
--- MW002 archived wallet, 42501 not allowed (not an owner, or the event is not visible), 23514 invalid input.
+-- 42501 not allowed (not an owner, or the event is not visible), 23514 invalid input.
 --
 -- Account deletion needs no change: like budgets, events carry no user reference (no created_by), and they go with their wallet.
 
@@ -140,7 +140,6 @@ declare
 begin
   if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
   if not public.is_wallet_owner(p_wallet_id) then raise exception 'not allowed' using errcode = '42501'; end if;
-  perform public.assert_wallet_writable(p_wallet_id);
   insert into public.events (wallet_id, name, start_date, end_date, limit_minor)
     values (p_wallet_id, btrim(p_name), p_start, p_end, p_limit) returning id into v_id;
   perform public.event_replace_category_limits(v_id, p_wallet_id, p_category_limits);
@@ -157,7 +156,6 @@ begin
   if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
   select wallet_id into v_wallet from public.events where id = p_event_id;
   if v_wallet is null or not public.is_wallet_owner(v_wallet) then raise exception 'not allowed' using errcode = '42501'; end if;
-  perform public.assert_wallet_writable(v_wallet);
   update public.events set name = btrim(p_name), start_date = p_start, end_date = p_end, limit_minor = p_limit where id = p_event_id;
   perform public.event_replace_category_limits(p_event_id, v_wallet, p_category_limits);
 end $$;
@@ -172,7 +170,6 @@ begin
   if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
   select * into v_event from public.events where id = p_event_id;
   if not found or not public.is_wallet_owner(v_event.wallet_id) then raise exception 'not allowed' using errcode = '42501'; end if;
-  perform public.assert_wallet_writable(v_event.wallet_id);
   if p_today is null or p_today not between current_date - 1 and current_date + 1 then
     raise exception 'the date is not today' using errcode = '23514';
   end if;
@@ -191,7 +188,6 @@ begin
   if auth.uid() is null then raise exception 'not authenticated' using errcode = '28000'; end if;
   select wallet_id into v_wallet from public.events where id = p_event_id;
   if v_wallet is null or not public.is_wallet_owner(v_wallet) then raise exception 'not allowed' using errcode = '42501'; end if;
-  perform public.assert_wallet_writable(v_wallet);
   delete from public.events where id = p_event_id;
 end $$;
 

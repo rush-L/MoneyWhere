@@ -11,7 +11,7 @@ import { EVENT_NAME_MAX, findOverlap, OVER_TOTAL_NOTE, parseEvent, parseEventAmo
 interface Row { key: number; categoryId: string; amount: string }
 
 /**
- * Create / edit form (owner only; the caller hides it for members and in an archived wallet). The overlap check here is
+ * Create / edit form (owner only; the caller hides it for members). The overlap check here is
  * feedback only: the server refuses an overlapping create or edit, also when two requests race. `save` throws an EventError
  * with a user-safe message, which is shown in the dialog.
  */

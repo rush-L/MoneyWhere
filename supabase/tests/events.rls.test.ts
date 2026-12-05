@@ -264,17 +264,24 @@ describe('who may do what', () => {
 })
 
 describe('archived wallet', () => {
-  it('is read-only: every write is refused with MW002, reads still work, unarchive restores writes', async () => {
-    const id = await create(A, WB, '2028-02-01', '2028-02-05')
+  it('the owner can still create, edit, end and delete events; a member still cannot; reads work', async () => {
+    const t = today()
+    await db.query(`insert into public.wallet_members (wallet_id, user_id, role) values ($1, $2, 'member')`, [WB, B])
+    const id = await create(A, WB, shift(t, -1), shift(t, 2))
     await as(A, () => db.query(`select public.archive_wallet($1)`, [WB]))
-    expect(await code(create(A, WB, '2028-03-01', '2028-03-05'))).toBe('MW002')
-    expect(await code(update(A, id, '2028-02-01', '2028-02-06'))).toBe('MW002')
-    expect(await code(endNow(A, id, today()))).toBe('MW002')
-    expect(await code(remove(A, id))).toBe('MW002')
-    expect(await visible(A, id)).toBe(true)
-    await as(A, () => db.query(`select public.unarchive_wallet($1)`, [WB]))
-    await update(A, id, '2028-02-01', '2028-02-06')
+    const made = await create(A, WB, '2028-03-01', '2028-03-05')
+    await update(A, made, '2028-03-01', '2028-03-06')
+    await endNow(A, id, t)
+    expect((await row(id))!.end_date).toBe(t)
+    expect(await code(create(A, WB, '2028-03-06', '2028-03-07'))).toBe('MWE01') // other rules still apply
+    expect(await code(create(B, WB, '2028-04-01', '2028-04-05'))).toBe('42501')
+    expect(await code(update(B, made, '2028-03-01', '2028-03-09'))).toBe('42501')
+    expect(await code(remove(B, made))).toBe('42501')
+    expect(await visible(B, made)).toBe(true)
+    await remove(A, made)
     await remove(A, id)
+    expect(await row(id)).toBeUndefined()
+    await as(A, () => db.query(`select public.unarchive_wallet($1)`, [WB]))
   })
 })
 

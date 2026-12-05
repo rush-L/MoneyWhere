@@ -138,7 +138,7 @@ describe('events on the hosted DEV project', () => {
     expect((await svc.list(WA)).filter((e) => e.startDate === '2035-01-01')).toHaveLength(0)
   })
 
-  it('deleting an event leaves every transaction unchanged; an archived wallet is read-only', async () => {
+  it('deleting an event leaves every transaction unchanged; an archived wallet still lets the owner manage events', async () => {
     const svc = createEventService(A.c)
     const id = await svc.create(WA, ev('2036-02-01', '2036-02-05'))
     const tx = crypto.randomUUID()
@@ -155,9 +155,10 @@ describe('events on the hosted DEV project', () => {
     const arch = await A.c.rpc('archive_wallet', { p_wallet_id: WA })
     expect(arch.error).toBeNull()
     try {
-      expect(await failure(svc.create(WA, ev('2036-04-01', '2036-04-05')))).toMatch(/archived/)
-      expect(await failure(svc.update(kept, ev('2036-03-01', '2036-03-06')))).toMatch(/archived/)
-      expect(await failure(svc.remove(kept))).toMatch(/archived/)
+      const more = await svc.create(WA, ev('2036-04-01', '2036-04-05')) // the owner still manages events
+      await svc.update(kept, ev('2036-03-01', '2036-03-06'))
+      await svc.remove(more)
+      expect(await failure(createEventService(B.c).create(WA, ev('2036-05-01', '2036-05-05')))).toMatch(/Only the wallet owner/)
       expect((await createEventService(B.c).list(WA)).some((e) => e.id === kept)).toBe(true) // still readable
     } finally {
       await A.c.rpc('unarchive_wallet', { p_wallet_id: WA })

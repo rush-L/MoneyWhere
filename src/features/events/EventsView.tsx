@@ -7,7 +7,7 @@ import { formatDate } from '../../ui/formatDate'
 import { supabase } from '../../lib/supabase'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
-import { isArchived, type Wallet } from '../wallets/wallet'
+import type { Wallet } from '../wallets/wallet'
 import { eventRows, useEventData } from './eventData'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
@@ -19,7 +19,7 @@ export const NEEDS_CONNECTION = 'Changing events needs an internet connection.'
 /** Owner, active wallet, online and showing confirmed server data: the only time event writes are offered (the server decides anyway). */
 export const useCanManageEvents = (wallet: Wallet, stale: boolean) => {
   const { online } = useOffline()
-  return wallet.role === 'owner' && !isArchived(wallet) && online && !stale
+  return wallet.role === 'owner' && online && !stale
 }
 
 export const statusTone = (s: EventStatus) => (s === 'active' ? 'info' : s === 'upcoming' ? 'pending' : 'neutral') as 'info' | 'pending' | 'neutral'
@@ -79,8 +79,7 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
       {!data && !error && online && <State kind="loading">Loading events…</State>}
       {!data && !online && <State kind="empty">Events aren&apos;t available offline yet. Connect to the internet to see them.</State>}
       {stale && data && <p role="status" className="note">{staleNote(checking)}</p>}
-      {wallet.role === 'owner' && !canManage && data && !stale && isArchived(wallet) && <p className="note info">This wallet is archived, so events are read-only.</p>}
-      {wallet.role === 'owner' && !online && !isArchived(wallet) && data && <p className="note info">{NEEDS_CONNECTION}</p>}
+      {wallet.role === 'owner' && !online && data && <p className="note info">{NEEDS_CONNECTION}</p>}
       {unsynced > 0 && data && data.events.length > 0 && <p role="status" className="note info">Includes {unsynced} transaction change{unsynced === 1 ? '' : 's'} not yet saved to the server.</p>}
       {data && data.events.length === 0 && (
         <State kind="empty" action={canManage ? <Button onClick={() => setFormOpen(true)}>Add your first event</Button> : undefined}>

@@ -874,7 +874,7 @@ today > end date            Ended
 
 - Owners create events, edit them (name, dates, budget, category limits), end them early and delete them.
 - Members see every event of the wallet, its progress and its summary, but cannot change them. Former members and non-members see nothing.
-- In an archived wallet events are read-only, like its budgets (section 5).
+- In an archived wallet the owner can still manage events, like its budgets (section 5).
 - **End now** (an Active event) sets the end date to today. An Upcoming event cannot be ended; it is edited or deleted. Dates of an Ended event can still be edited.
 - **Delete** asks for confirmation and removes the event and its category limits only. No transaction is ever changed or deleted.
 - Event writes need a connection, like other non-transaction data (section 14). Events are readable offline from the wallet's saved snapshot.
@@ -1383,7 +1383,7 @@ Test:
 - Pending outbox items count; an offline transaction dated inside the event counts after sync; editing a transaction's date moves it in or out
 - Summary: by category, by payer (anonymized former member), by day with daily average, top five with ties, income total
 - Overlap refused on create and edit (including end = other start), also for concurrent requests; allowed across wallets; End now on Active only; deleting an event leaves every transaction unchanged
-- RLS: owner creates, edits, ends and deletes; a member can read but not write; a non-member, a former member, another wallet and anon are denied; writes refused in an archived wallet
+- RLS: owner creates, edits, ends and deletes; a member can read but not write; a non-member, a former member, another wallet and anon are denied; the owner can still manage events in an archived wallet
 
 ### Credit cards, loans and Net Worth
 

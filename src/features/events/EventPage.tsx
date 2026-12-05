@@ -13,7 +13,7 @@ import { Swatch } from '../categories/Swatch'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { FORMER_MEMBER, participantLabel } from '../wallets/membership'
-import { isArchived, type Wallet } from '../wallets/wallet'
+import type { Wallet } from '../wallets/wallet'
 import { eventRows, useEventData } from './eventData'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
@@ -119,8 +119,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
         </div>
       )}
       {actionError && <p role="alert" className="error">{actionError}</p>}
-      {wallet.role === 'owner' && !online && !isArchived(wallet) && <p className="note info">{NEEDS_CONNECTION}</p>}
-      {wallet.role === 'owner' && isArchived(wallet) && <p className="note info">This wallet is archived, so events are read-only.</p>}
+      {wallet.role === 'owner' && !online && <p className="note info">{NEEDS_CONNECTION}</p>}
 
       {status === 'upcoming' ? (
         <p className="note info">This event has not started. Its summary appears once it does.</p>

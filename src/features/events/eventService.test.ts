@@ -84,7 +84,6 @@ describe('event service writes', () => {
     ['MWE01', undefined, /overlap another event/],
     ['MWE02', undefined, /archived category/],
     ['MWE03', undefined, /Only an active event/],
-    ['MW002', undefined, /This wallet is archived/],
     ['42501', undefined, /Only the wallet owner/],
     ['23514', undefined, /Check the event/],
     ['XX000', undefined, /Could not save the event/],

@@ -1,5 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import { formatDate } from '../../ui/formatDate'
 import type { Transaction } from '../../domain/finance'
 import { EVENT_COLUMNS, EVENT_LIMIT_COLUMNS, eventFromRow, type EventLimitRow, type EventRow, type ParsedEvent, type WalletEvent } from './events'
@@ -17,7 +16,6 @@ export const OVERLAP_CODE = 'MWE01'
 export const ARCHIVED_CATEGORY_CODE = 'MWE02'
 export const NOT_ACTIVE_CODE = 'MWE03'
 
-export const ARCHIVED_MESSAGE = 'This wallet is archived. The owner can unarchive it to change events.'
 const DENIED = 'Only the wallet owner can manage events.'
 
 /** The overlap refusal names the other event (the database puts {name, start, end} in the error's details). */
@@ -37,7 +35,6 @@ function writeMessage(e: unknown, fallback: string): string {
     case OVERLAP_CODE: return overlapMessage(details)
     case ARCHIVED_CATEGORY_CODE: return 'An archived category cannot get a new limit. Choose another category.'
     case NOT_ACTIVE_CODE: return 'Only an active event can be ended.'
-    case WALLET_ARCHIVED_CODE: return ARCHIVED_MESSAGE
     case '42501': return DENIED
     case '23514': return 'Check the event: the name, dates, budget and category limits are not valid.'
     default: return fallback
