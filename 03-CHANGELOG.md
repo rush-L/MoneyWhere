@@ -2,6 +2,16 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Component test setup (2026-12-05)
+
+Lets `*.test.tsx` component tests run inside the existing `npm test`. Dev dependencies only; no runtime or production-bundle change.
+
+- **Dev dependencies (exact):** `jsdom` 31.0.1, `@testing-library/react` 16.3.3, `@testing-library/dom` 10.4.2 (peer of RTL), `@testing-library/user-event` 14.6.14. No jest-dom.
+- **Scope:** a third vitest project, `components` (`src/**/*.test.tsx`, `environment: 'jsdom'`), in `vite.config.ts`. The `unit` (`src/**/*.test.ts`) and `rls` projects stay on node. `tsc -b` and eslint already cover `src`; the build never imports test files.
+- **Helper:** `src/test/dialog.ts` is the components project's setup file. It adds `HTMLDialogElement.showModal/close` only when jsdom lacks them (set/remove `open`; `close` dispatches a `close` event).
+- **Tests added:** `src/ui/Dialog.test.tsx` (open/close, Close button, non-dismissible, stale close event after reopen ignored, Escape-style close calls onClose, programmatic close does not), `NotificationCenter.test.tsx` (hook mocked: bell label and badge, open, grouped notices, New badge, empty state, offline note, truncation note, notice click), `InstallmentFields.test.tsx` (fields, pay-from sources, change patches, fee category, disabled, uneven-split preview, no preview).
+- **Verified:** `npm test`: 83 files, 1613 tests pass; typecheck, lint and build pass.
+
 ## Notifications: activity limit and sign-out guard (2026-12-05)
 
 Closes the two known limitations recorded in the In-app notifications entry. No migration, no new dependency.

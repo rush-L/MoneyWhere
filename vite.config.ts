@@ -33,6 +33,8 @@ export default defineConfig({
   test: {
     projects: [
       { extends: true, test: { name: 'unit', include: ['src/**/*.test.ts'] } },
+      // Component tests (*.test.tsx) run in jsdom; every other suite stays on node.
+      { extends: true, test: { name: 'components', include: ['src/**/*.test.tsx'], environment: 'jsdom', setupFiles: ['src/test/dialog.ts'] } },
       { extends: true, test: { name: 'rls', include: ['supabase/tests/**/*.test.ts'], hookTimeout: 60_000 } },
     ],
   },
