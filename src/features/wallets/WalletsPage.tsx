@@ -31,7 +31,7 @@ const SECTIONS = [
   ['members', 'Members'],
 ] as const
 
-export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAddHandled, onWishlistSaved }: { userId: string; quickAdd?: Wallet | null; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
+export function WalletsPage({ userId, openWallet = null, quickAdd = null, confirm = null, onQuickAddHandled, onWishlistSaved }: { userId: string; /** Open straight to this wallet's Transactions without opening the add form (a tapped Activity notification, spec 16). */ openWallet?: Wallet | null; quickAdd?: Wallet | null; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const service = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -43,7 +43,7 @@ export function WalletsPage({ userId, quickAdd = null, confirm = null, onQuickAd
   const [renameName, setRenameName] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'recurring' | 'members' } | null>(() => (quickAdd ? { wallet: quickAdd, page: 'transactions' } : null)) // Dashboard "+ Add transaction": straight to that wallet's Transactions
+  const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'recurring' | 'members' } | null>(() => { const start = quickAdd ?? openWallet; return start ? { wallet: start, page: 'transactions' } : null }) // Dashboard "+ Add transaction": straight to that wallet's Transactions
 
   const load = useCallback(
     (initial = false) => {

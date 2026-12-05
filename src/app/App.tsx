@@ -8,6 +8,8 @@ import type { Wallet } from '../features/wallets/wallet'
 import type { QuickPrefill } from '../features/wishlist/wishlist'
 import { WishlistPage } from '../features/wishlist/WishlistPage'
 import { SyncStatus } from '../features/offline/SyncStatus'
+import { NotificationCenter } from '../features/notifications/NotificationCenter'
+import type { Notice } from '../features/notifications/notifications'
 import { AuthScreen } from '../features/auth/components/AuthScreen'
 import { ResetPasswordScreen } from '../features/auth/components/ResetPasswordScreen'
 import { DashboardPage } from '../features/dashboard/DashboardPage'
@@ -38,6 +40,10 @@ function Shell() {
   // snapshots. Their outbox is kept: unsynced changes are never discarded and resume on their next sign-in.
   const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
   const [confirm, setConfirm] = useState<QuickPrefill | null>(null) // ...pre-filled from a recurring occurrence (Dashboard "Upcoming & due" > Confirm) or a wishlist item (Add funds, Withdraw, Mark bought)
+  // Notification centre (spec 16): where a tapped notification opens. `n` remounts the page so the target applies even when it is already open.
+  const [dashTarget, setDashTarget] = useState<{ walletId: string; n: number } | null>(null)
+  const [walletView, setWalletView] = useState<{ wallet: Wallet; n: number } | null>(null)
+  const nonce = useRef(0)
   const prevAuth = useRef(state)
   useEffect(() => {
     const departed = departedUserId(prevAuth.current, state)
@@ -52,6 +58,19 @@ function Shell() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+  const openNotice = (note: Notice) => {
+    if (inviteToken) closeInvite(false)
+    setQuickAdd(null)
+    setConfirm(null)
+    if (note.target === 'wishlist') setPage('wishlist')
+    else if (note.target === 'dashboard' && note.wallet) {
+      setDashTarget({ walletId: note.wallet.id, n: ++nonce.current })
+      setPage('dashboard')
+    } else if (note.target === 'transactions' && note.wallet) {
+      setWalletView({ wallet: note.wallet, n: ++nonce.current })
+      setPage('wallets')
+    }
+  }
   const closeInvite = (toWallets: boolean) => {
     history.replaceState(null, '', window.location.pathname + window.location.search)
     setInviteToken(null)
@@ -77,7 +96,7 @@ function Shell() {
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand">MoneyWhere</strong>
           {(['dashboard', 'wallets', 'wishlist', 'reports', 'profile'] as const).map((p) => (
-            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); setPage(p) }}>
+            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
             </button>
@@ -87,6 +106,7 @@ function Shell() {
           <header className="app-header">
             <strong className="brand">MoneyWhere</strong>
             <SyncStatus />
+            <NotificationCenter userId={user.id} onNavigate={openNotice} />
             <Button variant="ghost" onClick={() => service!.signOut().catch((e: Error) => setSignOutError(e.message))}>
               Sign out
             </Button>
@@ -94,8 +114,8 @@ function Shell() {
           <main className={`page${(page === 'dashboard' || page === 'reports') && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
-            {!inviteToken && page === 'dashboard' && <DashboardPage userId={user.id} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} />}
-            {!inviteToken && page === 'wallets' && <WalletsPage userId={user.id} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => setPage('wishlist')} />}
+            {!inviteToken && page === 'dashboard' && <DashboardPage key={dashTarget?.n ?? 0} userId={user.id} initialWalletId={dashTarget?.walletId} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} />}
+            {!inviteToken && page === 'wallets' && <WalletsPage key={walletView?.n ?? 0} userId={user.id} openWallet={walletView?.wallet} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => setPage('wishlist')} />}
             {!inviteToken && page === 'wishlist' && <WishlistPage userId={user.id} onPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setPage('wallets') }} onOpenProfile={() => setPage('profile')} />}
             {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}

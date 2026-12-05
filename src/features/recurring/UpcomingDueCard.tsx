@@ -9,7 +9,7 @@ import { Button } from '../../ui/Button'
 import { Money } from '../../ui/Money'
 import { Section } from '../../ui/Section'
 import { supabase } from '../../lib/supabase'
-import { confirmPrefill, handledKeys, NEEDS_CONNECTION, toRuleRef, type ConfirmPrefill, type RecurringRule } from './recurring'
+import { confirmPrefill, handledKeys, NEEDS_CONNECTION, ruleTitle, toRuleRef, type ConfirmPrefill, type RecurringRule } from './recurring'
 import { createRecurringService } from './recurringService'
 import { useRecurringData } from './useRecurringData'
 
@@ -39,7 +39,7 @@ export function UpcomingDueCard({ wallet, userId, onConfirm }: { wallet: Wallet;
 
   const ruleOf = (id: string) => data.rules.find((r) => r.id === id)
   const accountName = (id: string | null) => data.accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
-  const title = (r: RecurringRule) => r.note?.trim() || (r.type === 'transfer' ? `${accountName(r.account_id)} → ${accountName(r.destination_account_id)}` : r.category_id ? (data.categories.find((c) => c.id === r.category_id)?.name ?? 'Recurring') : 'Income')
+  const title = (r: RecurringRule) => ruleTitle(r, data.accounts, data.categories)
 
   async function skip(o: OccurrenceRef) {
     if (!service) return

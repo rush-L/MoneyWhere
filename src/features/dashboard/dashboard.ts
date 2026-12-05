@@ -1,4 +1,4 @@
-import { carryInByCategory, computeRollover, creditLimitInfo, dueLabel, hasCreditAccount, isCreditAccountType, isDueSoon, monthlyIncome, spendingByBudgetCategory, spentLookup, summarizeBudgets, walletTotals, type BudgetLine, type Minor } from '../../domain/finance'
+import { carryInByCategory, computeRollover, creditLimitInfo, dueLabel, hasCreditAccount, isCreditAccountType, isDueSoon, monthlyIncome, nextDueDate, spendingByBudgetCategory, spentLookup, summarizeBudgets, walletTotals, type BudgetLine, type Minor } from '../../domain/finance'
 import type { Account } from '../accounts/account'
 import { toRolloverBudget, type Budget } from '../budgets/budget'
 import type { CarryData } from '../budgets/carry'
@@ -34,12 +34,15 @@ export interface DashboardData {
   budgetCount: number
   /** False when the earlier months a carry needs were never loaded (a snapshot from before rollover): limits then show the amounts only and the page says so. Never silently zero. */
   carryAvailable: boolean
+  /** The most urgent budgets only (ATTENTION_COUNT). */
   attention: (BudgetLine & { name: string; color: CategoryColor | null })[]
+  /** Every budget of the month, most urgent first, with its name: the Notifications centre needs them all (spec 16). */
+  budgetLines: (BudgetLine & { name: string; color: CategoryColor | null })[]
 }
 
 export type CreditAttention =
   | { kind: 'over-limit'; accountId: string; name: string; used: Minor; limit: Minor; overBy: Minor }
-  | { kind: 'due-soon'; accountId: string; name: string; owed: Minor; label: string }
+  | { kind: 'due-soon'; accountId: string; name: string; owed: Minor; label: string; /** The next due date, YYYY-MM-DD. */ dueDate: string }
 
 /** Server baseline for one wallet-month. `confirmed`: unsynced outbox ids the server already has (counted once). */
 export interface DashboardInputs {
@@ -63,6 +66,7 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
   const sum = summarizeBudgets(i.budgets, spendingByBudgetCategory(i.spend, i.categories, i.month), lines ? carryInByCategory(lines) : undefined)
   const nameOf = new Map(i.categories.map((c) => [c.id, c.name]))
   const colorByCategory = new Map(i.categories.map((c) => [c.id, colorOf(c, i.categories)]))
+  const budgetLines = sum.lines.map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category', color: colorByCategory.get(l.categoryId) ?? null }))
   const totals = walletTotals(i.accounts)
   return {
     month: i.month,
@@ -77,7 +81,8 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: str
     totalRemaining: sum.totalRemaining,
     budgetCount: sum.lines.length,
     carryAvailable: i.carry !== undefined,
-    attention: sum.lines.slice(0, ATTENTION_COUNT).map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category', color: colorByCategory.get(l.categoryId) ?? null })),
+    attention: budgetLines.slice(0, ATTENTION_COUNT),
+    budgetLines,
   }
 }
 
@@ -91,7 +96,7 @@ function creditAttention(accounts: readonly Account[], today: string): CreditAtt
   })
   const due = credit.flatMap((a): CreditAttention[] => {
     const label = dueLabel(a.dueDay ?? null, a.currentBalanceMinor, today)
-    return label && isDueSoon(a.dueDay ?? null, a.currentBalanceMinor, today) ? [{ kind: 'due-soon', accountId: a.id, name: a.name, owed: -a.currentBalanceMinor, label }] : []
+    return label && isDueSoon(a.dueDay ?? null, a.currentBalanceMinor, today) ? [{ kind: 'due-soon', accountId: a.id, name: a.name, owed: -a.currentBalanceMinor, label, dueDate: nextDueDate(a.dueDay as number, today) }] : []
   })
   return [...over, ...due]
 }

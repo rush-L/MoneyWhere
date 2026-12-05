@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { supabase } from '../../lib/supabase'
+import { useOffline } from '../offline/hooks/OfflineProvider'
+import { loadBaseline } from './notificationData'
+import { activityOnOpen, createNotificationService, loadReadState, saveReadState } from './notificationService'
+import { buildNotifications, settleRead, unreadNotices, type ActivityState, type Baseline, type ReadState } from './notifications'
+
+/** Visibility returns inside this window do not reload (the data was just loaded); opening the centre and syncs always do. */
+const MIN_RELOAD_MS = 10_000
+
+/**
+ * Notification centre state (spec 16). Computed when the app opens, when the user returns to it, after a sync or
+ * Realtime change (syncedTick), and when the centre opens: no timers. Pending outbox items are applied live by
+ * buildNotifications, so a queued confirmation drops its notification at once, like the Upcoming & due card.
+ */
+export function useNotifications(userId: string) {
+  const { cache, items, syncedTick, online } = useOffline()
+  const service = useMemo(() => (supabase ? createNotificationService(supabase) : null), [])
+  const [read, setRead] = useState<ReadState | null>(null) // null until this user's record has been read
+  const [baseline, setBaseline] = useState<Baseline | null>(null)
+  const [open, setOpen] = useState(false)
+  const [openedWith, setOpenedWith] = useState<ReadonlySet<string>>(new Set()) // keys already read when the centre opened: the rest are "New"
+  const [activity, setActivity] = useState<ActivityState>({ kind: 'idle' })
+  const itemsRef = useRef(items)
+  const readRef = useRef(read)
+  const baselineRef = useRef<Baseline | null>(null)
+  const openRef = useRef(open)
+  const onlineRef = useRef(online)
+  const persisted = useRef<ReadState | null>(null)
+  const loadSeq = useRef(0)
+  const openSeq = useRef(0)
+  const loadedAt = useRef(0)
+  useEffect(() => {
+    itemsRef.current = items
+    readRef.current = read
+    baselineRef.current = baseline
+    openRef.current = open
+    onlineRef.current = online
+  }, [items, read, baseline, open, online])
+
+  // Prune cleared keys, start last seen on a first look and, while the centre is open, mark what is shown as read. Runs
+  // from loads and open / close (never from an effect), so the read record only changes when something was computed.
+  const settle = useCallback((b: Baseline, isOpen: boolean) => {
+    const c = buildNotifications(b, itemsRef.current)
+    const now = new Date().toISOString()
+    setRead((prev) => (prev ? settleRead(prev, c, isOpen, now) : prev))
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    void loadReadState(cache, userId).then((s) => {
+      if (!live) return
+      persisted.current = s
+      const b = baselineRef.current // a load that finished before the record was read is settled now
+      setRead(b ? settleRead(s, buildNotifications(b, itemsRef.current), openRef.current, new Date().toISOString()) : s)
+    })
+    return () => {
+      live = false
+    }
+  }, [cache, userId])
+
+  const refresh = useCallback(async (): Promise<Baseline | null> => {
+    if (!supabase) return null
+    const n = ++loadSeq.current // newest load wins
+    loadedAt.current = Date.now()
+    const b = await loadBaseline(cache, supabase, userId, itemsRef.current)
+    if (n === loadSeq.current) {
+      baselineRef.current = b
+      setBaseline(b)
+      settle(b, openRef.current)
+    }
+    return b
+  }, [cache, userId, settle])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh, syncedTick]) // app open (mount) and after a sync / Realtime change
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - loadedAt.current > MIN_RELOAD_MS) void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [refresh])
+
+  const computed = useMemo(() => (baseline ? buildNotifications(baseline, items) : null), [baseline, items])
+
+  useEffect(() => {
+    if (!read || read === persisted.current) return
+    persisted.current = read
+    saveReadState(cache, userId, read).catch((e) => console.error('[notifications] could not save read state', e))
+  }, [read, cache, userId])
+
+  const openCentre = useCallback(async () => {
+    const n = ++openSeq.current
+    const prev = readRef.current?.lastSeen ?? null
+    setOpenedWith(new Set(readRef.current?.readKeys ?? []))
+    openRef.current = true
+    setOpen(true)
+    if (baselineRef.current) settle(baselineRef.current, true) // what is listed now is read at once; the reload below settles anything new
+    setActivity({ kind: 'loading' })
+    const b = await refresh()
+    if (n !== openSeq.current) return
+    const r = await activityOnOpen(service, { userId, wallets: (b?.wallets ?? []).map((w) => w.wallet), lastSeen: prev, online: onlineRef.current, now: new Date().toISOString() })
+    if (n !== openSeq.current) return
+    setActivity(r.activity)
+    const moved = r.lastSeen
+    if (moved) setRead((p) => (p ? { ...p, lastSeen: moved } : p)) // moves only after the activity was actually fetched: nothing is skipped
+  }, [refresh, settle, service, userId])
+
+  const close = useCallback(() => {
+    openSeq.current++
+    openRef.current = false
+    if (baselineRef.current) settle(baselineRef.current, true) // anything that appeared while it was open was shown, so it is read too
+    setOpen(false)
+  }, [settle])
+
+  const unread = !open && computed && read ? unreadNotices(computed.notices, read).length : 0
+  return {
+    open,
+    openCentre,
+    close,
+    loading: computed === null,
+    notices: computed?.notices ?? [],
+    missing: computed?.missing ?? [],
+    unread,
+    isNew: (key: string) => open && !openedWith.has(key),
+    activity,
+  }
+}

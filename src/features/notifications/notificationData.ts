@@ -1,0 +1,41 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { currentMonth } from '../budgets/budget'
+import { createDashboardServiceFor } from '../dashboard/dashboardService'
+import { readThrough, walletsKey, type Cache } from '../offline/db/cache'
+import { loadDashboard } from '../offline/localFinance'
+import type { OutboxItem } from '../offline/outbox/outbox'
+import { loadRecurringData } from '../recurring/recurringData'
+import { todayLocal } from '../transactions/transaction'
+import { createWalletService } from '../wallets/walletService'
+import { activeWallets, type Wallet } from '../wallets/wallet'
+import { loadWishlistData } from '../wishlist/wishlistData'
+import type { Baseline, WalletBaseline } from './notifications'
+
+/**
+ * Server baselines for the centre, from the loaders the Dashboard, the Upcoming & due card and the Wishlist already use
+ * (same snapshot keys): network first, else this device's snapshot. A wallet (or the wishlist) that fails with no saved
+ * snapshot comes back null and is reported as missing, never as "nothing due". Never throws. Pending outbox items are
+ * NOT applied here; buildNotifications does that on every render, like the pages do.
+ */
+export async function loadBaseline(cache: Cache | null, client: SupabaseClient, userId: string, outbox: readonly OutboxItem[], now = new Date()): Promise<Baseline> {
+  const today = todayLocal(now)
+  const month = currentMonth(now)
+  let wallets: Wallet[]
+  try {
+    wallets = (await readThrough(cache, walletsKey(userId), () => createWalletService(client).list(userId))).data
+  } catch {
+    return { today, walletsLoaded: false, wallets: [], wishlist: null }
+  }
+  const dashboards = createDashboardServiceFor(client)
+  const [perWallet, wishlist] = await Promise.all([
+    Promise.all(activeWallets(wallets).map(async (wallet): Promise<WalletBaseline> => {
+      const [inputs, recurring] = await Promise.allSettled([
+        loadDashboard(cache, dashboards, userId, wallet.id, month, outbox),
+        loadRecurringData(cache, client, userId, wallet.id),
+      ])
+      return { wallet, inputs: inputs.status === 'fulfilled' ? inputs.value.data : null, recurring: recurring.status === 'fulfilled' ? recurring.value.data : null }
+    })),
+    loadWishlistData(cache, client, userId, outbox).then((r) => r.data, () => null),
+  ])
+  return { today, walletsLoaded: true, wallets: perWallet, wishlist }
+}

@@ -76,6 +76,15 @@ export const toRuleRef = (r: RecurringRule): RecurringRuleRef => ({
   paused: r.paused_at !== null,
 })
 
+/**
+ * What a rule is called in the Upcoming & due card and the Notifications centre: its note, else "A → B" for a transfer,
+ * else its category, else "Income". `accounts` / `categories` are the wallet's.
+ */
+export function ruleTitle(r: RecurringRule, accounts: readonly { id: string; name: string }[], categories: readonly { id: string; name: string }[]): string {
+  const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
+  return r.note?.trim() || (r.type === 'transfer' ? `${accountName(r.account_id)} → ${accountName(r.destination_account_id)}` : r.category_id ? (categories.find((c) => c.id === r.category_id)?.name ?? 'Recurring') : 'Income')
+}
+
 /** The next occurrence on or after today, whether or not it is handled; null when the rule has ended. */
 export const nextOccurrence = (r: RecurringRule, today: string) => nextOccurrenceOnOrAfter({ frequency: r.frequency, interval: r.interval_count, startDate: r.start_date, endDate: r.end_date }, today)
 
