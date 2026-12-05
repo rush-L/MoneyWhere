@@ -246,6 +246,9 @@ button:disabled { opacity: 0.6; cursor: default; }
 .account-balance small { color: var(--c-muted); }
 .account-balance b { font-size: var(--t-xl); font-weight: 700; }
 .account-tags { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.account-limit { display: grid; gap: var(--s-1); width: 100%; justify-items: start; }
+.account-limit .meter { width: 100%; }
+.account-available, .account-due { color: var(--c-muted); }
 @media (min-width: 640px) { .account-list { grid-template-columns: 1fr 1fr; align-items: start; } }
 @media (min-width: 1024px) { .account-groups { padding-bottom: 0; } }
 
@@ -350,6 +353,8 @@ button:disabled { opacity: 0.6; cursor: default; }
 .report-table tbody tr:last-child > * { border-bottom: 0; }
 .report-table tr.is-detail > * { background: var(--c-brand-soft); }
 .report-table .neg { color: var(--c-over); }
+.nw-wallet { display: grid; gap: var(--s-2); margin-top: var(--s-2); min-width: 0; }
+.nw-wallet h4 { margin: 0; font-size: var(--t-sm); color: var(--c-muted); }
 @media (min-width: 640px) {
   .report-table th, .report-table td { padding: var(--s-2) var(--s-4); }
 }

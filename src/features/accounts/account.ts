@@ -1,4 +1,4 @@
-import { assertMinor, parseMinor, type Currency, type Minor } from '../../domain/finance'
+import { assertMinor, formatMinor, isCreditAccountType, parseMinor, type Currency, type Minor } from '../../domain/finance'
 
 export const ACCOUNT_TYPES = ['cash', 'e_wallet', 'bank', 'credit_card', 'loan'] as const
 export type AccountType = (typeof ACCOUNT_TYPES)[number]
@@ -11,12 +11,14 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   loan: 'Loan',
 }
 
-/** Display groups. Credit Card and Loan only exist as types for now (spec 7), so they are grouped but behave like any account. */
-const CREDIT_TYPES: readonly AccountType[] = ['credit_card', 'loan']
-export const isCreditType = (t: AccountType) => CREDIT_TYPES.includes(t)
+/** Display groups: Cash, E-wallet and Bank are asset accounts; Credit Card and Loan are credit accounts (spec 7, 7.1). */
+export const isCreditType = (t: AccountType) => isCreditAccountType(t)
+/** Credit limit: Credit Card only. Due day: Credit Card and Loan (spec 7.1). */
+export const allowsCreditLimit = (t: AccountType) => t === 'credit_card'
+export const allowsDueDay = (t: AccountType) => t === 'credit_card' || t === 'loan'
 
 export const ACCOUNT_GROUP_LABELS = { cash_bank: 'Cash & bank', credit_loans: 'Credit cards & loans' } as const
-export const CREDIT_GROUP_NOTE = 'Tracked like any other account for now. A negative balance means the account is below zero.'
+export const CREDIT_GROUP_NOTE = 'Shown as what you owe. Record a payment as a transfer into the account: it lowers what you owe and is not spending.'
 
 /**
  * Accounts split into the two display groups, each keeping the order it was given (the server's creation order).
@@ -31,7 +33,7 @@ export function groupAccounts<A extends { type: AccountType }>(accounts: readonl
   return groups.filter((g) => g.accounts.length > 0)
 }
 
-/** "Below zero" is shown for Cash, E-wallet and Bank only. A negative Credit Card or Loan balance is normal for it and gets no badge. */
+/** "Below zero" is shown for Cash, E-wallet and Bank only. A negative Credit Card or Loan balance is what is owed (spec 7.1) and gets no badge. */
 export const isBelowZeroAsset = (a: Pick<Account, 'type' | 'currentBalanceMinor'>) => !isCreditType(a.type) && a.currentBalanceMinor < 0
 
 /**
@@ -67,6 +69,10 @@ export interface Account {
   currentBalanceMinor: Minor
   /** Once true, only name/holder are editable and the account cannot be deleted (DB enforces it too). */
   hasTransactions: boolean
+  /** Credit Card only (spec 7.1). Absent in a snapshot saved before the field existed: treated as no limit. */
+  creditLimitMinor?: Minor | null
+  /** Credit Card and Loan, 1 to 31. Absent in an older snapshot: treated as no due day. */
+  dueDay?: number | null
 }
 
 /** One row of the `account_summaries` RPC (server-side aggregate; domain `accountBalance()` is its reference). */
@@ -80,6 +86,8 @@ export interface AccountSummaryRow {
   opening_balance_minor: number
   current_balance_minor: number
   has_transactions: boolean
+  credit_limit_minor: number | null
+  due_day: number | null
 }
 
 export function accountFromSummary(r: AccountSummaryRow): Account {
@@ -93,6 +101,8 @@ export function accountFromSummary(r: AccountSummaryRow): Account {
     currency: r.currency as Currency,
     currentBalanceMinor: assertMinor(r.current_balance_minor),
     hasTransactions: r.has_transactions,
+    creditLimitMinor: r.credit_limit_minor === null || r.credit_limit_minor === undefined ? null : assertMinor(r.credit_limit_minor),
+    dueDay: r.due_day ?? null,
   }
 }
 
@@ -101,6 +111,10 @@ export interface NewAccountInput {
   type: string
   openingBalance: string
   holder: string
+  /** Credit Card only. Ignored for every other type. */
+  creditLimit?: string
+  /** Credit Card and Loan. Ignored for asset types. */
+  dueDay?: string
 }
 
 export interface NewAccount {
@@ -108,9 +122,11 @@ export interface NewAccount {
   type: AccountType
   openingBalanceMinor: Minor
   holder: string | null
+  creditLimitMinor: Minor | null
+  dueDay: number | null
 }
 
-/** Mirrors the DB CHECKs (name/holder 1-50 after trim; only credit_card/loan may start negative). */
+/** Mirrors the DB CHECKs (name/holder 1-50 after trim; only credit_card/loan may start negative; limit > 0 on a card; due day 1-31 on a card or loan). */
 export function parseNewAccount(i: NewAccountInput): { ok: true; value: NewAccount } | { ok: false; error: string } {
   const name = i.name.trim()
   if (!name) return { ok: false, error: 'Enter an account name.' }
@@ -128,12 +144,38 @@ export function parseNewAccount(i: NewAccountInput): { ok: true; value: NewAccou
   if (openingBalanceMinor < 0 && type !== 'credit_card' && type !== 'loan') {
     return { ok: false, error: 'Only Credit Card and Loan accounts can start with a negative balance.' }
   }
-  return { ok: true, value: { name, type, openingBalanceMinor, holder } }
+  let creditLimitMinor: Minor | null = null
+  const limitText = (i.creditLimit ?? '').trim()
+  if (allowsCreditLimit(type) && limitText) {
+    try {
+      creditLimitMinor = assertMinor(parseMinor(limitText))
+    } catch {
+      return { ok: false, error: 'Enter a valid credit limit, e.g. 50000 or 25000.50.' }
+    }
+    if (creditLimitMinor <= 0) return { ok: false, error: 'The credit limit must be greater than zero.' }
+  }
+  let dueDay: number | null = null
+  const dayText = (i.dueDay ?? '').trim()
+  if (allowsDueDay(type) && dayText) {
+    if (!/^\d{1,2}$/.test(dayText) || Number(dayText) < 1 || Number(dayText) > 31) return { ok: false, error: 'The due day must be a day of the month, 1 to 31.' }
+    dueDay = Number(dayText)
+  }
+  return { ok: true, value: { name, type, openingBalanceMinor, holder, creditLimitMinor, dueDay } }
 }
 
-/** Columns an edit may send: after the first transaction only name/holder (the DB rejects the rest). */
+/**
+ * Columns an edit may send: after the first transaction name/holder plus credit limit and due day (the DB rejects type and
+ * opening balance then). The limit and due day are not part of the history lock (spec 7.1), so they are always sent.
+ */
 export function accountUpdatePatch(a: Pick<Account, 'hasTransactions'>, v: NewAccount) {
+  const credit = { credit_limit_minor: v.creditLimitMinor, due_day: v.dueDay }
   return a.hasTransactions
-    ? { name: v.name, holder: v.holder }
-    : { name: v.name, type: v.type, opening_balance_minor: v.openingBalanceMinor, holder: v.holder }
+    ? { name: v.name, holder: v.holder, ...credit }
+    : { name: v.name, type: v.type, opening_balance_minor: v.openingBalanceMinor, holder: v.holder, ...credit }
 }
+
+/** Form text for the two optional credit fields of an account being edited. */
+export const creditFormValues = (a: Pick<Account, 'creditLimitMinor' | 'dueDay'>) => ({
+  creditLimit: a.creditLimitMinor === null || a.creditLimitMinor === undefined ? '' : formatMinor(a.creditLimitMinor),
+  dueDay: a.dueDay === null || a.dueDay === undefined ? '' : String(a.dueDay),
+})

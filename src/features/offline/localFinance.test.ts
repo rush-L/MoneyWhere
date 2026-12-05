@@ -237,3 +237,28 @@ describe('rollover with pending items (spec 12.1)', () => {
     expect(old.totalBudgeted).toBe(100000)
   })
 })
+
+describe('pending items move Owed, Net Worth and the credit limit status', () => {
+  const visa = { id: 'visa', name: 'Visa', type: 'credit_card', currentBalanceMinor: -70000, creditLimitMinor: 100000, dueDay: 20 } as Account
+  const cash = { id: 'cash', name: 'Cash', type: 'cash', currentBalanceMinor: 200000 } as Account
+  const cardSpend = (amount_minor: number) => expense({ account_id: 'visa', category_id: 'groceries', amount_minor, date: '2026-10-05' })
+  const payment = (amount_minor: number) => expense({ type: 'transfer', account_id: 'cash', destination_account_id: 'visa', category_id: null, amount_minor })
+  const go = (items: OutboxItem[]) => projectDashboard(snap({ accounts: [cash, visa] }), items, 'w1', '2026-10-15')
+
+  it('without pending items the figures are the baseline', () => {
+    expect(go([])).toMatchObject({ totalBalance: 200000, owed: 70000, netWorth: 130000, creditAttention: [{ kind: 'due-soon', label: 'Due in 5 days' }] })
+  })
+  it('a pending card expense raises Owed and lowers Net Worth, and can push the card over its limit', () => {
+    const d = go([item('e', cardSpend(35000))])
+    expect(d).toMatchObject({ totalBalance: 200000, owed: 105000, netWorth: 95000 })
+    expect(d.creditAttention[0]).toMatchObject({ kind: 'over-limit', overBy: 5000 })
+  })
+  it('a pending payment lowers Owed and Total Balance equally and leaves Net Worth alone', () => {
+    const d = go([item('p', payment(30000))])
+    expect(d).toMatchObject({ totalBalance: 170000, owed: 40000, netWorth: 130000 })
+  })
+  it('a paid-off card drops its due-soon entry; BLOCKED items change nothing', () => {
+    expect(go([item('p', payment(70000))]).creditAttention).toEqual([])
+    expect(go([item('p', payment(70000), 'BLOCKED')])).toMatchObject({ owed: 70000, netWorth: 130000 })
+  })
+})

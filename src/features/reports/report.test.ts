@@ -5,11 +5,13 @@ import type { DashboardInputs } from '../dashboard/dashboard'
 import { projectDashboard, projectReportRows } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { expense } from '../offline/testing'
+import { accountBalance, owedDisplay } from '../../domain/finance'
+import type { Account } from '../accounts/account'
 import type { TransactionRow } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
 import {
-  abbreviateMinor, breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection,
-  reportWindow, resolveSelection, windowLabel, type ReportInputs, type ReportWallet,
+  abbreviateMinor, breakdown, buildWalletNetWorth, buildWalletReport,canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection,
+  reportWindow, resolveSelection, windowLabel, type ReportAccount, type ReportInputs, type ReportWallet,
 } from './report'
 
 const OCT = '2026-10-01'
@@ -288,5 +290,148 @@ describe('reconciliation with the Dashboard when budgets carry over (spec 12.1)'
     expect(lacksRollover([])).toBe(false)
     const report = buildWalletReport(W1, projectReportRows({ ...inputs, budgets: old }, [], 'w1'), cats, old, [OCT])
     expect(at(report.months, 0).totalBudgeted).toBe(800000 + 20000)
+  })
+})
+
+describe('Net Worth report (spec 13.1 report 5)', () => {
+  const NOV = '2026-11-01'
+  const accounts: ReportAccount[] = [
+    { id: 'cash', name: 'Cash', type: 'cash', openingBalanceMinor: 500000 },
+    { id: 'bank', name: 'Bank', type: 'bank', openingBalanceMinor: 1000000 },
+    { id: 'visa', name: 'Visa', type: 'credit_card', openingBalanceMinor: -100000 },
+    { id: 'car', name: 'Car loan', type: 'loan', openingBalanceMinor: -2000000 },
+  ]
+  const months = [OCT, NOV]
+  const nw = (rows: TransactionRow[], accts: ReportAccount[] | undefined = accounts, ms = months, w = W1) => buildWalletReport(w, rows, cats, [], ms, accts).netWorth
+  const at2 = (r: ReturnType<typeof nw>, i: number) => at(r!.months, i).totals
+
+  it('counts the opening balances and only transactions dated on or before each month end', () => {
+    const rows = [
+      row('a', { account_id: 'cash', amount_minor: 20000, date: '2026-10-31' }),
+      row('b', { account_id: 'visa', amount_minor: 50000, date: '2026-11-01' }),
+      row('c', { type: 'income', account_id: 'bank', category_id: null, amount_minor: 70000, date: '2026-11-30' }),
+      row('d', { account_id: 'cash', amount_minor: 1, date: '2026-12-01' }),
+    ]
+    const r = nw(rows)
+    expect(at2(r, 0)).toEqual({ totalBalance: 480000 + 1000000, owed: 2100000, netWorth: 1480000 - 2100000 })
+    expect(at2(r, 1)).toEqual({ totalBalance: 480000 + 1070000, owed: 2150000, netWorth: 1550000 - 2150000 })
+  })
+  it('a payment moves Total Balance and Owed but not Net Worth; a card expense is spending that raises Owed', () => {
+    const before = at2(nw([]), 0)
+    const paid = at2(nw([row('p', { type: 'transfer', account_id: 'bank', destination_account_id: 'visa', category_id: null, amount_minor: 60000 })]), 0)
+    expect(paid.totalBalance).toBe(before.totalBalance - 60000)
+    expect(paid.owed).toBe(before.owed - 60000)
+    expect(paid.netWorth).toBe(before.netWorth)
+    const spent = at2(nw([row('x', { account_id: 'visa', amount_minor: 25000 })]), 0)
+    expect(spent).toEqual({ totalBalance: before.totalBalance, owed: before.owed + 25000, netWorth: before.netWorth - 25000 })
+    // borrowing cash from a loan: Total Balance up, Owed up, Net Worth unchanged
+    const borrowed = at2(nw([row('l', { type: 'transfer', account_id: 'car', destination_account_id: 'cash', category_id: null, amount_minor: 100000 })]), 0)
+    expect(borrowed).toEqual({ totalBalance: before.totalBalance + 100000, owed: before.owed + 100000, netWorth: before.netWorth })
+  })
+  it('an overpaid card gives a negative Owed, shown as In credit', () => {
+    const r = nw([row('p', { type: 'transfer', account_id: 'bank', destination_account_id: 'visa', category_id: null, amount_minor: 300000 })], [accounts[1]!, accounts[2]!])
+    expect(at2(r, 0).owed).toBe(-200000)
+    expect(owedDisplay(at2(r, 0).owed)).toEqual({ state: 'in_credit', amount: 200000 })
+  })
+  it('the current month is today\'s balance, like the Dashboard, so a transaction dated after month end still counts', () => {
+    const rows = [row('f', { account_id: 'cash', amount_minor: 1500, date: '2027-01-15' })]
+    const r = buildWalletNetWorth(accounts, rows, [NOV, '2026-12-01'], new Date(2026, 11, 5))
+    expect(at(r.months, 0).totals.totalBalance).toBe(1500000)
+    expect(at(r.months, 1).totals.totalBalance).toBe(1500000 - 1500)
+  })
+  it('lists each account\'s month-end balance, and an account counts with its opening balance in every month', () => {
+    const r = nw([row('a', { account_id: 'cash', amount_minor: 20000, date: '2026-11-10' })])
+    expect(at(r!.months, 0).accounts.map((a) => [a.id, a.balanceMinor])).toEqual([['cash', 500000], ['bank', 1000000], ['visa', -100000], ['car', -2000000]])
+    expect(at(r!.months, 1).accounts[0]!.balanceMinor).toBe(480000)
+  })
+  it('several wallets sum; shared wallets count in full', () => {
+    const a = buildWalletReport(W1, [], cats, [], months, accounts)
+    const b = buildWalletReport(W2, [row('x', { account_id: 'w2cash', amount_minor: 1000 })], cats, [], months, [{ id: 'w2cash', name: 'Cash', type: 'cash', openingBalanceMinor: 5000 }])
+    const c = combineReports([a, b])
+    if (c.kind !== 'ok') throw new Error('expected ok')
+    expect(at(c.netWorth.months, 0)).toMatchObject({ totalBalance: 1500000 + 4000, owed: 2100000, netWorth: 1500000 + 4000 - 2100000 })
+    expect(c.netWorth.wallets.map((w) => w.walletName)).toEqual(['Personal', 'Family'])
+    expect(c.netWorth).toMatchObject({ omitted: [], hasAccounts: true, hasCredit: true })
+  })
+  it('without a credit account Net Worth equals Total Balance and hasCredit is false', () => {
+    const c = combineReports([buildWalletReport(W1, [], cats, [], months, [accounts[0]!, accounts[1]!])])
+    if (c.kind !== 'ok') throw new Error('expected ok')
+    expect(c.netWorth.hasCredit).toBe(false)
+    expect(at(c.netWorth.months, 1)).toMatchObject({ totalBalance: 1500000, owed: 0, netWorth: 1500000 })
+  })
+  it('a snapshot from before the report (no accounts, or rows without an account) is named and left out, never counted as zero; the other reports still work', () => {
+    const oldRows = [{ id: 'o1', type: 'expense' as const, amount_minor: 10000, category_id: 'food', date: '2026-10-05' }]
+    const old = buildWalletReport(W2, oldRows, cats, [bud('food', 50000, OCT, 'w2')], months) // no accounts at all
+    const noAccountOnRows = buildWalletReport(W2, oldRows, cats, [], months, accounts) // accounts but old rows
+    expect(old.netWorth).toBeNull()
+    expect(noAccountOnRows.netWorth).toBeNull()
+    const fresh = buildWalletReport(W1, [], cats, [], months, accounts)
+    const c = combineReports([fresh, old])
+    if (c.kind !== 'ok') throw new Error('expected ok')
+    expect(c.netWorth.omitted).toEqual(['Family'])
+    expect(c.netWorth.wallets.map((w) => w.walletId)).toEqual(['w1'])
+    expect(at(c.netWorth.months, 0).totalBalance).toBe(1500000) // Family is not in it, not even as 0
+    // spending, income and budgets from the old snapshot are intact
+    expect(at(c.months, 0)).toMatchObject({ spent: 10000, totalBudgeted: 50000 })
+    // only old wallets: no accounts at all
+    const onlyOld = combineReports([old])
+    if (onlyOld.kind !== 'ok') throw new Error('expected ok')
+    expect(onlyOld.netWorth).toMatchObject({ omitted: ['Family'], hasAccounts: false, wallets: [] })
+  })
+  it('an empty accounts list is real data (no accounts yet), not an old snapshot', () => {
+    expect(nw([], [])).not.toBeNull()
+  })
+  it('overflow is guarded', () => {
+    const big: ReportAccount[] = [{ id: 'a', name: 'A', type: 'cash', openingBalanceMinor: Number.MAX_SAFE_INTEGER }, { id: 'b', name: 'B', type: 'cash', openingBalanceMinor: 1 }]
+    expect(() => nw([], big)).toThrow(RangeError)
+  })
+})
+
+describe('Net Worth reconciles with the Dashboard for one wallet in the current month, with pending outbox items', () => {
+  const accounts: ReportAccount[] = [
+    { id: 'cash', name: 'Cash', type: 'cash', openingBalanceMinor: 500000 },
+    { id: 'bank', name: 'Bank', type: 'bank', openingBalanceMinor: 1000000 },
+    { id: 'visa', name: 'Visa', type: 'credit_card', openingBalanceMinor: -100000 },
+    { id: 'car', name: 'Car loan', type: 'loan', openingBalanceMinor: -2000000 },
+  ]
+  const server: TransactionRow[] = [
+    row('s1', { account_id: 'cash', amount_minor: 20000 }),
+    row('s2', { type: 'income', account_id: 'cash', category_id: null, amount_minor: 300000, date: '2026-10-06' }),
+    row('s3', { account_id: 'visa', amount_minor: 150000, date: '2026-10-07' }),
+    row('s4', { type: 'transfer', account_id: 'bank', destination_account_id: 'visa', category_id: null, amount_minor: 400000, date: '2026-10-09' }),
+    row('s5', { account_id: 'visa', amount_minor: 5000 }), // updated below
+    row('s6', { account_id: 'cash', amount_minor: 7000 }), // deleted below
+    row('s7', { account_id: 'cash', amount_minor: 1000, date: '2026-09-12' }), // an earlier month
+    row('s8', { account_id: 'cash', amount_minor: 3000 }), // also in the outbox; the server already has it
+  ]
+  const items: OutboxItem[] = [
+    item('e1', { payload: expense({ account_id: 'visa', amount_minor: 25000 }) }),
+    item('p1', { payload: expense({ type: 'transfer', category_id: null, account_id: 'cash', destination_account_id: 'car', amount_minor: 60000 }) }),
+    item('s5', { op: 'UPDATE', expected_version: 1, base: server[4], payload: expense({ account_id: 'visa', amount_minor: 8000 }), status: 'FAILED' }),
+    item('s6', { op: 'DELETE', expected_version: 1, base: server[5], payload: null, status: 'SYNCING' }),
+    item('b1', { payload: expense({ account_id: 'cash', amount_minor: 99999 }), status: 'BLOCKED' }),
+    item('c1', { payload: expense({ account_id: 'visa', amount_minor: 88888 }), status: 'CONFLICT' }),
+    item('s8', { payload: expense({ account_id: 'cash', amount_minor: 3000 }) }),
+    item('o1', { wallet_id: 'w2', payload: expense({ account_id: 'cash', amount_minor: 555 }) }),
+  ]
+  const confirmed = ['s8']
+  // What the service stores: the allowlisted rows only.
+  const stored = server.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id }))
+  const inputs: ReportInputs = { transactions: stored, categories: cats, budgets: [], accounts, confirmed }
+
+  it('Total Balance, Owed and Net Worth equal the Dashboard\'s', () => {
+    const months = reportWindow(OCT)
+    const report = buildWalletReport(W1, projectReportRows(inputs, items, 'w1'), cats, [], months, inputs.accounts)
+    const dashAccounts = accounts.map((a): Account => ({
+      id: a.id, name: a.name, type: a.type as Account['type'], walletId: 'w1', holder: null, currency: 'PHP', hasTransactions: true,
+      openingBalanceMinor: a.openingBalanceMinor, currentBalanceMinor: accountBalance(a.id, a.openingBalanceMinor, server),
+    }))
+    const d = projectDashboard({ month: OCT, accounts: dashAccounts, budgets: [], spend: [], categories: cats, confirmed }, items, 'w1', '2026-10-20')
+    const m = at(report.netWorth!.months, months.indexOf(OCT))
+    expect(m.totals).toEqual({ totalBalance: d.totalBalance, owed: d.owed, netWorth: d.netWorth })
+    // and by hand: pending create, payment, update and delete applied; BLOCKED, CONFLICT and another wallet's item ignored; s8 once
+    expect(m.totals.totalBalance).toBe(500000 - 20000 + 300000 - 3000 + 1000000 - 400000 - 60000 - 1000)
+    expect(m.totals.owed).toBe(-(-100000 - 150000 + 400000 - 8000 - 25000) + 2000000 - 60000)
+    expect(m.totals.netWorth).toBe(m.totals.totalBalance - m.totals.owed)
   })
 })

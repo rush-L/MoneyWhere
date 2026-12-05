@@ -12,6 +12,7 @@ import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
 import { createDashboardServiceFor } from './dashboardService'
+import { owedDisplay } from '../../domain/finance'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Field } from '../../ui/Field'
@@ -121,6 +122,7 @@ function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Walle
   if (!data) return <State kind="loading">Loading your summary…</State>
 
   const over = data.totalRemaining < 0
+  const owed = owedDisplay(data.owed)
   const alerts = attentionAlerts(data, items, wallet.id)
   return (
     <>
@@ -133,9 +135,17 @@ function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Walle
         </SummaryCard>
         <SummaryCard label="Monthly Income" note="This month, transfers excluded"><Money minor={data.monthlyIncome} /></SummaryCard>
         <SummaryCard label="Total Spent" note={<>Budgeted Spent: <Money minor={data.budgetedSpent} /></>}><Money minor={data.totalSpent} /></SummaryCard>
-        <SummaryCard label="Total Balance" note={data.accountCount === 0 ? 'No accounts yet. Add an account to start tracking your money.' : `${data.accountCount} account${data.accountCount === 1 ? '' : 's'}`}>
+        <SummaryCard label="Total Balance" note={data.accountCount === 0 ? 'No accounts yet. Add an account to start tracking your money.' : data.hasCredit ? 'Cash, e-wallet and bank accounts' : `${data.accountCount} account${data.accountCount === 1 ? '' : 's'}`}>
           {data.accountCount === 0 ? '—' : <Money minor={data.totalBalance} />}
         </SummaryCard>
+        {data.hasCredit && (
+          <>
+            <SummaryCard label="Owed" note="Credit cards and loans">
+              {owed.state === 'in_credit' ? <>In credit <Money minor={owed.amount} /></> : <Money minor={owed.amount} />}
+            </SummaryCard>
+            <SummaryCard label="Net Worth" tone={data.netWorth < 0 ? 'over' : undefined} note="Total Balance minus Owed"><Money minor={data.netWorth} /></SummaryCard>
+          </>
+        )}
       </div>
       <UpcomingDueCard wallet={wallet} userId={userId} onConfirm={onConfirm} />
       <div className={`dash-cols${alerts.length ? '' : ' solo'}`}>
@@ -162,6 +172,13 @@ function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Walle
                     {a.kind === 'pending' && <span>↻ {a.count} transaction change{a.count === 1 ? '' : 's'} waiting to sync. Not saved to the server yet.</span>}
                     {a.kind === 'overspent' && a.lines.map((l) => (
                       <span key={l.categoryId} role="alert" className="error">⚠ {l.name}: {l.remaining === 0 && l.percentUsed !== null ? 'budget fully used' : <>over budget by <Money minor={-l.remaining} /></>}</span>
+                    ))}
+                    {a.kind === 'credit' && a.items.map((c) => (
+                      <span key={`${c.kind}:${c.accountId}`} role={c.kind === 'over-limit' ? 'alert' : undefined} className={c.kind === 'over-limit' ? 'error' : undefined}>
+                        {c.kind === 'over-limit'
+                          ? <>⚠ {c.name}: {c.overBy === 0 ? 'credit limit fully used' : <>over its credit limit by <Money minor={c.overBy} /></>}</>
+                          : <>↻ {c.name}: <Money minor={c.owed} /> owed. {c.label}.</>}
+                      </span>
                     ))}
                     {a.kind === 'no-budgets' && <><span>No budgets set for this month.</span><Button variant="secondary" onClick={onBudgets}>Go to Budgets</Button></>}
                   </li>

@@ -97,7 +97,7 @@ export const projectAccounts = (s: { accounts: readonly Account[]; confirmed: re
   localBalances(s.accounts, s.confirmed.map((id) => ({ id })), items, walletId)
 
 /** Dashboard numbers from the same pending-aware balances and spending the other pages use (no second formula). */
-export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[], walletId: string): DashboardData =>
+export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[], walletId: string, today?: string): DashboardData =>
   buildDashboard({
     ...s,
     accounts: projectAccounts(s, items, walletId),
@@ -105,7 +105,7 @@ export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[
     // the chain months' rows (rollover) join the same list: a pending edit of an earlier expense then moves the carry too
     spend: localSpend([...s.spend, ...(s.income ?? []), ...(s.carry?.spend ?? [])], s.confirmed.map((id) => ({ id })), items, walletId),
     income: [], // already merged into spend above; avoids counting it twice
-  })
+  }, today)
 
 export const reportsKey = (userId: string, walletId: string) => `${userId}:reports:${walletId}`
 

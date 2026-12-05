@@ -84,9 +84,17 @@ describe('data shape (exact keys)', () => {
   it('accounts carry a derived balance and integer minor units', () => {
     expect(w.accounts[0]).toEqual({
       id: 'a1', name: 'Cash', type: 'cash', holder: 'Me', currency: 'PHP', opening_balance_minor: 1000,
+      credit_limit_minor: null, due_day: null,
       balance: { amount_minor: 5000, currency: 'PHP', derived: true },
     })
     expect(w.accounts[1]!.holder).toBeNull()
+  })
+  it('accounts carry the credit limit and due day (null when absent, also for a snapshot saved before they existed)', () => {
+    const card = account({ id: 'c1', name: 'Visa', type: 'credit_card', creditLimitMinor: 5000000, dueDay: 15, currentBalanceMinor: -1200 })
+    const doc = buildExport({ ...input, wallets: [{ ...input.wallets[0]!, accounts: [card, account({ id: 'c2', type: 'loan', dueDay: 31 })] }] })
+    expect(doc.wallets[0]!.accounts[0]).toMatchObject({ credit_limit_minor: 5000000, due_day: 15, balance: { amount_minor: -1200 } })
+    expect(doc.wallets[0]!.accounts[1]).toMatchObject({ credit_limit_minor: null, due_day: 31 })
+    expect(doc.schema_version).toBe(1)
   })
   it('categories carry their kind (expense by default for a kind-less snapshot)', () => {
     expect(w.categories.map((c) => c.kind)).toEqual(['expense', 'expense'])

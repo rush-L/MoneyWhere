@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { accountFromSummary, accountLock, accountUpdatePatch, ACCOUNT_TYPES, canManageAccounts, groupAccounts, lockNote, isBelowZeroAsset, parseNewAccount, type AccountType } from './account'
+import { accountFromSummary, accountLock, accountUpdatePatch, ACCOUNT_TYPES, canManageAccounts, creditFormValues, groupAccounts, lockNote, isBelowZeroAsset, parseNewAccount, type AccountType } from './account'
 
 const ok = { name: ' GCash ', type: 'e_wallet', openingBalance: '10000', holder: ' Russel ' }
 
 describe('parseNewAccount', () => {
   it('trims, converts to minor units, normalizes empty holder to null', () => {
-    expect(parseNewAccount(ok)).toEqual({ ok: true, value: { name: 'GCash', type: 'e_wallet', openingBalanceMinor: 1000000, holder: 'Russel' } })
+    expect(parseNewAccount(ok)).toEqual({ ok: true, value: { name: 'GCash', type: 'e_wallet', openingBalanceMinor: 1000000, holder: 'Russel', creditLimitMinor: null, dueDay: null } })
     expect(parseNewAccount({ ...ok, holder: '  ', openingBalance: '' })).toMatchObject({ ok: true, value: { holder: null, openingBalanceMinor: 0 } })
   })
   it('rejects bad name, type, amount, long holder', () => {
@@ -22,23 +22,69 @@ describe('parseNewAccount', () => {
   })
 })
 
+describe('parseNewAccount: credit limit and due day', () => {
+  const card = { name: 'Visa', type: 'credit_card', openingBalance: '', holder: '' }
+  it('a card takes a limit and a due day', () => {
+    expect(parseNewAccount({ ...card, creditLimit: ' 50000 ', dueDay: '15' })).toMatchObject({ ok: true, value: { creditLimitMinor: 5000000, dueDay: 15 } })
+    expect(parseNewAccount({ ...card, creditLimit: '250.50', dueDay: '31' })).toMatchObject({ ok: true, value: { creditLimitMinor: 25050, dueDay: 31 } })
+  })
+  it('both are optional', () => {
+    expect(parseNewAccount({ ...card, creditLimit: '', dueDay: '' })).toMatchObject({ ok: true, value: { creditLimitMinor: null, dueDay: null } })
+    expect(parseNewAccount(card)).toMatchObject({ ok: true, value: { creditLimitMinor: null, dueDay: null } })
+  })
+  it('a loan takes a due day but never a limit', () => {
+    expect(parseNewAccount({ ...card, type: 'loan', creditLimit: '5000', dueDay: '5' })).toMatchObject({ ok: true, value: { creditLimitMinor: null, dueDay: 5 } })
+  })
+  it('asset types never keep either, even if the form still holds text', () => {
+    for (const type of ['cash', 'e_wallet', 'bank']) {
+      expect(parseNewAccount({ ...card, type, creditLimit: '5000', dueDay: '5' })).toMatchObject({ ok: true, value: { creditLimitMinor: null, dueDay: null } })
+    }
+  })
+  it('rejects a limit of zero or less, bad text, and a due day outside 1 to 31', () => {
+    for (const creditLimit of ['0', '-1', 'abc', '1.234', '0.00']) expect(parseNewAccount({ ...card, creditLimit }).ok).toBe(false)
+    for (const dueDay of ['0', '32', '-1', '1.5', 'x', '100']) expect(parseNewAccount({ ...card, dueDay }).ok).toBe(false)
+    expect(parseNewAccount({ ...card, dueDay: '1' }).ok).toBe(true)
+  })
+  it('refuses a limit beyond the safe-integer range', () => {
+    expect(parseNewAccount({ ...card, creditLimit: '90071992547409.92' }).ok).toBe(false)
+  })
+})
+
+describe('creditFormValues', () => {
+  it('formats for the form; empty when unset or missing in an old snapshot', () => {
+    expect(creditFormValues({ creditLimitMinor: 5000000, dueDay: 7 })).toEqual({ creditLimit: '50000.00', dueDay: '7' })
+    expect(creditFormValues({ creditLimitMinor: null, dueDay: null })).toEqual({ creditLimit: '', dueDay: '' })
+    expect(creditFormValues({})).toEqual({ creditLimit: '', dueDay: '' })
+  })
+})
+
 describe('accountFromSummary', () => {
   it('maps the server aggregate row; balances are taken as given', () => {
     const a = accountFromSummary({
       account_id: 'a', wallet_id: 'w', account_name: 'Cash', account_type: 'cash', holder: null, currency: 'PHP',
-      opening_balance_minor: 12345, current_balance_minor: 20000, has_transactions: true,
+      opening_balance_minor: 12345, current_balance_minor: 20000, has_transactions: true, credit_limit_minor: null, due_day: null,
     })
-    expect(a).toEqual({ id: 'a', walletId: 'w', name: 'Cash', type: 'cash', holder: null, currency: 'PHP', openingBalanceMinor: 12345, currentBalanceMinor: 20000, hasTransactions: true })
+    expect(a).toEqual({ id: 'a', walletId: 'w', name: 'Cash', type: 'cash', holder: null, currency: 'PHP', openingBalanceMinor: 12345, currentBalanceMinor: 20000, hasTransactions: true, creditLimitMinor: null, dueDay: null })
+    const c = accountFromSummary({
+      account_id: 'c', wallet_id: 'w', account_name: 'Visa', account_type: 'credit_card', holder: null, currency: 'PHP',
+      opening_balance_minor: 0, current_balance_minor: -5000, has_transactions: false, credit_limit_minor: 9000000, due_day: 12,
+    })
+    expect(c).toMatchObject({ currentBalanceMinor: -5000, creditLimitMinor: 9000000, dueDay: 12 })
   })
 })
 
 describe('accountUpdatePatch', () => {
-  const v = { name: 'N', type: 'bank' as const, openingBalanceMinor: 5, holder: null }
+  const v = { name: 'N', type: 'bank' as const, openingBalanceMinor: 5, holder: null, creditLimitMinor: null, dueDay: null }
   it('sends every editable column before transactions', () => {
-    expect(accountUpdatePatch({ hasTransactions: false }, v)).toEqual({ name: 'N', type: 'bank', opening_balance_minor: 5, holder: null })
+    expect(accountUpdatePatch({ hasTransactions: false }, v)).toEqual({ name: 'N', type: 'bank', opening_balance_minor: 5, holder: null, credit_limit_minor: null, due_day: null })
   })
-  it('sends only name and holder once transactions exist', () => {
-    expect(accountUpdatePatch({ hasTransactions: true }, v)).toEqual({ name: 'N', holder: null })
+  it('sends no type or opening balance once transactions exist', () => {
+    expect(accountUpdatePatch({ hasTransactions: true }, v)).toEqual({ name: 'N', holder: null, credit_limit_minor: null, due_day: null })
+  })
+  it('credit limit and due day are editable after transactions exist (not part of the history lock)', () => {
+    const card = { ...v, type: 'credit_card' as const, creditLimitMinor: 7500000, dueDay: 20 }
+    expect(accountUpdatePatch({ hasTransactions: true }, card)).toEqual({ name: 'N', holder: null, credit_limit_minor: 7500000, due_day: 20 })
+    expect(accountUpdatePatch({ hasTransactions: false }, card)).toMatchObject({ type: 'credit_card', credit_limit_minor: 7500000, due_day: 20 })
   })
 })
 
@@ -105,10 +151,10 @@ describe('accountLock (server transactions plus pending ones)', () => {
   it('server and pending together is not "pending only"', () => {
     expect(accountLock(acc('a', 'cash', 0, true), new Set(['a']))).toEqual({ locked: true, pendingOnly: false, canDelete: false })
   })
-  it('a locked account still sends only name and holder (the existing payload)', () => {
-    const v = { name: 'N', type: 'bank' as const, openingBalanceMinor: 5, holder: null }
+  it('a locked account still sends no type or opening balance', () => {
+    const v = { name: 'N', type: 'bank' as const, openingBalanceMinor: 5, holder: null, creditLimitMinor: null, dueDay: null }
     const locked = accountLock(acc('a', 'cash'), new Set(['a'])).locked
-    expect(accountUpdatePatch({ hasTransactions: locked }, v)).toEqual({ name: 'N', holder: null })
+    expect(accountUpdatePatch({ hasTransactions: locked }, v)).toEqual({ name: 'N', holder: null, credit_limit_minor: null, due_day: null })
   })
 })
 

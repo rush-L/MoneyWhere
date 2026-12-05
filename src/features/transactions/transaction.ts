@@ -137,3 +137,10 @@ export const resolvePayer = (keepFormer: boolean, selected: string, userId: stri
 
 /** UX only; RLS enforces it. Owner manages all, a member only their own. */
 export const canManage = (isOwner: boolean, t: Pick<TransactionRow, 'created_by'>, userId: string) => isOwner || t.created_by === userId
+
+/**
+ * A transfer whose destination is a credit account (Credit Card or Loan) is shown as a Payment (spec 7.1). Display only:
+ * it is still a transfer in every rule and figure. `creditAccountIds` are this wallet's credit account ids.
+ */
+export const isPayment = (t: Pick<TransactionRow, 'type' | 'destination_account_id'>, creditAccountIds: ReadonlySet<string>): boolean =>
+  t.type === 'transfer' && !!t.destination_account_id && creditAccountIds.has(t.destination_account_id)

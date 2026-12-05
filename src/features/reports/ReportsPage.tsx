@@ -8,6 +8,8 @@ import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
 import { Section } from '../../ui/Section'
 import { State } from '../../ui/State'
+import { CreditAmount } from '../accounts/AccountCard'
+import { ACCOUNT_TYPE_LABELS, isCreditType, type AccountType } from '../accounts/account'
 import { currentMonth, monthLabel, shiftMonth } from '../budgets/budget'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
@@ -43,7 +45,7 @@ const remember = (userId: string, ids: string[]) => {
 }
 
 // Fixed pairs of series colours (tokens in index.css): income/spent, budgeted/budgeted spent, then the category ramp.
-const COLOR = { income: 'var(--c-chart-1)', spent: 'var(--c-chart-2)', budgeted: 'var(--c-chart-6)' }
+const COLOR = { income: 'var(--c-chart-1)', spent: 'var(--c-chart-2)', budgeted: 'var(--c-chart-6)', balance: 'var(--c-chart-1)', owed: 'var(--c-chart-2)', netWorth: 'var(--c-chart-3)' }
 const RAMP = [1, 2, 3, 4, 5].map((n) => `var(--c-chart-${n})`)
 const categoryBars = (cols: { dataKey: string; label: string }[]): ChartBar[] => cols.map((c, i) => ({ ...c, color: c.dataKey === 'other' ? 'var(--c-chart-6)' : (RAMP[i] ?? 'var(--c-chart-6)') }))
 
@@ -153,7 +155,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       combineReports(
         selected.flatMap((w) => {
           const l = loaded[w.id]
-          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months)] : []
+          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts)] : []
         }),
       ),
     [selected, loaded, items, months],
@@ -180,6 +182,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const stale = selected.some((w) => loaded[w.id]?.stale)
   const checking = selected.some((w) => loaded[w.id]?.checking)
   const noCarryNames = selected.filter((w) => loaded[w.id] && lacksRollover(loaded[w.id]!.data.budgets)).map((w) => w.name) // saved before rollover: carry unknown, never shown as zero
+  const noNetWorthNames = combined.kind === 'ok' ? combined.netWorth.omitted : [] // saved before Net Worth existed: named and left out of that report, never counted as zero
   const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
   const check = (w: Wallet) => (
     <li key={w.id}>
@@ -227,6 +230,8 @@ export function ReportsPage({ userId }: { userId: string }) {
       {loadingNames.length > 0 && <p role="status" aria-busy="true" className="note info">Loading {loadingNames.join(', ')}…</p>}
       {noCarryNames.length > 0 && <p role="status" className="note">Carry-over isn&apos;t available for {noCarryNames.join(', ')}: its saved data predates the setting, so budget limits show amounts only. Connect to the internet to refresh it.</p>}
 
+      {noNetWorthNames.length > 0 && <p role="status" className="note">Net Worth leaves out {noNetWorthNames.join(', ')}: its saved data predates this report, so it isn&apos;t counted as zero. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
+
       {selected.length === 0 ? (
         <State kind="empty">Choose at least one wallet above to see reports.</State>
       ) : combined.kind === 'mixed-currency' ? (
@@ -273,6 +278,8 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
         <State kind="empty">No income or spending in these six months. Try an earlier period.</State>
       )}
 
+      <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+
       <div className="card">
         <Section title="Budget performance">
           {r.hasBudgets ? (
@@ -314,6 +321,62 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
         </Section>
       </div>
     </>
+  )
+}
+
+/** Report 5 (spec 13.1): month-end Total Balance, Owed and Net Worth, and each account's month-end balance for the detail month. */
+function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+  const nw = r.netWorth
+  const rows = useMemo(() => nw.months.map((m) => ({ month: m.month, name: shortMonth(m.month), balance: m.totalBalance, owed: m.owed, netWorth: m.netWorth })), [nw.months])
+  const bars = useMemo(() => (nw.hasCredit
+    ? [{ dataKey: 'balance', label: 'Total Balance', color: COLOR.balance }, { dataKey: 'owed', label: 'Owed', color: COLOR.owed }, { dataKey: 'netWorth', label: 'Net Worth', color: COLOR.netWorth }]
+    : [{ dataKey: 'netWorth', label: 'Net Worth', color: COLOR.netWorth }]), [nw.hasCredit])
+  return (
+    <div className="card">
+      <Section title="Net Worth">
+        {!nw.hasAccounts ? (
+          <p className="muted">{nw.omitted.length > 0 && nw.wallets.length === 0 ? 'No Net Worth to show until the saved data can be refreshed.' : 'No accounts in the selected wallets.'}</p>
+        ) : (
+          <>
+            <Chart rows={rows} bars={bars} selectedMonth={detail} onSelectMonth={onDetail} />
+            <Table label="Net Worth by month-end" head={nw.hasCredit ? ['Month end', 'Total Balance', 'Owed', 'Net Worth'] : ['Month end', 'Total Balance', 'Net Worth']}>
+              {nw.months.map((m) => (
+                <tr key={m.month} className={m.month === detail ? 'is-detail' : undefined}>
+                  <th scope="row">{monthLabel(m.month)}</th>
+                  <td className={m.totalBalance < 0 ? 'neg' : undefined}><Money minor={m.totalBalance} /></td>
+                  {nw.hasCredit && <td>{m.owed < 0 ? <CreditAmount balance={-m.owed} /> : <Money minor={m.owed} />}</td>}
+                  <td className={m.netWorth < 0 ? 'neg' : undefined}><Money minor={m.netWorth} /></td>
+                </tr>
+              ))}
+            </Table>
+            <h3>Accounts at the end of {monthLabel(detail)}</h3>
+            {nw.wallets.map((w) => {
+              const list = w.byMonth[detailIndex] ?? []
+              return (
+                <div key={w.walletId} className="nw-wallet">
+                  {r.multiWallet && <h4>{w.walletName}</h4>}
+                  {list.length === 0 ? (
+                    <p className="muted">No accounts</p>
+                  ) : (
+                    <Table label={`Account balances at the end of ${monthLabel(detail)}${r.multiWallet ? `, ${w.walletName}` : ''}`} head={['Account', 'Balance']}>
+                      {list.map((a) => (
+                        <tr key={a.id}>
+                          <th scope="row">{a.name} <span className="muted">· {ACCOUNT_TYPE_LABELS[a.type as AccountType] ?? a.type}</span></th>
+                          <td className={!isCreditType(a.type as AccountType) && a.balanceMinor < 0 ? 'neg' : undefined}>
+                            {isCreditType(a.type as AccountType) ? <CreditAmount balance={a.balanceMinor} /> : <Money minor={a.balanceMinor} />}
+                          </td>
+                        </tr>
+                      ))}
+                    </Table>
+                  )}
+                </div>
+              )
+            })}
+            <p className="muted report-hint">An account counts with its opening balance in every month, including months before it was created, because the opening balance has no date. Shared wallets count in full, not as your share.</p>
+          </>
+        )}
+      </Section>
+    </div>
   )
 }
 

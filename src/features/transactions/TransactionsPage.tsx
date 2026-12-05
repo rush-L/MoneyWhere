@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { formatMinor, formatPeso } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
-import type { Account } from '../accounts/account'
+import { isCreditType, type Account } from '../accounts/account'
 import { createAccountService } from '../accounts/accountService'
 import { groupCategories, incomeCategories, type Category } from '../categories/category'
 import { createCategoryService } from '../categories/categoryService'
@@ -13,7 +13,7 @@ import { confirmPayer, recurringMarker, withLink, type ConfirmPrefill } from '..
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { isArchived, type Wallet } from '../wallets/wallet'
-import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, resolvePayer, todayLocal, type TransactionRow } from './transaction'
+import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, isPayment, resolvePayer, todayLocal, type TransactionRow } from './transaction'
 import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
 import { defaultStorage, readLastAccount, writeLastAccount } from './lastUsed'
@@ -336,13 +336,15 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const syncEditable = (t: LocalTransaction) => !!t.sync && describeSync(t.sync, (items.find((i) => i.id === t.id)?.attempt_count ?? 0) > 0).editable
   const paidBy = (t: TransactionRow) => participantLabel(t.paid_by_user_id, userId, labels)
 
-  const typeLabel = (t: TransactionRow) => (t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
+  // A transfer into a credit account reads as a Payment; it stays a transfer in every other respect (filters, figures, form).
+  const creditIds = useMemo(() => new Set(accounts.filter((a) => isCreditType(a.type)).map((a) => a.id)), [accounts])
+  const typeLabel = (t: TransactionRow) => (isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
   const typeSign = (t: TransactionRow) => (t.type === 'transfer' ? '↔' : t.type === 'income' ? '+' : '−')
   const typeTone = (t: TransactionRow) => (t.type === 'transfer' ? 'info' : t.type === 'income' ? 'good' : 'neutral')
   const typeIcon = (t: TransactionRow) => (t.type === 'transfer' ? '⇄' : t.type === 'income' ? '↓' : '↑')
   // Row text only rearranges what the row already showed: the note leads when there is one, else the category (or the transfer route).
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
-  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? route(t) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
+  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t)) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   const rowMeta = (t: TransactionRow) =>
     t.type === 'transfer'
       ? t.note?.trim() ? route(t) : null

@@ -37,7 +37,7 @@ The core philosophy is:
 
 # 2. Product Model
 
-The application uses four financial concepts. **Actual Balance** and **Budgeted** are implemented. **Reserved** and **Available** are **Deferred** (section 25): until Reserved Funds exist, the dashboard shows *Total Balance* (the sum of actual balances) and never an "Available" figure.
+The application uses four financial concepts. **Actual Balance** and **Budgeted** are implemented. **Reserved** and **Available** are **Deferred** (section 25): until Reserved Funds exist, the dashboard shows *Total Balance* (the sum of the asset accounts' actual balances), *Owed* and *Net Worth* (section 8.1), and never an "Available" figure.
 
 ## Actual Balance
 
@@ -278,7 +278,7 @@ Supported account types:
 - Credit Card
 - Loan
 
-Credit Card and Loan exist as account types only. **Special credit-card/loan semantics are Deferred** (section 25): they behave like any other account for balance purposes.
+Cash, E-wallet and Bank are **asset** accounts. Credit Card and Loan are **credit** accounts, with the display and optional details in section 7.1. Every account uses the same balance formula (section 8).
 
 Each account should support:
 
@@ -306,6 +306,41 @@ Holder: Trisha
 
 This prevents confusion when multiple members use the same account type.
 
+## 7.1 Credit cards and loans
+
+**Display.** A credit account shows its balance as what is owed, never as a minus amount:
+
+- a negative balance shows as *Owed ₱12,000*
+- a zero balance shows as *Paid off*
+- a positive balance (overpaid) shows as *In credit ₱500*
+
+**Optional details** (owner-managed, like every other account field; section 6.1):
+
+```text
+Credit limit      Credit Card only; greater than zero; integer minor units
+Due day           Credit Card and Loan; day of the month, 1 to 31
+```
+
+- Both are optional, and both can be changed at any time, even after the account has transactions. They are not part of the history lock that protects type and opening balance (section 8).
+- An asset account never has them. If a credit account's type is changed to an asset type (only possible before it has transactions), they are cleared. The database enforces both rules.
+
+**Credit limit.** When a card has a limit:
+
+- **Used** = Owed for that card, or 0 when it is paid off or in credit.
+- **Available credit** = limit − Used. It is negative when the card is over its limit.
+- **Status** uses the budget thresholds (section 12): below 80% *Normal*, 80% to below 100% *Warning*, 100% or more *Over limit*. Exactly 100% is Over limit.
+
+**Due day.**
+
+- The next due date is the due day in the current month if that date is today or later. Otherwise it is the due day in the next month. Day 29-31 falls on the month's last day, as for recurring rules (section 9.3). "Today" is the device's local date.
+- The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. The app does not track statements, so it never claims a payment is late or paid.
+
+**Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days. Reminders by push or email stay deferred (section 16).
+
+**Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10).
+
+**Not in this slice:** interest, minimum payments, statement cycles, installments and loan schedules (all in `02-ROADMAP.md`).
+
 ---
 
 # 8. Account Balance
@@ -329,6 +364,27 @@ Transfers Out
 ```
 
 Transfers must not be treated as spending.
+
+**Sign convention for credit accounts.** The formula is the same for every account type, and balances are signed. For a Credit Card or Loan, a **negative balance is the amount owed**:
+
+- Spending on a card is an expense from it, which makes its balance more negative.
+- A **payment** is a transfer into the card or loan (for example *BPI → Credit Card*), which moves its balance toward zero.
+- Borrowing cash from a loan is a transfer out of it (*Loan → BPI*).
+- A credit account may start with a negative opening balance (what was already owed). An asset account may not (section 7).
+
+Stored data and this formula never change sign. Only the display differs (section 7.1).
+
+## 8.1 Wallet totals and Net Worth
+
+For one wallet, from the account balances above:
+
+- **Total Balance** = the sum of the **asset** accounts (Cash, E-wallet, Bank). It is the money the wallet has. An overdrawn asset account counts with its negative balance.
+- **Owed** = − (the sum of the **credit** accounts' balances), so it is positive when money is owed. An overpaid card (positive balance) reduces Owed. When the credit accounts together are in credit, Owed is shown as *In credit ₱X* instead of a negative amount.
+- **Net Worth** = Total Balance − Owed = the sum of **every** account's balance. It is exactly what the Dashboard showed as Total Balance before this change, so no figure is lost.
+
+Change note: Total Balance used to include credit and loan accounts. It now covers asset accounts only, and the old all-accounts figure is shown as Net Worth.
+
+All three are integer minor units, computed and never stored. Budgets, Monthly Income, Total Spent and the other spending figures are unchanged: a card expense is spending when it is made, and a payment is a transfer, never spending.
 
 ---
 
@@ -602,7 +658,9 @@ The dashboard provides a simple financial overview for the **selected wallet and
 
 Display:
 
-- **Total Balance**: the computed sum of the wallet's account balances (section 8)
+- **Total Balance**: the sum of the wallet's **asset** account balances (section 8.1)
+- **Owed**: what the wallet's credit cards and loans owe together (section 8.1). Shown only when the wallet has a credit account.
+- **Net Worth**: Total Balance − Owed, the sum of every account (section 8.1). Shown only when the wallet has a credit account, because otherwise it equals Total Balance.
 - Account balances
 - Budget progress
 - **Monthly Income**: the sum of all income transactions in the month
@@ -617,7 +675,9 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 - **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3)
 
-**Deferred** dashboard items (section 25): Net Worth, planned purchases, reserved funds, and an "available to spend" figure.
+- **Needs attention** also lists cards over their limit, and credit accounts with something owed whose payment is due within 7 days (section 7.1).
+
+**Deferred** dashboard items (section 25): planned purchases, reserved funds, and an "available to spend" figure.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -648,13 +708,15 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Reports, Profile
 2. **Spending by category.** Expense totals per top-level expense category for each month. A subcategory expense counts toward its parent, as in Budgets (section 12). The chart shows the categories with the largest totals over the period and groups the rest as *All other categories*. The breakdown list shows every category for the detail month and its total for the whole period, largest first.
 3. **Income by category.** Income totals per income category for each month. Income without a category is shown as **Uncategorized income**, per wallet. The layout is the same as spending by category.
 4. **Budget performance.** For each month: Total Budgeted (limits including carry-over, section 12.1), Budgeted Spent, Total Remaining, and how many budgets were exceeded out of how many were set. The detail month lists each budget's result with the same progress display and thresholds as Budgets. A month without budgets shows *No budgets*.
+5. **Net Worth.** For each month, the month-end Total Balance, Owed and Net Worth (section 8.1) of the selected wallets. Each figure is the sum of the per-wallet figures. Month-end balances are computed from each account's opening balance plus every transaction dated on or before the last day of that month, with the same balance formula as section 8, so Reports needs no stored history. For the current month, this is today's balance. The detail month lists each account's month-end balance, grouped by wallet and shown as *Owed* for credit accounts. An account created after a month still counts in it with its opening balance, because the opening balance has no date. A note says so.
 
 **Rules**
 
 - Transfers never count as income or spending, and have no category.
 - Transactions whose creator or payer is anonymized (Former member) count like any other.
 - Money stays in integer minor units, and no figure is rounded. Per-month and per-wallet figures come from the same domain functions as the Dashboard and Budgets; there is no second formula.
-- For one wallet and one month, Reports show exactly the Dashboard's Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining. With several wallets selected, each figure is the sum of the per-wallet figures.
+- For one wallet and one month, Reports show exactly the Dashboard's Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining. With several wallets selected, each figure is the sum of the per-wallet figures. For one wallet in the current month, the Net Worth report's Total Balance, Owed and Net Worth equal the Dashboard's.
+- Shared wallets count in full in the Net Worth report, not as a member's share. It shows what the selected wallets are worth, not what one person owns.
 - Unsynced transaction changes on this device count as they do on the Dashboard: pending, syncing and failed items count, while blocked and conflicted items never do. A note says how many changes are waiting to sync.
 
 **Charts and accessibility**
@@ -705,6 +767,8 @@ Transactions must not be silently lost.
 - The due and upcoming lists are computed on the device from a per-user, per-wallet snapshot of the wallet's rules and skips, saved when they were last loaded, plus server transactions and outbox items. Outbox items in every status count as handling their occurrence, BLOCKED and CONFLICT included, so a rejected confirmation is resolved through its visible sync warning rather than by confirming again. Dismissing that item makes the occurrence due again unless the server has a linked transaction. The snapshot is removed on sign-out, like every other snapshot.
 - Replay is idempotent like any CREATE (same UUID). A replay that hits the (rule, occurrence) unique key from another confirmation becomes **BLOCKED** with *"This occurrence was already recorded."* It is never retried, never dropped and never turned into a different transaction. A replay for a rule that was deleted in the meantime still records the transaction, without a link to a rule. Archived-wallet and payer rejections behave as for any other transaction.
 
+**Credit cards, loans and Net Worth (sections 7.1, 8.1):** credit limit and due day are account fields, so changing them needs a connection, like every other account change. Owed, Net Worth, the limit status and the due label are computed on the device from the same balances the Dashboard shows, so pending outbox items move them at once and they work from the saved snapshot. The Reports snapshot also keeps each transaction's account and destination account, and each account's type and opening balance, which the Net Worth report needs. Notes, creators and payers are still left out. A snapshot saved before this change has none of these fields: the Net Worth report then names that wallet in a note and leaves it out, never counting it as zero, until Reports can load it again.
+
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
 The UI should communicate sync status.
@@ -738,6 +802,7 @@ Server-side authorization remains authoritative.
 Required now:
 
 - In-app budget indicators (warning and exceeded states, section 12)
+- In-app credit-limit status and payment-due labels, and the Dashboard's *Needs attention* entries for them (section 7.1)
 
 **Deferred** (section 25): web push notifications, and advanced notifications (upcoming bills, credit-card due dates, loan payment due, new shared-wallet transaction alerts). iOS PWA installation requirements apply when push is promoted.
 
@@ -773,7 +838,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), and all transactions of those wallets (with their recurring link fields); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), and all transactions of those wallets (with their recurring link fields); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -954,6 +1019,17 @@ Test:
 - Transfers excluded; anonymized rows counted; blocked and conflicted outbox items not counted
 - Six-month window boundaries (year change, no future months) and months with no data
 - Offline: snapshot used, and a wallet without a snapshot is named, not silently dropped
+- Net Worth report: month-end balances include only transactions dated on or before month end; transfers between asset and credit accounts move Total Balance and Owed but not Net Worth; the current month equals the Dashboard; several wallets sum; a snapshot from before this change is named and left out
+
+### Credit cards, loans and Net Worth
+
+- Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
+- An expense on a card raises Owed and counts as spending; a payment (transfer into a card or loan) lowers Owed and Total Balance by the same amount, leaves Net Worth unchanged, and is never spending
+- Overpaid card reduces Owed; credit accounts in credit overall show "In credit"; display of Owed, Paid off and In credit per account
+- Limit status at 79.99%, 80%, exactly 100% and above; available credit going negative; paid-off and in-credit cards use 0
+- Next due date: due day today, tomorrow, already past this month, day 29-31 in short months, December to January; no due label when nothing is owed
+- Pending outbox items move Owed, Net Worth and limit status
+- RLS: the owner can set and change limit and due day, also after the account has transactions; a member, a non-member, a former member and anon cannot; an asset account rejects both; a type change to an asset type clears them; limit must be greater than zero and due day 1 to 31
 
 ---
 
@@ -1027,8 +1103,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
-| Net Worth | Needs credit-card/loan semantics |
-| Credit-card / loan special semantics | Account types exist without special behavior |
+| Credit-card interest, minimum payments, statements; installments; loan schedules | Owed, limit, due day and Net Worth are built (sections 7.1, 8.1) |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and advanced notifications | In-app budget indicators remain |
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |

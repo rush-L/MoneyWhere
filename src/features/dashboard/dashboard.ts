@@ -1,10 +1,11 @@
-import { add, carryInByCategory, computeRollover, monthlyIncome, spendingByBudgetCategory, spentLookup, summarizeBudgets, type BudgetLine, type Minor } from '../../domain/finance'
+import { carryInByCategory, computeRollover, creditLimitInfo, dueLabel, hasCreditAccount, isCreditAccountType, isDueSoon, monthlyIncome, spendingByBudgetCategory, spentLookup, summarizeBudgets, walletTotals, type BudgetLine, type Minor } from '../../domain/finance'
 import type { Account } from '../accounts/account'
 import { toRolloverBudget, type Budget } from '../budgets/budget'
 import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
 import type { Category } from '../categories/category'
 import { syncCounts } from '../offline/syncLabels'
+import { todayLocal } from '../transactions/transaction'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
 export const ATTENTION_COUNT = 3
@@ -12,7 +13,16 @@ export const ATTENTION_COUNT = 3
 export interface DashboardData {
   month: string
   accountCount: number
+  /** Sum of the asset accounts (Cash, E-wallet, Bank), spec 8.1. */
   totalBalance: Minor
+  /** Minus the sum of the credit accounts' balances: what is owed, negative when they are in credit overall. */
+  owed: Minor
+  /** Total Balance - Owed = the sum of every account. */
+  netWorth: Minor
+  /** Owed and Net Worth are shown only when the wallet has a credit account. */
+  hasCredit: boolean
+  /** Cards over their limit and credit accounts with something owed that fall due within 7 days (spec 7.1). */
+  creditAttention: CreditAttention[]
   totalBudgeted: Minor
   /** Every expense in the month, budgeted or not. */
   totalSpent: Minor
@@ -26,6 +36,10 @@ export interface DashboardData {
   carryAvailable: boolean
   attention: (BudgetLine & { name: string })[]
 }
+
+export type CreditAttention =
+  | { kind: 'over-limit'; accountId: string; name: string; used: Minor; limit: Minor; overBy: Minor }
+  | { kind: 'due-soon'; accountId: string; name: string; owed: Minor; label: string }
 
 /** Server baseline for one wallet-month. `confirmed`: unsynced outbox ids the server already has (counted once). */
 export interface DashboardInputs {
@@ -42,16 +56,19 @@ export interface DashboardInputs {
 }
 
 /** Pure projection of already-loaded data; every number comes from the finance domain. */
-export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>): DashboardData {
+export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>, today: string = todayLocal()): DashboardData {
   // `spend` may hold expense, income and transfer rows (after the pending projection): each domain function keeps only its own type.
   // Chain rows (carry.spend) must already be inside `spend` for the carry, like pending items (see projectDashboard); the month's own figures filter by month.
   const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null
   const sum = summarizeBudgets(i.budgets, spendingByBudgetCategory(i.spend, i.categories, i.month), lines ? carryInByCategory(lines) : undefined)
   const nameOf = new Map(i.categories.map((c) => [c.id, c.name]))
+  const totals = walletTotals(i.accounts)
   return {
     month: i.month,
     accountCount: i.accounts.length,
-    totalBalance: i.accounts.reduce((t, a) => add(t, a.currentBalanceMinor), 0),
+    ...totals,
+    hasCredit: hasCreditAccount(i.accounts),
+    creditAttention: creditAttention(i.accounts, today),
     totalBudgeted: sum.totalBudgeted,
     totalSpent: sum.totalSpent,
     budgetedSpent: sum.budgetedSpent,
@@ -61,6 +78,21 @@ export function buildDashboard(i: Omit<DashboardInputs, 'confirmed'>): Dashboard
     carryAvailable: i.carry !== undefined,
     attention: sum.lines.slice(0, ATTENTION_COUNT).map((l) => ({ ...l, name: nameOf.get(l.categoryId) ?? 'Category' })),
   }
+}
+
+/** Over-limit cards first, then payments due soon; each in the order the accounts were given. Balances are the pending-aware ones. */
+function creditAttention(accounts: readonly Account[], today: string): CreditAttention[] {
+  const credit = accounts.filter((a) => isCreditAccountType(a.type))
+  const over = credit.flatMap((a): CreditAttention[] => {
+    if (a.type !== 'credit_card' || !a.creditLimitMinor) return []
+    const l = creditLimitInfo(a.creditLimitMinor, a.currentBalanceMinor)
+    return l.status === 'over' ? [{ kind: 'over-limit', accountId: a.id, name: a.name, used: l.used, limit: l.limit, overBy: Math.max(0, -l.available) }] : []
+  })
+  const due = credit.flatMap((a): CreditAttention[] => {
+    const label = dueLabel(a.dueDay ?? null, a.currentBalanceMinor, today)
+    return label && isDueSoon(a.dueDay ?? null, a.currentBalanceMinor, today) ? [{ kind: 'due-soon', accountId: a.id, name: a.name, owed: -a.currentBalanceMinor, label }] : []
+  })
+  return [...over, ...due]
 }
 
 export const ALL_ARCHIVED_MESSAGE = 'All your wallets are archived. Open Wallets to view or unarchive them.'
@@ -75,6 +107,7 @@ export type AttentionLine = DashboardData['attention'][number]
 export type Alert =
   | { kind: 'sync-issue'; count: number }
   | { kind: 'overspent'; lines: AttentionLine[] }
+  | { kind: 'credit'; items: CreditAttention[] }
   | { kind: 'pending'; count: number }
   | { kind: 'no-budgets' }
 
@@ -85,6 +118,7 @@ export function attentionAlerts(d: DashboardData, items: readonly { wallet_id: s
   const out: Alert[] = []
   if (issues) out.push({ kind: 'sync-issue', count: issues })
   if (over.length) out.push({ kind: 'overspent', lines: over })
+  if (d.creditAttention.length) out.push({ kind: 'credit', items: d.creditAttention })
   if (pending) out.push({ kind: 'pending', count: pending })
   if (d.budgetCount === 0) out.push({ kind: 'no-budgets' })
   return out

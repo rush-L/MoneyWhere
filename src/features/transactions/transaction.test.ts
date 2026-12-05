@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, hasFormerPayer, parseTransaction, resolvePayer, todayLocal } from './transaction'
+import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, hasFormerPayer, isPayment, parseTransaction, resolvePayer, todayLocal } from './transaction'
 import type { Category } from '../categories/category'
 
 const ok = { type: 'expense', accountId: 'a', destinationAccountId: '', categoryId: 'c', amount: '500', date: '2026-10-10', note: '' }
@@ -169,5 +169,22 @@ describe('editableCategoryId', () => {
     expect(editableCategoryId({ type: 'expense', category_id: 'food' }, cats)).toBe('food')
     expect(editableCategoryId({ type: 'income', category_id: null }, cats)).toBe('')
     expect(editableCategoryId({ type: 'income', category_id: 'food' }, cats)).toBe('')
+  })
+})
+
+describe('isPayment', () => {
+  const credit = new Set(['visa', 'car'])
+  it('a transfer into a credit account is a payment', () => {
+    expect(isPayment({ type: 'transfer', destination_account_id: 'visa' }, credit)).toBe(true)
+    expect(isPayment({ type: 'transfer', destination_account_id: 'car' }, credit)).toBe(true)
+  })
+  it('other transfers, and income or expense on a card, are not', () => {
+    expect(isPayment({ type: 'transfer', destination_account_id: 'bpi' }, credit)).toBe(false)
+    expect(isPayment({ type: 'transfer', destination_account_id: null }, credit)).toBe(false)
+    expect(isPayment({ type: 'expense', destination_account_id: 'visa' }, credit)).toBe(false)
+    expect(isPayment({ type: 'income', destination_account_id: null }, credit)).toBe(false)
+  })
+  it('borrowing from a loan (a transfer out of it) is a plain transfer', () => {
+    expect(isPayment({ type: 'transfer', destination_account_id: 'bpi' }, credit)).toBe(false)
   })
 })

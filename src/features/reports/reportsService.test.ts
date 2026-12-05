@@ -4,11 +4,12 @@ import { freshStores } from '../offline/testing'
 import type { ReportInputs } from './report'
 import { createReportsService, ReportsError } from './reportsService'
 
-const data: ReportInputs = { transactions: [], categories: [], budgets: [], confirmed: [] }
+const data: ReportInputs = { transactions: [], categories: [], budgets: [], accounts: [], confirmed: [] }
 const deps = (over: { list?: () => Promise<never[]>; existing?: (ids: readonly string[]) => Promise<string[]> } = {}) => ({
   transactions: { list: vi.fn(over.list ?? (async () => [])), existingIds: vi.fn(over.existing ?? (async (ids: readonly string[]) => [...ids])) },
   categories: { list: vi.fn(async () => []) },
   budgets: { listAll: vi.fn(async () => []) },
+  accounts: { list: vi.fn(async () => []) },
 })
 
 describe('reports service', () => {
@@ -19,10 +20,22 @@ describe('reports service', () => {
     expect(d.transactions.list).toHaveBeenCalledWith('w1')
     expect(d.budgets.listAll).toHaveBeenCalledWith('w1')
   })
-  it('keeps (and caches) only the five transaction fields the reports read: no note, creator, payer or version', async () => {
+  it('keeps (and caches) only the transaction fields the reports read: the five figures plus account and destination; no note, creator, payer or version', async () => {
     const full = { id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, note: 'private note', created_by: 'u1', paid_by_user_id: 'u1', version: 3 }
     const r = await createReportsService(deps({ list: async () => [full] as never[] })).load('w1')
-    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02' }])
+    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null }])
+    const transfer = { ...full, id: 't2', type: 'transfer', category_id: null, destination_account_id: 'a2' }
+    const r2 = await createReportsService(deps({ list: async () => [transfer] as never[] })).load('w1')
+    expect(r2.transactions[0]).toMatchObject({ account_id: 'a1', destination_account_id: 'a2' })
+  })
+  it('keeps only id, name, type and opening balance of each account: no holder, balance, limit or flags', async () => {
+    const acct = { id: 'a1', walletId: 'w1', name: 'Visa', type: 'credit_card', openingBalanceMinor: -500, holder: 'Private Holder', currency: 'PHP', currentBalanceMinor: -900, hasTransactions: true, creditLimitMinor: 90000, dueDay: 12 }
+    const d = deps()
+    d.accounts.list.mockResolvedValue([acct] as never[])
+    const r = await createReportsService(d).load('w1')
+    expect(r.accounts).toEqual([{ id: 'a1', name: 'Visa', type: 'credit_card', openingBalanceMinor: -500 }])
+    expect(JSON.stringify(r)).not.toContain('Private Holder')
+    expect(d.accounts.list).toHaveBeenCalledWith('w1')
   })
   it('wraps any failure in a user-safe ReportsError (all-or-nothing)', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
