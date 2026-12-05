@@ -4,7 +4,7 @@ import type { TransactionRow } from '../transactions/transaction'
 import { isWishlistItemOpen, isWishlistPrefill, withItemFund, wishlistFundPrefill, wishlistPrefill, type WishlistItem } from '../wishlist/wishlist'
 import {
   accountInUseMessage, buildFunds, canDeleteFund, canSpendFrom, capMessage, fundMarker, fundSpendError, fundSpendPrefill, fundToInput, isFundLocked, isFundPrefill, linkLabel, linkPrefill, parseEntry, parseFund,
-  sortFunds, withFundLink, type FundEntry, type FundInput, type FundsBaseline, type ReservedFund,
+  sortFunds, withFundLink, fundSchedule, handledReserveKeys, nextScheduledDate, NO_SCHEDULE, parseSchedule, scheduledReserves, scheduleText, skipsOfFund, suggestedAmount, type FundEntry, type FundInput, type FundSchedule, type FundsBaseline, type ReservedFund,
 } from './reserved'
 
 const fund = (o: Partial<ReservedFund> & { id: string }): ReservedFund => ({
@@ -96,9 +96,9 @@ describe('sortFunds', () => {
 })
 
 describe('parseFund', () => {
-  const ok: FundInput = { name: '  Christmas  ', accountId: 'bpi', target: '25000', targetDate: '2026-12-20', note: ' gifts ', linkKind: 'none', linkId: '' }
+  const ok: FundInput = { name: '  Christmas  ', accountId: 'bpi', target: '25000', targetDate: '2026-12-20', note: ' gifts ', linkKind: 'none', linkId: '', scheduleOn: false, scheduleAmount: '', scheduleFrequency: 'monthly', scheduleInterval: '1', scheduleStart: '', scheduleEnd: '' }
   it('trims and converts to minor units', () => {
-    expect(parseFund(ok)).toEqual({ ok: true, value: { account_id: 'bpi', name: 'Christmas', target_amount_minor: 2500000, target_date: '2026-12-20', note: 'gifts', wishlist_item_id: null, event_id: null } })
+    expect(parseFund(ok)).toEqual({ ok: true, value: { account_id: 'bpi', name: 'Christmas', target_amount_minor: 2500000, target_date: '2026-12-20', note: 'gifts', wishlist_item_id: null, event_id: null, ...NO_SCHEDULE } })
   })
   it('target and date are optional', () => {
     expect(parseFund({ ...ok, target: '', targetDate: '', note: '' })).toMatchObject({ ok: true, value: { target_amount_minor: null, target_date: null, note: null } })
@@ -120,7 +120,7 @@ describe('parseFund', () => {
   })
   it('round-trips through the edit form', () => {
     const f = fund({ id: 'f', target_amount_minor: 2500000, target_date: '2026-12-20', wishlist_item_id: 'i1', note: 'n' })
-    expect(fundToInput(f)).toEqual({ name: 'Christmas', accountId: 'bpi', target: '25000.00', targetDate: '2026-12-20', note: 'n', linkKind: 'wishlist', linkId: 'i1' })
+    expect(fundToInput(f)).toEqual({ name: 'Christmas', accountId: 'bpi', target: '25000.00', targetDate: '2026-12-20', note: 'n', linkKind: 'wishlist', linkId: 'i1', scheduleOn: false, scheduleAmount: '', scheduleFrequency: 'monthly', scheduleInterval: '1', scheduleStart: '', scheduleEnd: '' })
   })
   it('a link prefills the name and the target', () => {
     expect(linkPrefill('wishlist', { name: 'Laptop', target: 5000000 })).toEqual({ name: 'Laptop', target: '50000.00' })
@@ -232,5 +232,149 @@ describe('a fund linked to a wishlist item (spec 12.3 and 9.4)', () => {
   it('a cancelled item is not bought from a fund', () => {
     expect(isWishlistItemOpen(item)).toBe(true)
     expect(isWishlistItemOpen({ decision: 'cancelled' })).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------
+// Scheduled reserving (spec 12.3)
+// ---------------------------------------------------------------------------------------------------------
+describe('parseSchedule', () => {
+  const on = { scheduleOn: true, scheduleAmount: '500', scheduleFrequency: 'monthly' as const, scheduleInterval: '1', scheduleStart: '2026-12-01', scheduleEnd: '' }
+  it('off means no schedule at all (also removes an existing one)', () => {
+    expect(parseSchedule({ ...on, scheduleOn: false })).toEqual({ ok: true, value: NO_SCHEDULE })
+    expect(Object.values(NO_SCHEDULE).every((v) => v === null)).toBe(true)
+  })
+  it('on converts to minor units, all five fields set', () => {
+    expect(parseSchedule(on)).toEqual({ ok: true, value: { schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-12-01', schedule_end_date: null } })
+    expect(parseSchedule({ ...on, scheduleAmount: '250.50', scheduleFrequency: 'weekly', scheduleInterval: '12', scheduleEnd: '2027-01-01' })).toEqual({ ok: true, value: { schedule_amount_minor: 25050, schedule_frequency: 'weekly', schedule_interval: 12, schedule_start_date: '2026-12-01', schedule_end_date: '2027-01-01' } })
+  })
+  it('the end date may equal the start but not precede it', () => {
+    expect(parseSchedule({ ...on, scheduleEnd: '2026-12-01' })).toMatchObject({ ok: true })
+    expect(parseSchedule({ ...on, scheduleEnd: '2026-11-30' })).toMatchObject({ ok: false })
+  })
+  it('refuses a missing or bad amount, interval, frequency and dates', () => {
+    for (const bad of [{ scheduleAmount: '' }, { scheduleAmount: '0' }, { scheduleAmount: '-5' }, { scheduleAmount: 'abc' }, { scheduleAmount: '90071992547409.92' }, { scheduleInterval: '0' }, { scheduleInterval: '13' }, { scheduleInterval: '' }, { scheduleInterval: '1.5' }, { scheduleFrequency: 'yearly' as never }, { scheduleStart: '' }, { scheduleStart: '2026-02-30' }, { scheduleEnd: '2027-13-01' }]) {
+      expect(parseSchedule({ ...on, ...bad })).toMatchObject({ ok: false })
+    }
+  })
+  it('parseFund carries the schedule, and a bad one fails the whole form', () => {
+    const f: FundInput = { name: 'Christmas', accountId: 'bpi', target: '', targetDate: '', note: '', linkKind: 'none', linkId: '', ...on }
+    expect(parseFund(f)).toMatchObject({ ok: true, value: { schedule_amount_minor: 50000, schedule_frequency: 'monthly' } })
+    expect(parseFund({ ...f, scheduleAmount: '0' })).toMatchObject({ ok: false })
+  })
+})
+
+describe('fundSchedule and the form round trip', () => {
+  const sched = { schedule_amount_minor: 50000, schedule_frequency: 'monthly' as const, schedule_interval: 2, schedule_start_date: '2026-12-01', schedule_end_date: '2027-06-30' }
+  it('reads the schedule of a fund, or null for none, a partial row and a snapshot from before the feature', () => {
+    expect(fundSchedule(fund({ id: 'f', ...sched }))).toEqual({ amountMinor: 50000, frequency: 'monthly', interval: 2, startDate: '2026-12-01', endDate: '2027-06-30' })
+    expect(fundSchedule(fund({ id: 'f' }))).toBeNull() // fields absent (an old snapshot)
+    expect(fundSchedule(fund({ id: 'f', schedule_amount_minor: 100 }))).toBeNull()
+    expect(fundSchedule(fund({ id: 'f', ...sched, schedule_frequency: null }))).toBeNull()
+  })
+  it('fundToInput and parseFund round trip a schedule', () => {
+    const f = fund({ id: 'f', ...sched })
+    expect(fundToInput(f)).toMatchObject({ scheduleOn: true, scheduleAmount: '500.00', scheduleFrequency: 'monthly', scheduleInterval: '2', scheduleStart: '2026-12-01', scheduleEnd: '2027-06-30' })
+    expect(parseFund(fundToInput(f))).toMatchObject({ ok: true, value: sched })
+    expect(fundToInput(fund({ id: 'g' }))).toMatchObject({ scheduleOn: false })
+  })
+})
+
+describe('scheduleText and suggestedAmount', () => {
+  const s = (o: Partial<FundSchedule> = {}): FundSchedule => ({ amountMinor: 50000, frequency: 'monthly', interval: 1, startDate: '2026-12-01', endDate: null, ...o })
+  it('reads like "₱500.00 monthly from 1 Dec"', () => {
+    expect(scheduleText(s())).toBe('₱500.00 monthly from 1 Dec')
+    expect(scheduleText(s({ frequency: 'weekly' }))).toBe('₱500.00 weekly from 1 Dec')
+    expect(scheduleText(s({ interval: 2, frequency: 'weekly', endDate: '2027-02-28' }))).toBe('₱500.00 every 2 weeks from 1 Dec until 28 Feb')
+    expect(scheduleText(s({ interval: 3 }))).toBe('₱500.00 every 3 months from 1 Dec')
+  })
+  it('suggests the amount, or Left to reserve when that is smaller', () => {
+    expect(suggestedAmount(50000, null)).toBe(50000) // no target
+    expect(suggestedAmount(50000, { left: 120000 })).toBe(50000)
+    expect(suggestedAmount(50000, { left: 50000 })).toBe(50000)
+    expect(suggestedAmount(50000, { left: 30000 })).toBe(30000)
+    expect(suggestedAmount(50000, { left: 1 })).toBe(1)
+  })
+})
+
+describe('scheduledReserves', () => {
+  const MONTHLY = { schedule_amount_minor: 50000, schedule_frequency: 'monthly' as const, schedule_interval: 1, schedule_start_date: '2026-10-01', schedule_end_date: null }
+  const figs = (funds: ReservedFund[], entries: FundEntry[] = [], linked: TransactionRow[] = []) => buildFunds(baseline({ funds, entries, linked }), [], 'w1').funds
+  const dates = (r: { date: string }[]) => r.map((x) => x.date)
+
+  it('lists due (oldest first) and upcoming (within 7 days), like a recurring rule', () => {
+    const r = scheduledReserves(figs([fund({ id: 'f1', ...MONTHLY })]), [], '2026-12-01')
+    expect(dates(r.due)).toEqual(['2026-10-01', '2026-11-01', '2026-12-01'])
+    expect(r.due.map((d) => d.overdue)).toEqual([true, true, false])
+    expect(dates(r.upcoming)).toEqual([]) // 1 Jan is 31 days away
+    expect(dates(scheduledReserves(figs([fund({ id: 'f1', ...MONTHLY })]), [], '2026-12-25').upcoming)).toEqual(['2027-01-01'])
+    expect(dates(scheduledReserves(figs([fund({ id: 'f1', ...MONTHLY })]), [], '2026-12-24').upcoming)).toEqual([]) // 8 days: not yet
+  })
+  it('a reserve entry for the occurrence or a skip handles it', () => {
+    const f = [fund({ id: 'f1', ...MONTHLY })]
+    const r = scheduledReserves(figs(f, [entry({ id: 'e1', fund_id: 'f1', occurrence_date: '2026-10-01' })]), [{ fund_id: 'f1', occurrence_date: '2026-11-01' }], '2026-12-01')
+    expect(dates(r.due)).toEqual(['2026-12-01'])
+    expect(handledReserveKeys([entry({ id: 'e', fund_id: 'f1', occurrence_date: '2026-10-01' }), entry({ id: 'x', fund_id: 'f1' })], [{ fund_id: 'f2', occurrence_date: '2026-11-01' }])).toEqual(new Set(['f1|2026-10-01', 'f2|2026-11-01']))
+  })
+  it('a saved snapshot without skips or without a schedule shows nothing stale and never throws', () => {
+    expect(scheduledReserves(figs([fund({ id: 'f1' })]), undefined, '2026-12-01')).toEqual({ due: [], upcoming: [], earlierTotal: 0 })
+    expect(dates(scheduledReserves(figs([fund({ id: 'f1', ...MONTHLY })]), undefined, '2026-10-01').due)).toEqual(['2026-10-01'])
+    expect(handledReserveKeys([], undefined).size).toBe(0)
+  })
+  it('lists at most 12 due occurrences per fund, oldest of the recent ones first, and counts the earlier ones', () => {
+    const weekly = { ...MONTHLY, schedule_frequency: 'weekly' as const, schedule_start_date: '2026-01-01' }
+    const r = scheduledReserves(figs([fund({ id: 'f1', ...weekly })]), [], '2026-12-04')
+    expect(r.due).toHaveLength(12)
+    expect(r.earlierTotal).toBeGreaterThan(0)
+    expect(r.due[11]!.date).toBe('2026-12-03')
+    expect(r.due[0]!.date < r.due[11]!.date).toBe(true)
+  })
+  it('follows the month-end rule', () => {
+    const m = { ...MONTHLY, schedule_start_date: '2026-01-31' }
+    expect(dates(scheduledReserves(figs([fund({ id: 'f1', ...m })]), [], '2026-03-31').due)).toEqual(['2026-01-31', '2026-02-28', '2026-03-31'])
+  })
+  it('no target follows the end date only; a target stops it while fully reserved', () => {
+    const ended = fund({ id: 'f1', ...MONTHLY, schedule_end_date: '2026-11-15' })
+    expect(dates(scheduledReserves(figs([ended]), [], '2026-12-01').due)).toEqual(['2026-10-01', '2026-11-01'])
+    const withTarget = fund({ id: 'f1', ...MONTHLY, target_amount_minor: 100000 })
+    const reserve = (amount: number, id = 'e1') => entry({ id, fund_id: 'f1', amount_minor: amount })
+    expect(scheduledReserves(figs([withTarget], [reserve(100000)]), [], '2026-12-01')).toEqual({ due: [], upcoming: [], earlierTotal: 0 }) // exactly 100%: nothing due
+    expect(dates(scheduledReserves(figs([withTarget], [reserve(99999)]), [], '2026-12-01').due)).toHaveLength(3) // 99.99%: still listed
+    expect(dates(scheduledReserves(figs([withTarget], [reserve(100000), entry({ id: 'r', fund_id: 'f1', kind: 'release', amount_minor: 1 })]), [], '2026-12-01').due)).toHaveLength(3) // Reserved dropped: listed again
+    expect(dates(scheduledReserves(figs([withTarget], [reserve(100000)], [linkedTx('t', 'f1', 40000)]), [], '2026-12-01').due)).toHaveLength(3) // a linked expense lowers Reserved too
+  })
+  it('suggests min(amount, Left to reserve) per occurrence, 0 left is never listed', () => {
+    const f = fund({ id: 'f1', ...MONTHLY, target_amount_minor: 120000 })
+    const r = scheduledReserves(figs([f], [entry({ id: 'e', fund_id: 'f1', amount_minor: 90000 })]), [], '2026-12-01')
+    expect(r.due.every((d) => d.suggested === 30000)).toBe(true)
+    expect(scheduledReserves(figs([fund({ id: 'f1', ...MONTHLY })]), [], '2026-12-01').due[0]!.suggested).toBe(50000)
+  })
+  it('lists the occurrences of several funds together, soonest first', () => {
+    const a = fund({ id: 'a', name: 'A', ...MONTHLY, schedule_start_date: '2026-12-03' })
+    const b = fund({ id: 'b', name: 'B', ...MONTHLY, schedule_start_date: '2026-12-02' })
+    expect(scheduledReserves(figs([a, b]), [], '2026-12-01').upcoming.map((u) => u.view.fund.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('nextScheduledDate and skipsOfFund', () => {
+  const s: FundSchedule = { amountMinor: 100, frequency: 'monthly', interval: 1, startDate: '2026-10-01', endDate: '2027-01-31' }
+  it('is the next unhandled occurrence on or after today, or null once the schedule has ended', () => {
+    expect(nextScheduledDate(s, new Set(), 'f', '2026-12-01')).toBe('2026-12-01')
+    expect(nextScheduledDate(s, new Set(['f|2026-12-01']), 'f', '2026-12-01')).toBe('2027-01-01')
+    expect(nextScheduledDate(s, new Set(), 'f', '2027-02-01')).toBeNull()
+  })
+  it('lists the skipped dates of one fund, oldest first, and tolerates a missing list', () => {
+    expect(skipsOfFund([{ fund_id: 'f', occurrence_date: '2026-12-01' }, { fund_id: 'g', occurrence_date: '2026-11-01' }, { fund_id: 'f', occurrence_date: '2026-11-01' }], 'f').map((k) => k.occurrence_date)).toEqual(['2026-11-01', '2026-12-01'])
+    expect(skipsOfFund(undefined, 'f')).toEqual([])
+  })
+})
+
+describe('parseEntry for an occurrence', () => {
+  const input = { amount: '300', date: '2026-12-01', note: '' }
+  it('carries the occurrence date on a reserve only, and keeps the Free cap', () => {
+    expect(parseEntry('reserve', input, 50000, '2026-12-01')).toEqual({ ok: true, value: { kind: 'reserve', amount_minor: 30000, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' } })
+    expect(parseEntry('reserve', input, 50000)).toEqual({ ok: true, value: { kind: 'reserve', amount_minor: 30000, entry_date: '2026-12-01', note: null } })
+    expect(parseEntry('release', input, 50000, '2026-12-01')).toEqual({ ok: true, value: { kind: 'release', amount_minor: 30000, entry_date: '2026-12-01', note: null } })
+    expect(parseEntry('reserve', input, 29999, '2026-12-01')).toEqual({ ok: false, error: capMessage('reserve', 29999) }) // still capped at Free
   })
 })

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { TRANSACTION_COLUMNS, type TransactionRow } from '../transactions/transaction'
-import { accountInUseMessage, ENTRY_COLUMNS, FUND_COLUMNS, type FundEntry, type FundsBaseline, type NewEntry, type NewFund, type ReservedFund } from './reserved'
+import { accountInUseMessage, ALREADY_RESERVED, ENTRY_COLUMNS, FUND_COLUMNS, type FundEntry, type FundSkip, type FundsBaseline, type NewEntry, type NewFund, type ReservedFund } from './reserved'
 
 /** Message is always safe to show to the user. */
 export class ReservedFundError extends Error {}
@@ -10,11 +10,13 @@ function fail(message: string, err: unknown): never {
   throw new ReservedFundError(message, { cause: err })
 }
 
+const code = (e: unknown) => (e as { code?: string } | null)?.code
 const PAGE = 1000 // PostgREST's default row cap; a silent cut-off would understate what is spent from a fund
 export const DENIED = 'Only the person who created this fund, or the wallet owner, can delete it.'
 export const CREDIT_MESSAGE = 'A reserved fund must be held on a cash, e-wallet or bank account.'
 export const ACCOUNT_LOCKED_MESSAGE = 'The account cannot change while expenses have been spent from this fund.'
 export const LINK_TAKEN_MESSAGE = 'That wishlist item or event already has a reserved fund.'
+const SKIP_REFUSED_CODE = 'MW010' // the database refuses a skip when a reserve entry is already linked to the occurrence
 
 /** Database refusals as a sentence the person can act on. Anything unknown keeps the fallback. */
 export function writeMessage(e: unknown, fallback: string): string {
@@ -23,7 +25,7 @@ export function writeMessage(e: unknown, fallback: string): string {
   switch (code) {
     case 'MW008': return /linked expenses/.test(text) ? ACCOUNT_LOCKED_MESSAGE : CREDIT_MESSAGE
     case '23505': return LINK_TAKEN_MESSAGE
-    case '23514': return 'Check the fund: the name, target and amounts are not valid, or it links to both a wishlist item and an event.'
+    case '23514': return 'Check the fund: the name, target, schedule and amounts are not valid, or it links to both a wishlist item and an event.'
     case '23503': return 'The account, wishlist item or event must belong to the fund\'s wallet.'
     case '42501': return 'You cannot change this fund, or the wishlist item or event belongs to another wallet.'
     default: return fallback
@@ -55,10 +57,14 @@ export function createReservedFundService(client: SupabaseClient) {
     listLinked(walletId: string): Promise<TransactionRow[]> {
       return pageAll<TransactionRow>((a, b) => client.from('transactions').select(TRANSACTION_COLUMNS).eq('wallet_id', walletId).not('reserved_fund_id', 'is', null).order('date').order('id').range(a, b).returns<TransactionRow[]>(), LOAD)
     },
-    /** What the Dashboard, Accounts, Wishlist and Events need: funds, entries and linked expenses. All-or-nothing. */
+    /** Skipped scheduled reserves of the wallet (RLS limits rows to current members). */
+    listSkips(walletId: string): Promise<FundSkip[]> {
+      return pageAll<FundSkip>((a, b) => client.from('reserved_fund_skips').select('fund_id, occurrence_date').eq('wallet_id', walletId).order('occurrence_date').order('fund_id').range(a, b).returns<FundSkip[]>(), 'Could not load skipped reserves. Please try again.')
+    },
+    /** What the Dashboard, Accounts, Wishlist and Events need: funds, entries, skips and linked expenses. All-or-nothing. */
     async baseline(walletId: string): Promise<FundsBaseline> {
-      const [funds, entries, linked] = await Promise.all([this.list(walletId), this.listEntries(walletId), this.listLinked(walletId)])
-      return { funds, entries, linked }
+      const [funds, entries, linked, skips] = await Promise.all([this.list(walletId), this.listEntries(walletId), this.listLinked(walletId), this.listSkips(walletId)])
+      return { funds, entries, linked, skips }
     },
     /** Fund names of one wallet, for labelling its transactions. A failure is thrown for the caller to decide. */
     async names(walletId: string): Promise<Record<string, string>> {
@@ -84,7 +90,17 @@ export function createReservedFundService(client: SupabaseClient) {
     /** Entries are never edited. A mistake is corrected by an opposite entry. */
     async addEntry(fundId: string, v: NewEntry): Promise<void> {
       const { error } = await client.from('reserved_fund_entries').insert({ fund_id: fundId, ...v })
-      if (error) fail(writeMessage(error, v.kind === 'reserve' ? 'Could not reserve the money. Please try again.' : 'Could not release the money. Please try again.'), error)
+      if (error) fail(v.occurrence_date && code(error) === '23505' ? ALREADY_RESERVED : writeMessage(error, v.kind === 'reserve' ? 'Could not reserve the money. Please try again.' : 'Could not release the money. Please try again.'), error)
+    },
+    /** Marks one scheduled occurrence handled without reserving. Any member may. Already skipped counts as done. */
+    async skip(fundId: string, date: string): Promise<void> {
+      const { error } = await client.from('reserved_fund_skips').insert({ fund_id: fundId, occurrence_date: date })
+      if (!error || code(error) === '23505') return
+      fail(code(error) === SKIP_REFUSED_CODE ? ALREADY_RESERVED : 'Could not skip this reserve. Please try again.', error)
+    },
+    async unskip(fundId: string, date: string): Promise<void> {
+      const { error } = await client.from('reserved_fund_skips').delete().eq('fund_id', fundId).eq('occurrence_date', date)
+      if (error) fail('Could not undo the skip. Please try again.', error)
     },
     /** Removes the fund and its entries only; never a transaction. Creator or wallet owner only (the database decides). */
     async remove(id: string): Promise<void> {

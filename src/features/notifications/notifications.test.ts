@@ -11,10 +11,11 @@ import type { NewTransaction } from '../transactions/transaction'
 import type { OutboxItem, OutboxStatus } from '../offline/outbox/outbox'
 import { handledKeys, toRuleRef, type RecurringRule } from '../recurring/recurring'
 import type { RecurringData } from '../recurring/recurringData'
+import type { FundEntry, FundsBaseline, ReservedFund } from '../reserved/reserved'
 import type { Wallet } from '../wallets/wallet'
 import type { WishlistItem, WishlistSnapshot } from '../wishlist/wishlist'
 import {
-  badgeText, bellLabel, buildNotifications, EMPTY_READ, groupActivity, markShownRead, missingNote, parseReadState, reconcileRead, scopeOf, settleRead, shortDay, sortNotices, startLastSeen, unreadNotices,
+  badgeText, bellLabel, buildNotifications, EMPTY_READ, GROUP_ORDER, GROUP_TITLE, groupActivity, markShownRead, missingNote, parseReadState, reconcileRead, scopeOf, settleRead, shortDay, sortNotices, startLastSeen, unreadNotices,
   type ActivityRow, type Baseline, type Notice, type ReadState, type WalletBaseline,
 } from './notifications'
 
@@ -276,6 +277,120 @@ describe('what is covered', () => {
   it('notifies for every wallet it is given and names each', () => {
     const b = base([forWallet(inputs({ budgets: [bud('food', 100)], spend: [exp('food', 100)] })), forWallet(inputs(), recurring([rule({ wallet_id: 'w2' })]), W2)])
     expect(build(b).notices.map((x) => [x.group, x.walletName])).toEqual([['bills', 'Family'], ['budgets', 'Home']])
+  })
+})
+
+describe('reserved funds (spec 12.3 and 16)', () => {
+  const MONTHLY = { schedule_amount_minor: 50000, schedule_frequency: 'monthly' as const, schedule_interval: 1, schedule_start_date: '2026-12-05', schedule_end_date: null as string | null }
+  const fund = (o: Partial<ReservedFund> = {}): ReservedFund => ({
+    id: 'f1', wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: null, target_date: null, wishlist_item_id: null, event_id: null, note: null, created_by: 'me', created_at: 'x', ...o,
+  })
+  const ent = (o: Partial<FundEntry> & { id: string }): FundEntry => ({ fund_id: 'f1', wallet_id: 'w1', kind: 'reserve', amount_minor: 100000, entry_date: '2026-12-01', note: null, created_by: 'me', created_at: 'x', ...o })
+  const funds = (f: ReservedFund[], entries: FundEntry[] = [], o: Partial<FundsBaseline> = {}): FundsBaseline => ({ funds: f, entries, linked: [], skips: [], ...o })
+  const wb = (fb: FundsBaseline | null | undefined, i = inputs({ accounts: [acct({ currentBalanceMinor: 1000000 })] }), w = W1): WalletBaseline => ({ wallet: w, inputs: i, recurring: recurring(), funds: fb })
+  const run = (fb: FundsBaseline | null | undefined, i?: DashboardInputs, items: OutboxItem[] = []) => build(base([wb(fb, i)]), items).notices.filter((x) => x.group === 'reserved')
+  const one = (fb: FundsBaseline) => run(fb)
+
+  it('a scheduled reserve that is due lists "Reserve ₱500.00 for Christmas", overdue and urgent when its date has passed', () => {
+    const [x, ...rest] = one(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-01', schedule_end_date: '2026-12-01' })]))
+    expect(rest).toEqual([])
+    expect(x).toMatchObject({ text: `Reserve ${formatPeso(50000)} for Christmas`, overdue: true, urgent: true, target: 'dashboard', date: '2026-12-01', group: 'reserved', walletName: 'Home' })
+    expect(x!.key).toBe('w1:fund:f1:reserve:2026-12-01:due')
+  })
+  it('due today is due but not overdue; within 7 days is upcoming, 8 days is not listed', () => {
+    const today = one(funds([fund(MONTHLY)]))[0]!
+    expect(today).toMatchObject({ overdue: false, urgent: false, target: 'dashboard' })
+    expect(today.key).toBe('w1:fund:f1:reserve:2026-12-05:due')
+    const soon = one(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-12' })]))[0]!
+    expect(soon).toMatchObject({ text: `Reserve ${formatPeso(50000)} for Christmas on 12 Dec`, target: 'dashboard', date: '2026-12-12' })
+    expect(soon.key).toBe('w1:fund:f1:reserve:2026-12-12:upcoming')
+    expect(one(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-13' })]))).toEqual([])
+  })
+  it('the state is part of the key: upcoming then due is a new notification', () => {
+    expect(one(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-08' })]))[0]!.key).not.toBe(one(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-05' })]))[0]!.key)
+  })
+  it('handled occurrences (an entry with the date, or a skip) and fully reserved funds list no scheduled reserve', () => {
+    expect(one(funds([fund(MONTHLY)], [ent({ id: 'e1', occurrence_date: '2026-12-05' })]))).toEqual([])
+    expect(one(funds([fund(MONTHLY)], [], { skips: [{ fund_id: 'f1', occurrence_date: '2026-12-05' }] }))).toEqual([])
+    expect(one(funds([fund({ ...MONTHLY, target_amount_minor: 100000 })], [ent({ id: 'e1' })])).map((x) => x.text)).toEqual(['Christmas is fully reserved']) // 100%: no scheduled reserve either
+  })
+  it('a snapshot saved before skips existed lists the occurrence and never fails', () => {
+    const old = { funds: [fund(MONTHLY)], entries: [], linked: [] } as FundsBaseline
+    expect(one(old).map((x) => x.text)).toEqual([`Reserve ${formatPeso(50000)} for Christmas`])
+  })
+  it('suggests min(amount, Left to reserve)', () => {
+    const f = fund({ ...MONTHLY, target_amount_minor: 120000 })
+    expect(one(funds([f], [ent({ id: 'e1', amount_minor: 90000 })]))[0]!.text).toBe(`Reserve ${formatPeso(30000)} for Christmas`)
+  })
+  it('fully reserved: 99.99% is not, exactly 100% is; it goes to the Reserved view and the key has no amount', () => {
+    const f = fund({ target_amount_minor: 100000 })
+    expect(one(funds([f], [ent({ id: 'e1', amount_minor: 99999 })]))).toEqual([])
+    const [x] = one(funds([f], [ent({ id: 'e1', amount_minor: 100000 })]))
+    expect(x).toMatchObject({ text: 'Christmas is fully reserved', target: 'reserved', urgent: false })
+    expect(x!.key).toBe('w1:fund:f1:full')
+    expect(one(funds([fund()], [ent({ id: 'e1', amount_minor: 100000 })]))).toEqual([]) // no target: never fully reserved
+  })
+  it('target date: 7 days is listed, 8 is not, passed is urgent; fully reserved or no target says nothing about it', () => {
+    const tgt = (d: string, entries: FundEntry[] = []) => one(funds([fund({ target_amount_minor: 100000, target_date: d })], entries))
+    expect(tgt('2026-12-12').map((x) => x.text)).toEqual(['Christmas: target date in 7 days'])
+    expect(tgt('2026-12-13')).toEqual([])
+    expect(tgt('2026-12-05').map((x) => x.text)).toEqual(['Christmas: target date is today'])
+    const passed = tgt('2026-12-04')[0]!
+    expect(passed).toMatchObject({ text: 'Christmas: target date passed', urgent: true, target: 'reserved' })
+    expect(passed.key).toBe('w1:fund:f1:target-passed')
+    expect(tgt('2026-12-10')[0]!.key).toBe('w1:fund:f1:target-soon')
+    expect(tgt('2026-12-04', [ent({ id: 'e', amount_minor: 100000 })]).map((x) => x.text)).toEqual(['Christmas is fully reserved'])
+    expect(one(funds([fund({ target_date: '2026-12-04' })]))).toEqual([]) // a date without a target
+    expect(one(funds([fund({ target_amount_minor: 100000 })]))).toEqual([]) // a target without a date
+  })
+  it('an overspent fund is urgent, goes to the Reserved view, and its key carries no amount', () => {
+    const f = fund()
+    const items = [{ ...outboxItem('x1', { amount_minor: 30000, reserved_fund_id: 'f1' } as Partial<NewTransaction>) }]
+    const [x] = run(funds([f], [ent({ id: 'e', amount_minor: 10000 })]), undefined, items)
+    expect(x).toMatchObject({ text: `Christmas is overspent by ${formatPeso(20000)}`, urgent: true, target: 'reserved' })
+    expect(x!.key).toBe('w1:fund:f1:overspent')
+  })
+  it('over-reserved: an asset account whose Free is below zero, with the pending-aware balance', () => {
+    const i = inputs({ accounts: [acct({ currentBalanceMinor: 80000 })] })
+    const fb = funds([fund()], [ent({ id: 'e', amount_minor: 100000 })])
+    const [x] = run(fb, i)
+    expect(x).toMatchObject({ text: `Wallet cash is over-reserved by ${formatPeso(20000)}`, urgent: true, target: 'reserved' })
+    expect(x!.key).toBe('w1:fund:account:a1:over')
+    expect(run(funds([fund()], [ent({ id: 'e', amount_minor: 80000 })]), i)).toEqual([]) // Free exactly 0
+    // a queued expense lowers the balance, so the account becomes over-reserved at once
+    expect(run(funds([fund()], [ent({ id: 'e', amount_minor: 80000 })]), i, [outboxItem('p1', { amount_minor: 1 })]).map((y) => y.text)).toEqual([`Wallet cash is over-reserved by ${formatPeso(1)}`])
+  })
+  it('a credit account is never "over-reserved"', () => {
+    const i = inputs({ accounts: [acct({ currentBalanceMinor: 1000000 }), card({ currentBalanceMinor: -900000 })] })
+    expect(run(funds([fund()]), i)).toEqual([])
+  })
+  it('a wallet without funds, and one whose funds list is empty, adds nothing; no key ever holds an amount', () => {
+    expect(run(funds([]))).toEqual([])
+    expect(run(undefined)).toEqual([])
+    const all = one(funds([fund({ ...MONTHLY, target_amount_minor: 100000, target_date: '2026-12-04' })], [ent({ id: 'e', amount_minor: 150000 })]))
+    expect(all.length).toBeGreaterThan(0)
+    for (const x of all) for (const amount of ['50000', '100000', '150000', '500']) expect(x.key).not.toContain(amount)
+  })
+  it('an archived wallet is not covered, so none of its funds notify', () => {
+    const archivedBaseline = base([]) // archived wallets are left out of Baseline.wallets by the loader
+    expect(build(archivedBaseline).notices).toEqual([])
+  })
+  it('a wallet whose funds could not be loaded is named and left out with its keys retained; other wallets still notify', () => {
+    const c = build(base([wb(null, inputs(), W2), wb(funds([fund({ ...MONTHLY, schedule_start_date: '2026-12-01', schedule_end_date: '2026-12-01' })]))]))
+    expect(c.missing).toEqual(['Family'])
+    expect(c.retain).toEqual({ all: false, scopes: ['w2'] })
+    expect(c.notices.filter((x) => x.group === 'reserved')).toHaveLength(1)
+    expect(c.notices.every((x) => x.scope === 'w1')).toBe(true)
+  })
+  it('sits between Wishlist and Activity, and urgent items come first within the group', () => {
+    const b = base([wb(funds([fund({ id: 'a', name: 'A', target_amount_minor: 100000 }), fund({ id: 'b', name: 'B', ...MONTHLY, schedule_start_date: '2026-12-01', schedule_end_date: '2026-12-01' })], [ent({ id: 'e', fund_id: 'a', amount_minor: 100000 })]))], snapshot([wl({ name: 'Bike', target_date: '2026-12-01' })]))
+    const groups = build(b).notices.map((x) => x.group)
+    expect(groups).toContain('wishlist')
+    expect(groups.lastIndexOf('wishlist')).toBeLessThan(groups.indexOf('reserved'))
+    const reserved = build(b).notices.filter((x) => x.group === 'reserved')
+    expect(reserved.map((x) => x.urgent)).toEqual([true, false]) // the overdue scheduled reserve before "fully reserved"
+    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'activity'])
+    expect(GROUP_TITLE.reserved).toBe('Reserved funds')
   })
 })
 

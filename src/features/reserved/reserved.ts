@@ -2,7 +2,7 @@
  * Reserved funds (spec 12.3): types, rules and the projection over the outbox. No React, no Supabase. Everything is computed on
  * the device from server rows plus this device's pending outbox items, so a queued linked expense lowers Reserved at once.
  */
-import { assertMinor, fundBalances, fundProgress, formatMinor, formatPeso, isCalendarDate, parseMinor, reservedByAccount, walletReserved, type EntryKind, type FundProgress, type Minor } from '../../domain/finance'
+import { addDays, assertMinor, classifyOccurrences, fundBalances, fundProgress, formatMinor, formatPeso, isCalendarDate, nextOccurrenceOnOrAfter, occurrenceKey, parseMinor, RECURRING_MAX_INTERVAL, reservedByAccount, shortDay, walletReserved, type EntryKind, type FundProgress, type Minor, type RecurringRuleRef } from '../../domain/finance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { localSpend } from '../offline/outbox/projection'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
@@ -23,8 +23,17 @@ export interface ReservedFund {
   note: string | null
   created_by: string | null // null once the creator deleted their account (Former member)
   created_at: string
+  /**
+   * The optional reserve schedule (spec 12.3): all five set or all empty. ABSENT in a snapshot saved before scheduled reserving, which
+   * reads as "no schedule" (fundSchedule); the snapshot is revalidated on every load, so the next successful load fills them in.
+   */
+  schedule_amount_minor?: Minor | null
+  schedule_frequency?: ScheduleFrequency | null
+  schedule_interval?: number | null
+  schedule_start_date?: string | null
+  schedule_end_date?: string | null
 }
-export const FUND_COLUMNS = 'id, wallet_id, account_id, name, target_amount_minor, target_date, wishlist_item_id, event_id, note, created_by, created_at'
+export const FUND_COLUMNS = 'id, wallet_id, account_id, name, target_amount_minor, target_date, wishlist_item_id, event_id, note, created_by, created_at, schedule_amount_minor, schedule_frequency, schedule_interval, schedule_start_date, schedule_end_date'
 
 export interface FundEntry {
   id: string
@@ -36,14 +45,24 @@ export interface FundEntry {
   note: string | null
   created_by: string | null
   created_at: string
+  /** The scheduled occurrence this reserve entry is for (set at creation, never changed). Absent in a snapshot saved before scheduled reserving. */
+  occurrence_date?: string | null
 }
-export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at'
+export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at, occurrence_date'
+
+/** One skipped scheduled occurrence of a fund (stored on the server; can be undone). */
+export interface FundSkip {
+  fund_id: string
+  occurrence_date: string
+}
 
 /** What the Dashboard snapshot saves for one wallet: its funds, their entries and every transaction that carries a fund link. */
 export interface FundsBaseline {
   funds: ReservedFund[]
   entries: FundEntry[]
   linked: TransactionRow[]
+  /** Skipped scheduled reserves. ABSENT in a snapshot saved before scheduled reserving: that means "none known", never an error. */
+  skips?: FundSkip[]
 }
 
 export const fundsKey = (userId: string, walletId: string) => `${userId}:funds:${walletId}`
@@ -134,9 +153,25 @@ export interface FundInput {
   note: string
   linkKind: LinkKind
   linkId: string
+  /** "Reserve on a schedule" (spec 12.3). Off = no schedule; the other fields are then ignored. */
+  scheduleOn: boolean
+  scheduleAmount: string
+  scheduleFrequency: ScheduleFrequency
+  scheduleInterval: string
+  scheduleStart: string
+  scheduleEnd: string
 }
 
-export interface NewFund {
+/** The five schedule columns as the table takes them: all set or all null. */
+export interface NewSchedule {
+  schedule_amount_minor: Minor | null
+  schedule_frequency: ScheduleFrequency | null
+  schedule_interval: number | null
+  schedule_start_date: string | null
+  schedule_end_date: string | null
+}
+
+export interface NewFund extends NewSchedule {
   account_id: string
   name: string
   target_amount_minor: Minor | null
@@ -146,7 +181,7 @@ export interface NewFund {
   event_id: string | null
 }
 
-export const blankFund = (accountId = ''): FundInput => ({ name: '', accountId, target: '', targetDate: '', note: '', linkKind: 'none', linkId: '' })
+export const blankFund = (accountId = ''): FundInput => ({ name: '', accountId, target: '', targetDate: '', note: '', linkKind: 'none', linkId: '', scheduleOn: false, scheduleAmount: '', scheduleFrequency: 'monthly', scheduleInterval: '1', scheduleStart: '', scheduleEnd: '' })
 
 export const fundToInput = (f: ReservedFund): FundInput => ({
   name: f.name,
@@ -156,6 +191,7 @@ export const fundToInput = (f: ReservedFund): FundInput => ({
   note: f.note ?? '',
   linkKind: f.wishlist_item_id ? 'wishlist' : f.event_id ? 'event' : 'none',
   linkId: f.wishlist_item_id ?? f.event_id ?? '',
+  ...scheduleToInput(fundSchedule(f)),
 })
 
 /** Mirrors the DB CHECKs; the server validates everything again. */
@@ -177,6 +213,8 @@ export function parseFund(i: FundInput): { ok: true; value: NewFund } | { ok: fa
   const note = i.note.trim() || null
   if (note && note.length > NOTE_MAX) return { ok: false, error: `The note must be ${NOTE_MAX} characters or fewer.` }
   if (i.linkKind !== 'none' && !i.linkId) return { ok: false, error: i.linkKind === 'wishlist' ? 'Choose the wishlist item, or link to nothing.' : 'Choose the event, or link to nothing.' }
+  const schedule = parseSchedule(i)
+  if (!schedule.ok) return schedule
   return {
     ok: true,
     value: {
@@ -187,6 +225,7 @@ export function parseFund(i: FundInput): { ok: true; value: NewFund } | { ok: fa
       note,
       wishlist_item_id: i.linkKind === 'wishlist' ? i.linkId : null,
       event_id: i.linkKind === 'event' ? i.linkId : null,
+      ...schedule.value,
     },
   }
 }
@@ -202,6 +241,8 @@ export interface NewEntry {
   amount_minor: Minor
   entry_date: string
   note: string | null
+  /** Only on a reserve for a scheduled occurrence (set at creation, never changed). */
+  occurrence_date?: string
 }
 
 export const capMessage = (kind: EntryKind | 'spend', cap: Minor): string => {
@@ -210,7 +251,7 @@ export const capMessage = (kind: EntryKind | 'spend', cap: Minor): string => {
   return kind === 'reserve' ? `You can reserve at most ${peso}: the free money on this account.` : kind === 'release' ? `You can release at most ${peso}: what is reserved in this fund.` : `You can spend at most ${peso}: what is reserved in this fund.`
 }
 
-export function parseEntry(kind: EntryKind, i: EntryInput, cap: Minor): { ok: true; value: NewEntry } | { ok: false; error: string } {
+export function parseEntry(kind: EntryKind, i: EntryInput, cap: Minor, occurrenceDate?: string): { ok: true; value: NewEntry } | { ok: false; error: string } {
   let amount: Minor
   try {
     amount = assertMinor(parseMinor(i.amount.trim()))
@@ -222,7 +263,7 @@ export function parseEntry(kind: EntryKind, i: EntryInput, cap: Minor): { ok: tr
   if (!isCalendarDate(i.date)) return { ok: false, error: 'Choose the date.' }
   const note = i.note.trim() || null
   if (note && note.length > NOTE_MAX) return { ok: false, error: `The note must be ${NOTE_MAX} characters or fewer.` }
-  return { ok: true, value: { kind, amount_minor: amount, entry_date: i.date, note } }
+  return { ok: true, value: { kind, amount_minor: amount, entry_date: i.date, note, ...(kind === 'reserve' && occurrenceDate ? { occurrence_date: occurrenceDate } : {}) } }
 }
 
 /** The account's free money for the reserve cap: balance (pending items included) minus Reserved on the account. */
@@ -305,3 +346,123 @@ export function linkLabel(f: Pick<ReservedFund, 'wishlist_item_id' | 'event_id'>
   if (f.event_id) return events.has(f.event_id) ? `Event · ${events.get(f.event_id)}` : null
   return null
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Scheduled reserving (spec 12.3): at most one schedule per fund; occurrences are computed, never stored
+// ---------------------------------------------------------------------------------------------------------
+export type ScheduleFrequency = 'weekly' | 'monthly'
+
+export const ALREADY_RESERVED = 'This reserve was already recorded.'
+
+export interface FundSchedule {
+  amountMinor: Minor
+  frequency: ScheduleFrequency
+  interval: number
+  startDate: string
+  endDate: string | null
+}
+
+/** The fund's schedule, or null when it has none (also for a snapshot saved before the feature, and for a partial row). */
+export function fundSchedule(f: Pick<ReservedFund, 'schedule_amount_minor' | 'schedule_frequency' | 'schedule_interval' | 'schedule_start_date' | 'schedule_end_date'>): FundSchedule | null {
+  const { schedule_amount_minor: amount, schedule_frequency: frequency, schedule_interval: interval, schedule_start_date: start } = f
+  if (amount == null || interval == null || start == null || (frequency !== 'weekly' && frequency !== 'monthly')) return null
+  return { amountMinor: amount, frequency, interval, startDate: start, endDate: f.schedule_end_date ?? null }
+}
+
+const scheduleToInput = (s: FundSchedule | null): Pick<FundInput, 'scheduleOn' | 'scheduleAmount' | 'scheduleFrequency' | 'scheduleInterval' | 'scheduleStart' | 'scheduleEnd'> =>
+  s
+    ? { scheduleOn: true, scheduleAmount: formatMinor(s.amountMinor), scheduleFrequency: s.frequency, scheduleInterval: String(s.interval), scheduleStart: s.startDate, scheduleEnd: s.endDate ?? '' }
+    : { scheduleOn: false, scheduleAmount: '', scheduleFrequency: 'monthly', scheduleInterval: '1', scheduleStart: '', scheduleEnd: '' }
+
+export const NO_SCHEDULE: NewSchedule = { schedule_amount_minor: null, schedule_frequency: null, schedule_interval: null, schedule_start_date: null, schedule_end_date: null }
+
+/** Mirrors the DB CHECK: the five fields are all set or all empty. Off = all empty (this also removes an existing schedule). */
+export function parseSchedule(i: Pick<FundInput, 'scheduleOn' | 'scheduleAmount' | 'scheduleFrequency' | 'scheduleInterval' | 'scheduleStart' | 'scheduleEnd'>): { ok: true; value: NewSchedule } | { ok: false; error: string } {
+  if (!i.scheduleOn) return { ok: true, value: NO_SCHEDULE }
+  let amount: Minor
+  try {
+    amount = assertMinor(parseMinor(i.scheduleAmount.trim()))
+  } catch {
+    return { ok: false, error: 'Enter a valid schedule amount, e.g. 500 or 250.50.' }
+  }
+  if (amount <= 0) return { ok: false, error: 'The schedule amount must be greater than zero.' }
+  if (i.scheduleFrequency !== 'weekly' && i.scheduleFrequency !== 'monthly') return { ok: false, error: 'Choose weekly or monthly.' }
+  const interval = Number(i.scheduleInterval)
+  if (!/^\d{1,2}$/.test(i.scheduleInterval.trim()) || interval < 1 || interval > RECURRING_MAX_INTERVAL) return { ok: false, error: `Repeat every 1 to ${RECURRING_MAX_INTERVAL}.` }
+  if (!isCalendarDate(i.scheduleStart)) return { ok: false, error: 'Choose the first reserve date.' }
+  if (i.scheduleEnd && !isCalendarDate(i.scheduleEnd)) return { ok: false, error: 'Choose a valid end date, or leave it empty.' }
+  if (i.scheduleEnd && i.scheduleEnd < i.scheduleStart) return { ok: false, error: 'The end date cannot be before the first reserve date.' }
+  return { ok: true, value: { schedule_amount_minor: amount, schedule_frequency: i.scheduleFrequency, schedule_interval: interval, schedule_start_date: i.scheduleStart, schedule_end_date: i.scheduleEnd || null } }
+}
+
+/** "₱500.00 monthly from 1 Dec", "₱250.00 every 2 weeks from 3 Jan until 28 Feb". */
+export function scheduleText(s: FundSchedule): string {
+  const every = s.interval === 1 ? (s.frequency === 'weekly' ? 'weekly' : 'monthly') : `every ${s.interval} ${s.frequency === 'weekly' ? 'weeks' : 'months'}`
+  return `${formatPeso(s.amountMinor)} ${every} from ${shortDay(s.startDate)}${s.endDate ? ` until ${shortDay(s.endDate)}` : ''}`
+}
+
+/** The suggested amount of a reserve: the schedule's amount, or Left to reserve when that is smaller (no target: the amount). */
+export const suggestedAmount = (amountMinor: Minor, progress: Pick<FundProgress, 'left'> | null): Minor => (progress ? Math.min(amountMinor, progress.left) : amountMinor)
+
+/** Handled occurrences (occurrenceKey of fund id and date): a reserve entry linked to the occurrence, or a skip. A missing `skips` is "none known". */
+export function handledReserveKeys(entries: readonly Pick<FundEntry, 'fund_id' | 'occurrence_date'>[], skips: readonly FundSkip[] | undefined): Set<string> {
+  const keys = new Set<string>()
+  for (const e of entries) if (e.occurrence_date) keys.add(occurrenceKey(e.fund_id, e.occurrence_date))
+  for (const s of skips ?? []) keys.add(occurrenceKey(s.fund_id, s.occurrence_date))
+  return keys
+}
+
+/** One due or upcoming scheduled reserve. */
+export interface ScheduledReserve {
+  view: FundView
+  schedule: FundSchedule
+  date: string
+  overdue: boolean
+  /** min(schedule amount, Left to reserve); the form can change it and still caps it at Free. */
+  suggested: Minor
+}
+
+export interface ScheduledReserves {
+  /** Oldest first; at most 12 per fund (the rest are counted in `earlierTotal`, never skipped). */
+  due: ScheduledReserve[]
+  /** Soonest first, within 7 days. */
+  upcoming: ScheduledReserve[]
+  earlierTotal: number
+}
+
+/**
+ * Due and upcoming scheduled reserves of a wallet's funds, with the SAME schedule function and rules as recurring rules (the fund id
+ * stands in for the rule id). While a fund with a target is fully reserved it has none; they are listed again when Reserved drops
+ * below the target. A fund without a target follows its end date only.
+ */
+export function scheduledReserves(funds: readonly FundView[], skips: readonly FundSkip[] | undefined, today: string): ScheduledReserves {
+  const byId = new Map<string, { view: FundView; schedule: FundSchedule }>()
+  const refs: RecurringRuleRef[] = []
+  for (const view of funds) {
+    const schedule = fundSchedule(view.fund)
+    if (!schedule || view.progress?.full) continue
+    byId.set(view.fund.id, { view, schedule })
+    refs.push({ id: view.fund.id, frequency: schedule.frequency, interval: schedule.interval, startDate: schedule.startDate, endDate: schedule.endDate, paused: false })
+  }
+  const lists = classifyOccurrences(refs, handledReserveKeys(funds.flatMap((v) => v.entries), skips), today)
+  const make = (o: { ruleId: string; date: string; overdue: boolean }): ScheduledReserve[] => {
+    const f = byId.get(o.ruleId)
+    return f ? [{ ...f, date: o.date, overdue: o.overdue, suggested: suggestedAmount(f.schedule.amountMinor, f.view.progress) }] : []
+  }
+  return { due: lists.due.flatMap(make), upcoming: lists.upcoming.flatMap(make), earlierTotal: lists.earlierTotal }
+}
+
+/** The next unhandled occurrence on or after today (whether or not the fund is fully reserved), or null when the schedule has ended. */
+export function nextScheduledDate(schedule: FundSchedule, handled: ReadonlySet<string>, fundId: string, today: string): string | null {
+  const s = { frequency: schedule.frequency, interval: schedule.interval, startDate: schedule.startDate, endDate: schedule.endDate }
+  let d = nextOccurrenceOnOrAfter(s, today)
+  for (let n = 0; d !== null && handled.has(occurrenceKey(fundId, d)) && n < 500; n++) d = nextOccurrenceOnOrAfter(s, addDays(d, 1))
+  return d
+}
+
+/** A fund's skipped occurrences, oldest first. */
+export const skipsOfFund = (skips: readonly FundSkip[] | undefined, fundId: string): FundSkip[] =>
+  (skips ?? []).filter((s) => s.fund_id === fundId).sort((a, b) => (a.occurrence_date < b.occurrence_date ? -1 : a.occurrence_date > b.occurrence_date ? 1 : 0))
+
+/** "Reserve for Christmas". */
+export const reserveTitle = (fundName: string) => `Reserve for ${fundName}`

@@ -523,6 +523,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 .rf-list li:last-child { padding-bottom: 0; border-bottom: 0; }
 .rf-item { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .rf-item small { color: var(--c-muted); }
+.rf-sched { display: grid; gap: var(--s-3); border: 0; margin: 0; padding: 0; min-width: 0; } /* scheduled reserving: phone stacks; the two selects share a row */
+.rf-sched-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-3); }
+.rf-sched .note { margin: 0; }
+.rf-skipped small { color: var(--c-muted); }
 .ev-reserved { margin: var(--s-2) 0 0; color: var(--c-muted); }
 .account-reserved { color: var(--c-muted); }
 @media (min-width: 640px) {

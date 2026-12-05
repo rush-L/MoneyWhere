@@ -46,7 +46,7 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
     const out: WalletExportInput[] = []
     for (const [i, wallet] of mine.entries()) {
       onProgress({ done: i + 1, total: mine.length + 1, label: `Loading wallet ${i + 1} of ${mine.length}: ${wallet.name}…` })
-      const [m, a, c, b, ev, t, rules, skips, plans, rf, rfe] = await Promise.all([
+      const [m, a, c, b, ev, t, rules, skips, plans, rf, rfe, rfs] = await Promise.all([
         members.listMembers(wallet.id),
         accounts.list(wallet.id),
         categories.list(wallet.id),
@@ -58,8 +58,9 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
         installments.list(wallet.id),
         funds.list(wallet.id),
         funds.listEntries(wallet.id),
+        funds.listSkips(wallet.id),
       ])
-      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe })
+      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe, reservedFundSkips: rfs })
     }
     onProgress({ done: mine.length + 1, total: mine.length + 1, label: 'Building the file…' })
     return buildExport({ userId, exportedAt: new Date(), profile, wallets: out, privateWishlistItems: allItems.filter((i) => i.wallet_id === null), incomeDeclaration: { netMonthlyIncomeMinor: profile.netMonthlyIncomeMinor, workHoursPerWeek: profile.workHoursPerWeek } })

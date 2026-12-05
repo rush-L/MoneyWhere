@@ -5,23 +5,25 @@
  * the Upcoming & due card and the Wishlist use (projectDashboard, classifyOccurrences + handledKeys, itemStatus +
  * itemFigures + linkedView), so the centre can never disagree with them. Pending outbox items count exactly as there.
  */
-import { addDays, classifyOccurrences, daysBetween, formatPeso } from '../../domain/finance'
+import { addDays, classifyOccurrences, daysBetween, formatPeso, overReservedAccounts, shortDay } from '../../domain/finance'
 import type { DashboardData, DashboardInputs } from '../dashboard/dashboard'
-import { projectDashboard } from '../offline/localFinance'
+import { isCreditType } from '../accounts/account'
+import { projectAccounts, projectDashboard } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { classifyPayments, handledPayments, paymentTitle } from '../installments/installments'
 import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/recurring'
 import type { RecurringData } from '../recurring/recurringData'
 import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type WishlistSnapshot } from '../wishlist/wishlist'
+import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
-export type Group = 'bills' | 'budgets' | 'wishlist' | 'activity'
+export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'activity'
 /** Groups are shown in this order (spec 16). */
-export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'activity']
-export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', activity: 'Activity' }
+export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'activity']
+export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', activity: 'Activity' }
 
-/** Where tapping a notification goes: the Dashboard with that wallet, the Wishlist tab, or that wallet's Transactions. */
-export type NoticeTarget = 'dashboard' | 'wishlist' | 'transactions'
+/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved view, the Wishlist tab, or that wallet's Transactions. */
+export type NoticeTarget = 'dashboard' | 'reserved' | 'wishlist' | 'transactions'
 
 export const WISHLIST_SCOPE = 'wishlist'
 /** Days ahead that count as "soon" for a credit due date, a recurring occurrence and a wishlist target date (spec 16). */
@@ -54,6 +56,11 @@ export interface WalletBaseline {
   wallet: Wallet
   inputs: DashboardInputs | null
   recurring: RecurringData | null
+  /**
+   * The wallet's funds, entries, skips and linked expenses (spec 12.3). null = could not be loaded (and has no saved snapshot), which
+   * leaves the wallet out like the other data. Absent = no fund data was asked for (treated as no funds).
+   */
+  funds?: FundsBaseline | null
 }
 
 /** Server baselines (network, else the per-user snapshot) before pending outbox items are applied. */
@@ -81,14 +88,7 @@ export interface Computed {
   retain: Retain
 }
 
-const SHORT_DAY = new Intl.DateTimeFormat('en-PH', { day: 'numeric', month: 'short', timeZone: 'UTC' })
-/** "2026-12-09" -> "9 Dec". Display only. */
-export function shortDay(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) return date
-  const p = Object.fromEntries(SHORT_DAY.formatToParts(d).map((x) => [x.type, x.value]))
-  return `${p.day} ${p.month}`
-}
+export { shortDay }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -173,6 +173,48 @@ function wishlistNotices(snapshot: WishlistSnapshot, wallets: ReadonlyMap<string
   return out
 }
 
+/**
+ * Reserved funds (spec 12.3 and 16), from the SAME functions the Reserved view and the Upcoming & due card use: buildFunds (pending linked
+ * expenses included), scheduledReserves and overReservedAccounts. Keys name the fund (or the account) and its state, never an amount.
+ */
+function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: FundsBaseline }, items: readonly OutboxItem[], today: string): Notice[] {
+  const { wallet } = w
+  const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, urgent: false }
+  const mine = items.filter((i) => i.wallet_id === wallet.id)
+  const figures = buildFunds(w.funds, mine, wallet.id)
+  if (figures.funds.length === 0) return []
+  const out: Notice[] = []
+  const horizon = addDays(today, SOON_DAYS)
+
+  const sched = scheduledReserves(figures.funds, w.funds.skips, today)
+  for (const r of sched.due) {
+    out.push({ ...base, key: `${wallet.id}:fund:${r.view.fund.id}:reserve:${r.date}:due`, group: 'reserved', text: `Reserve ${formatPeso(r.suggested)} for ${r.view.fund.name}`, overdue: r.overdue, urgent: r.overdue, date: r.date, target: 'dashboard' })
+  }
+  for (const r of sched.upcoming) {
+    out.push({ ...base, key: `${wallet.id}:fund:${r.view.fund.id}:reserve:${r.date}:upcoming`, group: 'reserved', text: `Reserve ${formatPeso(r.suggested)} for ${r.view.fund.name} on ${shortDay(r.date)}`, date: r.date, target: 'dashboard' })
+  }
+
+  for (const v of figures.funds) {
+    const { fund } = v
+    if (v.progress?.full) {
+      out.push({ ...base, key: `${wallet.id}:fund:${fund.id}:full`, group: 'reserved', text: `${fund.name} is fully reserved`, date: fund.target_date, target: 'reserved' })
+    } else if (v.progress && fund.target_date !== null && fund.target_date <= horizon) {
+      const passed = fund.target_date < today
+      out.push({ ...base, key: `${wallet.id}:fund:${fund.id}:${passed ? 'target-passed' : 'target-soon'}`, group: 'reserved', text: `${fund.name}: ${daysText(daysBetween(today, fund.target_date))}`, urgent: passed, date: fund.target_date, target: 'reserved' })
+    }
+    if (v.overspent > 0) {
+      out.push({ ...base, key: `${wallet.id}:fund:${fund.id}:overspent`, group: 'reserved', text: `${fund.name} is overspent by ${formatPeso(v.overspent)}`, urgent: true, date: null, target: 'reserved' })
+    }
+  }
+
+  // Free below zero on an asset account (the pending-aware balances the Reserved view and the Dashboard use).
+  const assets = projectAccounts(w.inputs, mine, wallet.id).filter((a) => !isCreditType(a.type))
+  for (const o of overReservedAccounts(assets, figures.byAccount)) {
+    out.push({ ...base, key: `${wallet.id}:fund:account:${o.accountId}:over`, group: 'reserved', text: `${o.name} is over-reserved by ${formatPeso(o.overBy)}`, urgent: true, date: null, target: 'reserved' })
+  }
+  return out
+}
+
 /** Urgent first, then by date (none last), then a stable tiebreak (wallet name, key). */
 export function compareNotices(a: Notice, b: Notice): number {
   if (a.urgent !== b.urgent) return a.urgent ? -1 : 1
@@ -195,12 +237,13 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): 
   const scopes: string[] = []
   if (!b.walletsLoaded) return { notices, missing: ['Your wallets'], retain: { all: true, scopes } }
   for (const w of b.wallets) {
-    if (!w.inputs || !w.recurring) {
+    if (!w.inputs || !w.recurring || w.funds === null) {
       missing.push(w.wallet.name)
       scopes.push(w.wallet.id)
       continue
     }
     notices.push(...walletNotices({ ...w, inputs: w.inputs, recurring: w.recurring }, outbox, b.today))
+    if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today))
   }
   if (b.wishlist) notices.push(...wishlistNotices(b.wishlist, new Map(b.wallets.map((w) => [w.wallet.id, w.wallet])), outbox, b.today))
   else {
