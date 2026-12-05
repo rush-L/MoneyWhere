@@ -38,6 +38,7 @@ const base = (extra: Tables = {}): Tables => ({
   transactions: [],
   recurring_rules: [],
   recurring_skips: [],
+  wishlist_items: [],
   ...extra,
 })
 const txRows = (n: number) =>
@@ -57,6 +58,14 @@ describe('loadExport', () => {
     expect(doc.wallets[0]!.recurring_rules[0]).toMatchObject({ id: 'r1', amount_minor: 150000, frequency: 'monthly', interval: 1, created_by: ME })
     expect(doc.wallets[0]!.recurring_skips).toEqual([{ rule_id: 'r1', occurrence_date: '2026-11-01' }])
     expect(doc.wallets[0]!.transactions[0]).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-10-01' })
+  })
+  it('includes the wishlist items the user can see: private ones separately, wallet ones under their wallet, plus their own declaration', async () => {
+    const mk = (id: string, wallet_id: string | null) => ({ id, wallet_id, created_by: ME, name: id, target_minor: 100, funding_account_id: null, category_id: null, target_date: null, wait_until: null, note: null, decision: 'planned', created_at: 'x' })
+    const profile = { id: ME, display_name: 'Me', avatar_url: null, created_at: 'a', updated_at: 'b', net_monthly_income_minor: 3000000, work_hours_per_week: 40 }
+    const doc = await loadExport(fakeClient(base({ profiles: [profile], wishlist_items: [mk('priv', null), mk('shared', 'w1'), mk('other-wallet', 'w9')] })).client, ME)
+    expect(doc.wishlist_private_items.map((i) => i.id)).toEqual(['priv'])
+    expect(doc.wallets[0]!.wishlist_items.map((i) => i.id)).toEqual(['shared'])
+    expect(doc.income_declaration).toEqual({ net_monthly_income_minor: 3000000, work_hours_per_week: 40 })
   })
   it('exports every one of 2,500 transactions and 1,200 budgets (paged past the 1000-row cap)', async () => {
     const { client, calls } = fakeClient(base({ transactions: txRows(2500), budgets: budgetRows(1200) }))

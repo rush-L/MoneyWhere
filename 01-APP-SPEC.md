@@ -215,6 +215,9 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Edit / pause / delete **own** recurring rules | Yes | Yes |
 | Edit / pause / delete **another member's** or an anonymized recurring rule | Yes | No |
 | Confirm or skip any rule's occurrence | Yes | Yes |
+| Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
+| Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
+| Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -512,6 +515,91 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 - **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount and creator (or *Former member*). It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
 - Due and upcoming counts are not notifications. Reminders by push or email stay deferred (section 16).
 
+## 9.4 Wishlist
+
+The **Wishlist** records things a person wants to buy, lets them wait before deciding, funds the purchase gradually with real transfers, and records the purchase as a normal expense. It is a main-navigation tab of its own (Dashboard, Wallets, Wishlist, Reports, Profile).
+
+**Item fields**
+
+```text
+Name                 1 to 80 characters
+Target amount        greater than zero, integer minor units, in the wallet's currency (PHP when no wallet)
+Wallet               optional
+Funding account      optional; an asset account (Cash, E-wallet, Bank) of the item's wallet
+Category             optional; an active expense category of the item's wallet; used to prefill the purchase
+Target date          optional
+Wait until           optional; the end of the waiting period
+Note                 optional, up to 500 characters
+Decision             waiting, planned or cancelled
+created_by           system-set
+```
+
+The server validates every field. A funding account or category needs a wallet, and must belong to it.
+
+**Visibility and permissions**
+
+- An item **without a wallet is private**: only its creator can see, edit or delete it. It cannot be funded or bought until it has a wallet.
+- An item **with a wallet is shared with that wallet**: every current member can see it, edit its fields, fund it, withdraw from it and mark it bought. Only its creator (while still a member) or the wallet owner can delete it, unassign it or move it to another wallet.
+- The wallet can be changed or removed only while the item has **no linked transactions**. Afterwards the item stays in that wallet.
+- A former member's items stay in the wallet and show *Former member* as creator. The owner can still delete them.
+- While a wallet is archived, its items can be edited like budgets, but nothing can be funded, withdrawn or bought, because those are transaction writes (section 5).
+
+**Status**
+
+The status is computed from the stored decision and the linked purchase:
+
+| Status | When |
+|---|---|
+| **Waiting** | decision is waiting and the wait-until date is after today |
+| **Still want it?** | decision is waiting and the wait-until date is today or earlier |
+| **Planned** | decision is planned |
+| **Bought** | a linked purchase expense exists (on the server or in this device's outbox), whatever the decision |
+| **Cancelled** | decision is cancelled and there is no linked purchase |
+
+- Adding an item offers a waiting period: *No wait* (decision planned), *1 day*, *7 days*, *30 days* or a custom date (decision waiting). "Today" is the device's local date.
+- *Still want it?* offers **Keep** (decision becomes planned) or **Drop** (decision becomes cancelled). A cancelled item can be reopened as planned.
+- Funding is allowed while an item is waiting or planned. A cancelled or bought item can only be withdrawn from. This is a UI rule: the server accepts a queued funding transfer either way, so an offline replay never fails because the item was dropped meanwhile.
+
+**Funding with real transfers**
+
+- **Add funds** opens the transfer form with the item's funding account as the **destination** and the amount left as a suggestion. The person picks the source account, amount and date.
+- **Withdraw** opens the transfer form with the funding account as the **source**. The person picks the destination.
+- Both record a **normal transfer** (section 10) with an immutable link to the item (`wishlist_item_id`, set at creation and never changed). They move money between the person's accounts and never count as income or spending. Total Balance and Net Worth are unchanged by a funding transfer between asset accounts.
+- The server accepts a linked transfer only when the item belongs to the transfer's wallet and the funding account is its destination (fund) or its source (withdraw).
+- **Funded** = linked transfers into the funding account − linked transfers out of it. It can never be shown below zero. **Left** = target amount − funded, shown as zero once the target is reached. Progress = funded ÷ target, and is shown as *Funded* at 100% or more.
+- A linked transfer is edited and deleted like any other transfer, with the same permissions (section 6.1). Funded is recomputed from whatever linked transfers exist.
+- Changing the funding account later is allowed only while the item has no linked transfers.
+- Nothing is reserved. Funded money stays in its account and counts in Total Balance like any other money. Reserved Funds and *Available to spend* stay deferred (section 25).
+
+**Mark bought**
+
+- **Mark bought** opens the add-expense form prefilled with the target amount, the item's category, the funding account (if any) and the item's name as the note, in the item's wallet. If the item has no wallet, the person first assigns one.
+- Saving records a **normal expense** through the outbox (it works offline) with the immutable `wishlist_item_id` link. It counts as spending like any other expense.
+- At most one purchase expense per item. The server enforces it with a unique key. A second one, for example from another member or another device, is rejected and its outbox item becomes **BLOCKED** with *"This item was already bought."*, like a duplicate recurring confirmation (section 9.3).
+- Deleting the purchase expense makes the item Planned again (or Cancelled, if that was the decision).
+
+**Deleting an item**
+
+Deleting an item never deletes or changes a transaction. Linked transfers and the purchase keep their link and show *From a deleted wishlist item*. A queued linked transaction whose item was deleted in the meantime is still recorded, without the link. An account or category stays deletable under its own rules: deleting the category clears it from the item, and a funding account with linked transfers already cannot be deleted (section 8).
+
+**Money-time conversion**
+
+- On Profile, a person may declare their **net monthly income** (integer minor units, greater than zero) and **work hours per week** (1 to 80, default 40). Both are optional and can be cleared.
+- They are private: readable and writable only by that person. They are never shown to co-members, never part of a shared item, and never included in another member's export.
+- Each item shows its target amount, and its amount left, as work time for the **viewer**: hourly rate = monthly income × 12 ÷ 52 ÷ weekly hours. Below one hour it shows *less than 1 work hour*. Otherwise it shows whole hours, rounded to the nearest hour, for example *≈ 14 work hours*, and from one full work week also weeks to one decimal, for example *≈ 1.5 work weeks (60 h)*. Without a declaration it shows nothing, plus a link to set it on Profile.
+- The calculation is integer-safe on the device. It is advisory and is never stored.
+
+**Advisory hint**
+
+For an item with a wallet that is not yet funded, the item shows *"Your wallet's Total Balance covers this"* when that wallet's Total Balance (section 8.1, including pending outbox items) is at least the amount left. Otherwise it shows nothing. The hint always adds *"Other plans and bills may need this money too."* It never blocks anything.
+
+**Where it appears**
+
+- **Wishlist tab:** sections for *Still want it?*, *Waiting*, *Planned* (sorted by target date, then name) and a collapsed *Bought & cancelled*. Each item shows name, status, target, funded and left with a progress bar, work time, target date, wallet (or *Private*) and creator.
+- The item view lists its linked transfers and purchase.
+- In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
+- The Dashboard does not show wishlist items in this slice. Notifications for the wishlist come with section 16's next slice.
+
 ---
 
 # 10. Transfers
@@ -703,7 +791,7 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 - **Needs attention** also lists cards over their limit, and credit accounts with something owed whose payment is due within 7 days (section 7.1).
 
-**Deferred** dashboard items (section 25): planned purchases, reserved funds, and an "available to spend" figure.
+**Deferred** dashboard items (section 25): reserved funds and an "available to spend" figure. Wishlist items have their own tab (section 9.4) and are not on the Dashboard.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -711,7 +799,7 @@ Reports (section 13.1) apply these same definitions to each month of a longer pe
 
 ## 13.1 Reports
 
-Reports is a read-only main-navigation tab (Dashboard, Wallets, Reports, Profile). It shows month-by-month history computed on the device from data the user can already read. It adds no database change and no write path, and owners and members see the same reports.
+Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Reports, Profile). It shows month-by-month history computed on the device from data the user can already read. It adds no database change and no write path, and owners and members see the same reports.
 
 **Wallets**
 
@@ -795,6 +883,14 @@ Transactions must not be silently lost.
 
 **Credit cards, loans and Net Worth (sections 7.1, 8.1):** credit limit and due day are account fields, so changing them needs a connection, like every other account change. Owed, Net Worth, the limit status and the due label are computed on the device from the same balances the Dashboard shows, so pending outbox items move them at once and they work from the saved snapshot. The Reports snapshot also keeps each transaction's account and destination account, and each account's type and opening balance, which the Net Worth report needs. Notes, creators and payers are still left out. A snapshot saved before this change has none of these fields: the Net Worth report then names that wallet in a note and leaves it out, never counting it as zero, until Reports can load it again.
 
+**Wishlist (section 9.4):**
+
+- *Add funds*, *Withdraw* and *Mark bought* work offline. They queue normal transaction CREATEs with a new client UUID and the `wishlist_item_id` link. Funded, Left, the Bought status and the Total Balance hint include pending outbox items at once.
+- Creating, editing and deleting items, Keep and Drop, and the Profile income declaration need a connection. They are never queued.
+- The Wishlist tab works from a per-user snapshot of the items the user can see, saved when it last loaded, plus server and outbox transactions. It is removed on sign-out like every other snapshot. The income declaration is kept in that user's snapshot so work time shows offline.
+- A replay that hits the one-purchase key becomes **BLOCKED** with *"This item was already bought."* It is never retried, dropped or turned into a different transaction. Outbox items in every status count as the purchase on this device, so the item is not bought twice here. Dismissing the blocked item lets the device show the server's state again.
+- A replay for an item that was deleted in the meantime is recorded without the link. A replay for a wallet that was archived meanwhile is BLOCKED, as for any transaction.
+
 **Archived categories and colours (section 11.2):** archive, unarchive and colour need a connection, like every other category change. They are never queued. Archiving is allowed while this device has pending transactions for that category: the server accepts them when they sync. The categories snapshot keeps each category's archived state and colour. A snapshot saved before this change has neither, so every category reads as active with no colour until the next load.
 
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
@@ -866,7 +962,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), and all transactions of those wallets (with their recurring link fields); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring and wishlist link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -882,7 +978,8 @@ Principle: preserve valid financial records for other members, and remove the de
 | Member of shared wallets | Membership ends automatically; no prior "leave" step is required. |
 | Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
-| Profile and avatar data | Deleted. |
+| Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
+| Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
 | Shared wallets afterwards | Always have exactly one owner; a deletion that would leave a shared wallet without an owner is refused. |
@@ -1059,6 +1156,19 @@ Test:
 - Offline: snapshot used, and a wallet without a snapshot is named, not silently dropped
 - Net Worth report: month-end balances include only transactions dated on or before month end; transfers between asset and credit accounts move Total Balance and Owed but not Net Worth; the current month equals the Dashboard; several wallets sum; a snapshot from before this change is named and left out
 
+### Wishlist
+
+- Status: waiting, still want it (wait-until today and earlier), planned, bought (server or outbox purchase), cancelled; Keep, Drop and reopen
+- Funded = linked transfers in − linked transfers out of the funding account; never below zero; Left and progress at 0%, partial, exactly 100% and over; editing or deleting a linked transfer changes Funded
+- Funding transfers leave Total Balance, Net Worth, income and spending unchanged; the purchase counts as spending
+- One purchase per item: a second (another member, device or replay) is rejected and becomes BLOCKED, never a second expense; deleting the purchase reopens the item; replay of the same UUID stays idempotent
+- Linked transfer refused when the item is in another wallet or the funding account is on neither side; link fields cannot be changed by an edit; item deleted meanwhile records the transaction without a link
+- Wallet and funding account cannot change once linked transactions exist; funding account must be an asset account of the item's wallet
+- Work time: hourly rate rounding, less than 1 hour, hours, weeks, no declaration; uses the viewer's own declaration
+- Total Balance hint at, below and above the amount left, including pending outbox items
+- RLS: a private item is visible and writable only by its creator (another user, a co-member and anon denied); a wallet item is visible and editable by every current member and denied to non-members, former members, other wallets and anon; delete, unassign and move by creator or owner only (owner also for anonymized); the income declaration is readable and writable by its owner only and never through co-member functions
+- Account deletion deletes private items and anonymizes wallet items; export includes visible items, link fields and the user's own declaration only
+
 ### Credit cards, loans and Net Worth
 
 - Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
@@ -1145,9 +1255,8 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and advanced notifications | In-app budget indicators remain |
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |
-| Wishlist / Purchase Goals | |
+| Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Events | |
-| Planned purchases | Recurring transactions are built (section 9.3); reminders by push or email stay with notifications |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

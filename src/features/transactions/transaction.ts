@@ -14,9 +14,11 @@ export interface TransactionRow extends Transaction {
   /** Set only on a transaction that confirmed a recurring occurrence (spec 9.3); never changed. The rule id goes null when the rule is deleted, the date stays ("From a deleted recurring rule"). Absent in older snapshots. */
   recurring_rule_id?: string | null
   occurrence_date?: string | null
+  /** Set only on a funding transfer or the purchase of a wishlist item (spec 9.4); never changed. A link whose item no longer exists reads "From a deleted wishlist item". Absent in older snapshots. */
+  wishlist_item_id?: string | null
 }
 
-export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date'
+export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id'
 
 export interface TransactionInput {
   type: string
@@ -43,13 +45,16 @@ export interface NewTransaction {
   /** Confirming a recurring occurrence (spec 9.3): set together, only on CREATE, never sent by an edit. Absent on older outbox items. */
   recurring_rule_id?: string | null
   occurrence_date?: string | null
+  /** Funding or buying a wishlist item (spec 9.4): only on CREATE, never sent by an edit. Absent on older outbox items. */
+  wishlist_item_id?: string | null
 }
 
-/** A payload without the recurring link. Edits never carry it: the link is set once, when the transaction is created. */
+/** A payload without the recurring and wishlist links. Edits never carry them: a link is set once, when the transaction is created. */
 export const withoutLink = (t: NewTransaction): NewTransaction => {
   const rest = { ...t }
   delete rest.recurring_rule_id
   delete rest.occurrence_date
+  delete rest.wishlist_item_id
   return rest
 }
 

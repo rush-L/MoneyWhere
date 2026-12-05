@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../auth/AuthProvider'
-import { parseProfileInput, type Profile } from './profile'
+import { formatMinor } from '../../domain/finance'
+import { useOffline } from '../offline/hooks/OfflineProvider'
+import { DEFAULT_WORK_HOURS } from '../wishlist/wishlist'
+import { parseIncomeInput, parseProfileInput, type Profile } from './profile'
 import { createProfileService } from './profileService'
 import { Button } from '../../ui/Button'
 import { Field } from '../../ui/Field'
@@ -21,6 +24,11 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
   const [signOutError, setSignOutError] = useState<string | null>(null)
+  const { online } = useOffline()
+  const [income, setIncome] = useState('')
+  const [hours, setHours] = useState('')
+  const [incomeSaving, setIncomeSaving] = useState(false)
+  const [incomeMessage, setIncomeMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -30,6 +38,8 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
         setProfile(p)
         setName(p.displayName ?? '')
         setAvatar(p.avatarUrl ?? '')
+        setIncome(p.netMonthlyIncomeMinor ? formatMinor(p.netMonthlyIncomeMinor) : '')
+        setHours(p.workHoursPerWeek ? String(p.workHoursPerWeek) : '')
       },
       (e: Error) => !cancelled && setLoadError(e.message),
     )
@@ -51,6 +61,22 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
       setMessage({ kind: 'error', text: e instanceof Error ? e.message : 'Could not save your profile.' })
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function saveIncome(ev: FormEvent) {
+    ev.preventDefault()
+    const parsed = parseIncomeInput({ income, hours })
+    if (!parsed.ok) return setIncomeMessage({ kind: 'error', text: parsed.error })
+    setIncomeSaving(true)
+    setIncomeMessage(null)
+    try {
+      setProfile(await service!.updateIncome(userId, parsed.value))
+      setIncomeMessage({ kind: 'ok', text: 'Saved.' })
+    } catch (e) {
+      setIncomeMessage({ kind: 'error', text: e instanceof Error ? e.message : 'Could not save your income details.' })
+    } finally {
+      setIncomeSaving(false)
     }
   }
 
@@ -82,6 +108,22 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
             </Field>
             {message && <p role={message.kind === 'error' ? 'alert' : 'status'} className={message.kind === 'error' ? 'error' : 'note good'}>{message.text}</p>}
             <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          </form>
+        </Section>
+      </div>
+      <div className="card">
+        <Section title="Work time (private)">
+          <form onSubmit={saveIncome} noValidate>
+            <p className="field-hint">Used only on your Wishlist to show what an item costs in work time. Only you can see it: it is never shown to other members and is not part of a shared item. Leave both empty to turn it off.</p>
+            <Field label="Net monthly income (₱)">
+              <input inputMode="decimal" value={income} placeholder="e.g. 30000" onChange={(e) => setIncome(e.target.value)} disabled={incomeSaving || !online} />
+            </Field>
+            <Field label="Work hours per week" hint={`Counted as ${DEFAULT_WORK_HOURS} when empty.`}>
+              <input inputMode="numeric" value={hours} placeholder={String(DEFAULT_WORK_HOURS)} onChange={(e) => setHours(e.target.value)} disabled={incomeSaving || !online} />
+            </Field>
+            {!online && <p role="status" className="note">Changing this needs an internet connection.</p>}
+            {incomeMessage && <p role={incomeMessage.kind === 'error' ? 'alert' : 'status'} className={incomeMessage.kind === 'error' ? 'error' : 'note good'}>{incomeMessage.text}</p>}
+            <Button type="submit" disabled={incomeSaving || !online}>{incomeSaving ? 'Saving…' : 'Save'}</Button>
           </form>
         </Section>
       </div>

@@ -12,6 +12,17 @@ export class OccurrenceTakenError extends IntegrityError {
 /** The unique constraint on transactions (recurring_rule_id, occurrence_date). The id's own primary key is a different constraint, so the idempotent same-id replay is never confused with it. */
 export const OCCURRENCE_KEY = 'transactions_recurring_occurrence_key'
 
+/** Shown for a purchase the server rejected because that wishlist item already has one (spec 9.4). */
+export const ITEM_BOUGHT_MESSAGE = 'This item was already bought.'
+/** A second purchase of the same wishlist item hit the one-purchase unique key. A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export class ItemBoughtError extends IntegrityError {
+  constructor() {
+    super(ITEM_BOUGHT_MESSAGE)
+  }
+}
+/** The unique index on transactions (wishlist_item_id) for expenses. Different from the id's own primary key, so a same-id replay is never confused with it. */
+export const WISHLIST_PURCHASE_KEY = 'transactions_wishlist_purchase_key'
+
 /** SQLSTATE the database raises when a category's kind does not match the transaction type (income categories, spec 11.1). A rule violation: never retried. */
 export const CATEGORY_KIND_CODE = 'MW001'
 
