@@ -7,7 +7,7 @@ import { Field } from '../../ui/Field'
  * one already chosen, which stays as the current choice marked "(archived)" (spec 11.2). The colour of the chosen category
  * shows as a swatch beside the select (a native option cannot hold one); the name is always in the select itself.
  */
-export function CategoryPicker({ categories, kind, value, onChange, disabled }: { categories: readonly Category[]; kind: 'expense' | 'income'; value: string; onChange: (id: string) => void; disabled?: boolean }) {
+export function CategoryPicker({ categories, kind, value, onChange, disabled, label: fieldLabel }: { categories: readonly Category[]; kind: 'expense' | 'income'; value: string; onChange: (id: string) => void; disabled?: boolean; /** Overrides the field label (e.g. "Fee category"). */ label?: string }) {
   const chosen = categories.find((c) => c.id === value)
   const swatch = chosen ? <Swatch color={colorOf(chosen, categories)} /> : null
   const label = (c: Category) => pickerLabel(c, categories)
@@ -28,7 +28,7 @@ export function CategoryPicker({ categories, kind, value, onChange, disabled }: 
   }
   const groups = expensePickerGroups(categories, value)
   return (
-    <Field label="Category">
+    <Field label={fieldLabel ?? 'Category'}>
       <span className="select-swatch">
         {swatch}
         <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>

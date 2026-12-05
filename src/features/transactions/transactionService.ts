@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { TRANSACTION_COLUMNS, withoutLink, type NewTransaction, type TransactionRow } from './transaction'
 
@@ -61,6 +61,7 @@ export function createTransactionService(client: SupabaseClient) {
       if (!error) return
       if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(OCCURRENCE_KEY)) throw new OccurrenceTakenError()
       if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(WISHLIST_PURCHASE_KEY)) throw new ItemBoughtError()
+      if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(PAYMENT_KEY)) throw new PaymentTakenError()
       if (error.code !== '23505') throw { code: error.code, message: error.message, status } satisfies SendFailure
       const { data, error: e2, status: s2 } = await client.from('transactions').select('id, created_by').eq('id', id).maybeSingle()
       if (e2) throw { code: e2.code, message: e2.message, status: s2 } satisfies SendFailure

@@ -6,7 +6,7 @@ import { CATEGORY_KIND_MESSAGE, createTransactionService, isCategoryKindError, i
 import { createCache, type Cache } from '../db/cache'
 import { openOfflineDb } from '../db/idb'
 import { createOutbox, type Outbox, type OutboxItem } from '../outbox/outbox'
-import { classifyFailure, ITEM_BOUGHT_MESSAGE, ItemBoughtError, OCCURRENCE_TAKEN_MESSAGE, OccurrenceTakenError } from '../sync/errors'
+import { classifyFailure, ITEM_BOUGHT_MESSAGE, ItemBoughtError, OCCURRENCE_TAKEN_MESSAGE, OccurrenceTakenError, PAYMENT_TAKEN_MESSAGE, PaymentTakenError } from '../sync/errors'
 import { subscribeWalletChanges, type RealtimeStatus } from '../realtime/walletChanges'
 import { sendItem } from '../sync/sendItem'
 import { createSyncer, syncOutbox } from '../sync/syncEngine'
@@ -147,7 +147,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
         } catch (e) {
           if (classifyFailure(e) !== 'network') {
             console.error('[transactions]', e)
-            throw new Error(e instanceof OccurrenceTakenError ? OCCURRENCE_TAKEN_MESSAGE : e instanceof ItemBoughtError ? ITEM_BOUGHT_MESSAGE : isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', { cause: e })
+            throw new Error(e instanceof OccurrenceTakenError ? OCCURRENCE_TAKEN_MESSAGE : e instanceof ItemBoughtError ? ITEM_BOUGHT_MESSAGE : e instanceof PaymentTakenError ? PAYMENT_TAKEN_MESSAGE : isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', { cause: e })
           }
           // Browser said online but Supabase is unreachable: fall through to the queue (same id, so a lost response is safe).
         }

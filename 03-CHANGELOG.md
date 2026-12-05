@@ -2,6 +2,43 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Installments and loan schedules (2026-12-05)
+
+New spec section 9.5 "Installments and loan schedules" (from the roadmap items "Installments" and "Debt / Loan Management"), with changes to sections 6.1, 7.1, 9.3, 10, 13, 14, 16, 17.1, 17.2, 21 and 25. New migration `20261104000000_installments.sql`, applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
+
+- **Behavior:**
+  - A plan schedules N monthly payments (2 to 60) into a Credit Card or Loan account. Each payment = (price + fee) / N rounded down, the remainder on the last. Payment dates follow the recurring monthly rule (day 29-31).
+  - Card installment: the whole purchase, plus an optional flat fee, is spending on the card at the purchase date. Created from the add-expense form (purchase, fee and plan in one server call) or by converting a synced card expense. Loan schedule: schedule only, no purchase or fee.
+  - Payments appear in *Upcoming & due* (Confirm only, no Skip) and in the notification centre. Confirm records a normal Payment transfer through the outbox with the immutable `installment_plan_id` + `installment_number` link.
+  - *End plan* / *Resume plan*; *₱X left · k of N payments*; *Completed*; *Installments: ₱X left* on credit and loan accounts; transaction labels for purchase, fee and payments; *From a deleted installment plan*.
+  - Fixed schedule fields; note and Pay from can change. Permissions as for recurring rules.
+- **Server:** `installment_plans` (no client insert path; select by members; update/delete by creator or owner via `can_manage_installment_plan`; fixed fields guarded by grants and a trigger). `create_installment_plan` (security definer, re-checks membership, all or nothing, idempotent on the client-generated plan id; MW006 for refused shapes, including an expense that is already another plan's purchase or fee). `transactions.installment_plan_id` (ON DELETE SET NULL) and `installment_number`, insert-only, unique per payment (`transactions_installment_payment_key`), validated on insert; a deleted plan records the payment without a link. `transactions_link_immutable` and `transactions_guard_archived` extended; `accounts_guard_installment_type` (MW007) keeps a planned account's type; `delete_my_account` anonymizes plans.
+- **Offline:** Confirm works offline; a second confirmation becomes BLOCKED with *"This payment was already recorded."* Plan creation and management need a connection. Plans are saved with the per-wallet recurring snapshot; an older snapshot without plans shows a note instead of "no plans".
+- **Export:** plans and the transactions' installment link fields (additive, `schema_version` stays 1).
+- **Verified:**
+  - New `supabase/tests/installments.rls.test.ts` (56 tests on PGlite with the real migrations) and unit tests for amounts, schedule, states, the service, snapshot and outbox replay. `npm test`: 76 files, 1518 tests pass; typecheck, lint and build pass.
+  - DEV: migration applied (dry run first). DEV already held the Events migration `20261110000000` from the separate `feature/events` worktree, so the push ran from a temporary copy of the migrations folder that included that file unchanged (`--include-all`); only `20261104000000` was applied. New `supabase/hosted/installments.verify.ts` passed 7/7 with throwaway users (member creates purchase + fee + plan, retry idempotent; bad fee category leaves nothing; convert and loan paths; outsider, former member and anon denied, no direct insert; own-plan vs owner management, fixed fields; one payment per number as `PaymentTakenError`, number outside 1..N and outsider link refused, immutable link, deleted plan keeps payments and a late replay is recorded without the link; planned account cannot be deleted). `notifications.verify.ts` still 6/6.
+- **Known limitations:** the recurring data load now includes plans, so the app needs this migration before its client is deployed (migrate production before merging).
+- **Not verified:** browser check at 320-1440 px and the manual create / confirm flows in the UI.
+
+## In-app notifications (2026-12-05)
+
+Spec section 16 "Notifications" rewritten (from the roadmap item "Notifications"), with changes to sections 7.1, 9.3, 9.4, 12, 14, 21 and 25. No migration.
+
+- **Behavior:**
+  - A bell in the app header with an unread count (hidden at 0, *9+* above 9) opens the notification centre: full-screen on phones, a side panel from 640 px (native `<dialog>`).
+  - It covers every active wallet plus the user's private wishlist items: recurring occurrences due and upcoming, credit accounts due within 7 days while owed and cards over their limit, current-month budgets at 80% and exceeded (limit including carry-over), wishlist *Still want it?*, a target date within 7 days or passed, and fully funded, and co-member activity.
+  - Conditions reuse the Dashboard, Budgets, Upcoming & due and Wishlist functions (the Dashboard now also exposes every budget line and the next due date), so figures match those pages, pending outbox items included.
+  - Tapping opens the Dashboard with that wallet, the Wishlist tab, or that wallet's Transactions (without the add form).
+  - Read state: stable keys that include the state; opening marks all shown as read; keys of a wallet that failed to load are kept. Activity is not counted in the badge: it is fetched when the centre opens, since the previous *last seen*, grouped per member and wallet, without amounts. *Last seen* starts at the first compute (no backlog) and moves only after the activity was fetched, so an offline or failed open skips nothing.
+- **Server:** none changed. The activity query reads only `id, wallet_id, created_by, created_at` from `transactions` under normal RLS. `created_at` is not insertable, so a row can't be backdated to hide it.
+- **Offline:** computed from the existing Dashboard, recurring and wishlist snapshots plus the outbox; a wallet with no snapshot is named in a note. Activity needs a connection. Read keys and *last seen* are one per-user record in the IndexedDB cache store, removed on sign-out with the other snapshots.
+- **Verified:**
+  - New `notifications.test.ts` and `notificationService.test.ts` (70 tests: thresholds, due/upcoming/handled, wishlist events, archived wallets, read state, activity rules, per-user purge). `npm test`: 71 files, 1383 tests pass; typecheck, lint and build pass.
+  - DEV: new `supabase/hosted/notifications.verify.ts` passed 6/6 with throwaway users (owner and member see others' new rows incl. a former member's, never their own, with only the four columns; nothing before last seen; former member, outsider and anon get nothing; grouped lines name *A former member*; a client-set `created_at` is refused).
+- **Known limitations:** recomputing loads each active wallet's dashboard and recurring data, so it grows with the number of wallets. The activity query relies on PostgREST's default row cap. A read-state save still in flight at sign-out could in theory land after the purge.
+- **Not verified:** browser check at 320-1440 px, dialog focus behaviour and screen-reader announcements. The React hook and components have no component tests (no jsdom setup in the project).
+
 ## Wishlist (2026-12-05)
 
 New spec section 9.4 "Wishlist" (from the roadmap items "Wishlist" and planned purchases), with changes to sections 6.1, 13, 13.1, 14, 17.1, 17.2, 21 and 25. New migration `20261103000000_wishlist.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.

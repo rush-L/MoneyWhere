@@ -16,9 +16,12 @@ export interface TransactionRow extends Transaction {
   occurrence_date?: string | null
   /** Set only on a funding transfer or the purchase of a wishlist item (spec 9.4); never changed. A link whose item no longer exists reads "From a deleted wishlist item". Absent in older snapshots. */
   wishlist_item_id?: string | null
+  /** Set only on a payment confirmed from an installment plan (spec 9.5); never changed. The plan id goes null when the plan is deleted, the number stays ("From a deleted installment plan"). Absent in older snapshots. */
+  installment_plan_id?: string | null
+  installment_number?: number | null
 }
 
-export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id'
+export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id, installment_plan_id, installment_number'
 
 export interface TransactionInput {
   type: string
@@ -47,14 +50,19 @@ export interface NewTransaction {
   occurrence_date?: string | null
   /** Funding or buying a wishlist item (spec 9.4): only on CREATE, never sent by an edit. Absent on older outbox items. */
   wishlist_item_id?: string | null
+  /** Confirming an installment payment (spec 9.5): set together, only on CREATE, never sent by an edit. Absent on older outbox items. */
+  installment_plan_id?: string | null
+  installment_number?: number | null
 }
 
-/** A payload without the recurring and wishlist links. Edits never carry them: a link is set once, when the transaction is created. */
+/** A payload without the recurring, wishlist and installment links. Edits never carry them: a link is set once, when the transaction is created. */
 export const withoutLink = (t: NewTransaction): NewTransaction => {
   const rest = { ...t }
   delete rest.recurring_rule_id
   delete rest.occurrence_date
   delete rest.wishlist_item_id
+  delete rest.installment_plan_id
+  delete rest.installment_number
   return rest
 }
 

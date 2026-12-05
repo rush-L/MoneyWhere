@@ -8,6 +8,7 @@ import { createMembershipService } from '../wallets/membershipService'
 import { ARCHIVED_MESSAGE, isArchived, type Wallet } from '../wallets/wallet'
 import { categoryAfterTypeChange, categoryKindError, formatDay, todayLocal } from '../transactions/transaction'
 import { TYPE_LABEL } from '../transactions/transactionFilter'
+import { InstallmentsSection } from '../installments/InstallmentsSection'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -28,7 +29,7 @@ const SIGN = { income: '+', expense: '−', transfer: '↔' } as const
  * change a rule (its creator, or the wallet owner), the buttons here only mirror that.
  */
 export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
-  const { online } = useOffline()
+  const { online, items } = useOffline()
   useWatchWallet(wallet.id)
   const { data, stale, checking, error, reload } = useRecurringData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createRecurringService(supabase) : null), [])
@@ -193,6 +194,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
           </ul>
         </section>
       )}
+      {data && <InstallmentsSection wallet={wallet} userId={userId} data={data} items={items} online={online} canEditNow={canEditNow} archived={archived} isOwner={isOwner} labels={labels} reload={reload} />}
       <div className="fab-clear" aria-hidden="true" />
       <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit recurring rule' : 'New recurring rule'}>
         <form onSubmit={(e) => void save(e)} noValidate>

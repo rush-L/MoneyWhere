@@ -7,7 +7,7 @@ import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import { UpcomingDueCard } from '../recurring/UpcomingDueCard'
-import type { ConfirmPrefill } from '../recurring/recurring'
+import type { DuePrefill } from '../recurring/UpcomingDueCard'
 import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
@@ -43,11 +43,11 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickAdd: (wallet: Wallet, confirm?: ConfirmPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
-  const [walletId, setWalletId] = useState<string | null>(saved)
+  const [walletId, setWalletId] = useState<string | null>(() => initialWalletId ?? saved())
   const [error, setError] = useState(false)
   const [budgetsOpen, setBudgetsOpen] = useState(false)
 
@@ -62,6 +62,9 @@ export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickA
   useEffect(() => {
     void load()
   }, [load])
+  useEffect(() => {
+    if (initialWalletId) remember(initialWalletId)
+  }, [initialWalletId])
 
   if (error) return <State kind="error" action={<Button onClick={load}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
   if (!wallets) return <State kind="loading">Loading…</State>
@@ -88,7 +91,7 @@ export function DashboardPage({ userId, onQuickAdd }: { userId: string; onQuickA
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onConfirm: (p: ConfirmPrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onConfirm: (p: DuePrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()

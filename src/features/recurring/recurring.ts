@@ -2,6 +2,7 @@ import {
   formatPeso, isCalendarDate, occurrenceKey, nextOccurrenceOnOrAfter, RECURRING_MAX_INTERVAL,
   type Minor, type RecurringFrequency, type RecurringRuleRef,
 } from '../../domain/finance'
+import type { InstallmentPlan, PaymentLink } from '../installments/installments'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { parseTransaction, type NewTransaction, type TxType } from '../transactions/transaction'
 
@@ -42,7 +43,18 @@ export interface RecurringSnapshot {
   rules: RecurringRule[]
   skips: RecurringSkip[]
   links: OccurrenceLink[]
+  /**
+   * The wallet's installment plans and their linked payments (spec 9.5), saved with this snapshot. Both are ABSENT in a snapshot
+   * saved before installments existed: that means "not known yet", never "no plans". Readers use planSnapshot(), and the
+   * snapshot is revalidated on every load, so the next successful load fills them in.
+   */
+  plans?: InstallmentPlan[]
+  planLinks?: PaymentLink[]
 }
+
+/** The plans of a snapshot, or null when the snapshot predates installments (unknown, not empty). */
+export const planSnapshot = (s: Pick<RecurringSnapshot, 'plans' | 'planLinks'>): { plans: InstallmentPlan[]; planLinks: PaymentLink[] } | null =>
+  s.plans && s.planLinks ? { plans: s.plans, planLinks: s.planLinks } : null
 
 export const recurringKey = (userId: string, walletId: string) => `${userId}:recurring:${walletId}`
 
@@ -75,6 +87,15 @@ export const toRuleRef = (r: RecurringRule): RecurringRuleRef => ({
   endDate: r.end_date,
   paused: r.paused_at !== null,
 })
+
+/**
+ * What a rule is called in the Upcoming & due card and the Notifications centre: its note, else "A → B" for a transfer,
+ * else its category, else "Income". `accounts` / `categories` are the wallet's.
+ */
+export function ruleTitle(r: RecurringRule, accounts: readonly { id: string; name: string }[], categories: readonly { id: string; name: string }[]): string {
+  const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
+  return r.note?.trim() || (r.type === 'transfer' ? `${accountName(r.account_id)} → ${accountName(r.destination_account_id)}` : r.category_id ? (categories.find((c) => c.id === r.category_id)?.name ?? 'Recurring') : 'Income')
+}
 
 /** The next occurrence on or after today, whether or not it is handled; null when the rule has ended. */
 export const nextOccurrence = (r: RecurringRule, today: string) => nextOccurrenceOnOrAfter({ frequency: r.frequency, interval: r.interval_count, startDate: r.start_date, endDate: r.end_date }, today)

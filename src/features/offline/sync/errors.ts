@@ -23,6 +23,17 @@ export class ItemBoughtError extends IntegrityError {
 /** The unique index on transactions (wishlist_item_id) for expenses. Different from the id's own primary key, so a same-id replay is never confused with it. */
 export const WISHLIST_PURCHASE_KEY = 'transactions_wishlist_purchase_key'
 
+/** Shown for a confirmation the server rejected because that installment payment already has a transaction (spec 9.5). */
+export const PAYMENT_TAKEN_MESSAGE = 'This payment was already recorded.'
+/** A second confirmation of the same installment payment hit the (plan, number) unique key. A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export class PaymentTakenError extends IntegrityError {
+  constructor() {
+    super(PAYMENT_TAKEN_MESSAGE)
+  }
+}
+/** The unique constraint on transactions (installment_plan_id, installment_number). Different from the id's own primary key, so a same-id replay is never confused with it. */
+export const PAYMENT_KEY = 'transactions_installment_payment_key'
+
 /** SQLSTATE the database raises when a category's kind does not match the transaction type (income categories, spec 11.1). A rule violation: never retried. */
 export const CATEGORY_KIND_CODE = 'MW001'
 
