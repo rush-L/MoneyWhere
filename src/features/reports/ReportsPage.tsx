@@ -8,23 +8,29 @@ import { Field } from '../../ui/Field'
 import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
 import { Section } from '../../ui/Section'
+import { Segmented } from '../../ui/Segmented'
 import { State } from '../../ui/State'
 import { CreditAmount } from '../accounts/AccountCard'
 import { ACCOUNT_TYPE_LABELS, isCreditType, type AccountType } from '../accounts/account'
 import { currentMonth, monthLabel } from '../budgets/budget'
+import { downloadCsv } from '../export/downloadCsv'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { loadReports, projectReportRows } from '../offline/localFinance'
+import { subscribeWalletChanges } from '../offline/realtime/walletChanges'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import { csvFilename } from './csv'
 import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
 import {
-  breakdown, buildWalletReport, chartSeries, combineReports, compareLastYear, DEFAULT_PERIOD, exceededLabel, lacksRollover, parsePeriod, parseSelection, periodKey,
-  periodWindow, resolveSelection, selectionKey, shortMonth, stepPeriod, type AccountMonthFigures, type CombinedReport, type ReportInputs, type ReportPeriod, type Series,
+  breakdown, buildWalletReport, chartSeries, combineReports, compareLastYear, exceededLabel, lacksRollover, parseReportView, parseSelection, periodKey,
+  periodWindow, rangeMonths, resolveSelection, selectionKey, serializeReportView, shortMonth, stepPeriod, type AccountMonthFigures, type CombinedReport, type CustomRange, type ReportInputs, type ReportPeriod, type ReportView, type Series,
 } from './report'
+import { fileText, reportFiles, transactionsFile, type CsvFile } from './reportCsv'
 import { createReportsServiceFor } from './reportsService'
+import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, type ShareReport } from './share'
 
 const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
 
@@ -46,16 +52,16 @@ const remember = (userId: string, ids: string[]) => {
   }
 }
 
-const readPeriod = (userId: string): ReportPeriod => {
+const readView = (userId: string, now: Date): ReportView => {
   try {
-    return parsePeriod(localStorage.getItem(periodKey(userId))) ?? DEFAULT_PERIOD
+    return parseReportView(localStorage.getItem(periodKey(userId)), now)
   } catch {
-    return DEFAULT_PERIOD
+    return parseReportView(null, now)
   }
 }
-const rememberPeriod = (userId: string, p: ReportPeriod) => {
+const rememberView = (userId: string, v: ReportView) => {
   try {
-    localStorage.setItem(periodKey(userId), p)
+    localStorage.setItem(periodKey(userId), serializeReportView(v))
   } catch {
     /* per-device convenience only */
   }
@@ -97,8 +103,11 @@ export function ReportsPage({ userId }: { userId: string }) {
   const [walletsError, setWalletsError] = useState(false)
   const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
   const now = useMemo(() => new Date(), [])
-  const [endMonth, setEndMonth] = useState(() => currentMonth(now))
-  const [period, setPeriod] = useState<ReportPeriod>(() => readPeriod(userId))
+  const [view, setView] = useState<ReportView>(() => readView(userId, now))
+  const [endMonth, setEndMonth] = useState(() => (view.period === 'custom' && view.range ? view.range.to : currentMonth(now)))
+  const period = view.period
+  const customLength = view.range ? rangeMonths(view.range) : undefined
+  const [changed, setChanged] = useState(false) // another device or member changed a selected wallet: offer Refresh, never reload by itself
   const [pickedDetail, setPickedDetail] = useState<string | null>(null)
   const [open, setOpen] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 640px)').matches)
 
@@ -156,6 +165,20 @@ export function ReportsPage({ userId }: { userId: string }) {
     // useWatchWallet follows a single wallet, so Reports relies on syncedTick only; other members' changes appear on the next open or Retry.
   }, [syncedTick, load])
 
+  // Live updates (spec 13.1 item 11): one subscription per selected wallet while online. An event only raises the banner; the
+  // figures change when the user taps Refresh. Unsubscribed on unmount, when the selection changes and when offline.
+  const selectionKeyNow = selectedIds.join(',')
+  useEffect(() => {
+    const client = supabase
+    if (!client || !online || selectionKeyNow === '') return
+    const offs = selectionKeyNow.split(',').map((id) => subscribeWalletChanges(client, id, () => setChanged(true)))
+    return () => offs.forEach((off) => off())
+  }, [selectionKeyNow, online])
+  const refresh = () => {
+    setChanged(false)
+    for (const id of idsRef.current) void load(id, false) // state (period, detail month, toggle) is untouched; the page keeps its scroll
+  }
+
   const retry = () => {
     const ids = Object.keys(failed)
     setFailed({})
@@ -163,7 +186,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   }
 
   // ---- derived ----
-  const months = useMemo(() => periodWindow(period, endMonth, now), [period, endMonth, now])
+  const months = useMemo(() => periodWindow(period, endMonth, now, customLength), [period, endMonth, now, customLength])
   const lastMonth = months[months.length - 1] ?? endMonth
   const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
   const detailIndex = Math.max(0, months.indexOf(detail))
@@ -190,14 +213,26 @@ export function ReportsPage({ userId }: { userId: string }) {
     remember(userId, next)
   }
   const step = (by: 1 | -1) => {
-    setEndMonth((m) => stepPeriod(period, m, by, now))
+    setEndMonth((m) => stepPeriod(period, m, by, now, customLength))
     setPickedDetail(null)
+  }
+  const changeView = (next: ReportView) => {
+    setView(next)
+    rememberView(userId, next)
   }
   const choosePeriod = (p: ReportPeriod) => {
-    setPeriod(p)
-    rememberPeriod(userId, p)
+    // Custom starts as the window on screen (at most 12 months, so always valid); the last custom range is kept for next time
+    const range = p === 'custom' ? (view.range ?? { from: months[0] ?? endMonth, to: months[months.length - 1] ?? endMonth }) : view.range
+    changeView({ ...view, period: p, range })
+    if (p === 'custom' && range) setEndMonth(range.to)
     setPickedDetail(null)
   }
+  const chooseRange = (range: CustomRange) => {
+    changeView({ ...view, period: 'custom', range })
+    setEndMonth(range.to)
+    setPickedDetail(null)
+  }
+  const setShare = (share: boolean) => changeView({ ...view, share })
 
   const { active, archived } = splitByArchive(wallets)
   const missing = selected.filter((w) => !loaded[w.id])
@@ -230,13 +265,19 @@ export function ReportsPage({ userId }: { userId: string }) {
         </ul>
       </details>
 
-      <PeriodSelector period={period} endMonth={endMonth} now={now} onPeriod={choosePeriod} onStep={step} />
+      <PeriodSelector period={period} endMonth={endMonth} now={now} length={customLength} onPeriod={choosePeriod} onStep={step} onRange={chooseRange} />
       <Field label="Detail month">
         <select value={detail} onChange={(e) => setPickedDetail(e.target.value)}>
           {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
       </Field>
 
+      {changed && online && (
+        <div role="status" className="note info report-banner">
+          <span>New changes from your wallets — Refresh</span>
+          <Button variant="secondary" onClick={refresh}>Refresh</Button>
+        </div>
+      )}
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {waiting > 0 && <p role="status" className="note info">↻ {waiting} change{waiting === 1 ? '' : 's'} waiting to sync {waiting === 1 ? 'is' : 'are'} included.</p>}
       {failedNames.length > 0 && (
@@ -258,14 +299,49 @@ export function ReportsPage({ userId }: { userId: string }) {
       ) : combined.kind === 'none' ? (
         failedNames.length === 0 && <State kind="loading">Loading your reports…</State>
       ) : (
-        <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} />
+        <>
+          <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
+          <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} />
+        </>
       )}
     </>
   )
 }
 
-function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+/** One Download CSV button: the file is built on this device from the figures on screen and saved by the browser. */
+function CsvButton({ file, months, label = 'Download CSV' }: { file: CsvFile; months: readonly string[]; label?: string }) {
+  return (
+    <Button variant="secondary" aria-label={`${label}: ${file.slug.replace(/-/g, ' ')}`} onClick={() => downloadCsv(csvFilename(file.slug, months[0] ?? '', months[months.length - 1] ?? ''), fileText(file))}>{label}</Button>
+  )
+}
+
+/** The transactions of the selected wallets in the period (spec 13.1 item 10). Wallets whose saved data lacks notes (or accounts, payers, members) are named and left out. */
+function TransactionsDownload({ months, wallets, loaded, items, userId }: { months: string[]; wallets: Wallet[]; loaded: Record<string, Loaded>; items: Parameters<typeof projectReportRows>[1]; userId: string }) {
+  const file = useMemo(
+    () =>
+      transactionsFile(
+        wallets.flatMap((w) => {
+          const l = loaded[w.id]
+          return l ? [{ name: w.name, currency: w.currency, rows: projectReportRows(l.data, items, w.id), accounts: l.data.accounts, categories: l.data.categories, members: l.data.members }] : []
+        }),
+        months,
+        userId,
+      ),
+    [wallets, loaded, items, months, userId],
+  )
+  return (
+    <div className="report-downloads">
+      <Button variant="secondary" disabled={file.rows.length === 0} onClick={() => downloadCsv(csvFilename(file.slug, months[0] ?? '', months[months.length - 1] ?? ''), fileText(file))}>Download transactions</Button>
+      {file.rows.length === 0 && file.omitted.length === 0 && <p className="report-hint">No transactions in this period to download.</p>}
+      {file.omitted.length > 0 && <p role="status" className="note">Download transactions leaves out {file.omitted.join(', ')}: its saved data predates notes in these files, so its rows aren&apos;t written without them. Connect to the internet to refresh it.</p>}
+    </div>
+  )
+}
+
+function ReportBody({ r, detail, detailIndex, onDetail, share, onShare }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void }) {
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
+  const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
+  const files = useMemo(() => reportFiles(r, shareView), [r, shareView])
   const flowRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [r.months])
   const budgetRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent })), [r.months])
   const detailBudgets = r.budgets[detailIndex] ?? []
@@ -276,7 +352,7 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
       {r.hasTransactions ? (
         <>
           <div className="card">
-            <Section title="Income vs spending">
+            <Section title="Income vs spending" actions={<CsvButton file={files.incomeVsSpending} months={months} />}>
               <Chart rows={flowRows} bars={[{ dataKey: 'income', label: 'Income', color: COLOR.income }, { dataKey: 'spent', label: 'Spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
               <Table label="Income vs spending by month" head={['Month', 'Income', 'Spent', 'Net']}>
                 {r.months.map((m) => (
@@ -291,20 +367,20 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
               <LastYear r={r} detail={detail} detailIndex={detailIndex} />
             </Section>
           </div>
-          <CategorySection title="Spending by category" empty="No spending in this period." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
-          <CategorySection title="Income by category" empty="No income in this period." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
-          <CategorySection title="Spending by member" first="Member" empty="No spending in this period." series={r.members.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Who Paid. Chart shows the five largest; the table lists everyone." />
-          <CategorySection title="Income by member" first="Member" empty="No income in this period." series={r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Received by. Chart shows the five largest; the table lists everyone." />
+          <CategorySection title="Spending by category" file={files.spendingByCategory} empty="No spending in this period." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Income by category" file={files.incomeByCategory} empty="No income in this period." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Spending by member" file={files.spendingByMember} first="Member" empty="No spending in this period." series={r.members.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Who Paid. Chart shows the five largest; the table lists everyone." />
+          <CategorySection title="Income by member" file={files.incomeByMember} first="Member" empty="No income in this period." series={r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Received by. Chart shows the five largest; the table lists everyone." />
         </>
       ) : (
         <State kind="empty">No income or spending in this period. Try an earlier period.</State>
       )}
 
-      <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
-      <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+      <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
+      <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
 
       <div className="card">
-        <Section title="Budget performance">
+        <Section title="Budget performance" actions={<CsvButton file={files.budgetPerformance} months={months} />}>
           {r.hasBudgets ? (
             <>
               <Chart rows={budgetRows} bars={[{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
@@ -348,22 +424,26 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
 }
 
 /** Report 5 (spec 13.1): month-end Total Balance, Owed and Net Worth, and each account's month-end balance for the detail month. */
-function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+function NetWorthSection({ r, detail, detailIndex, onDetail, share, onShare, file, months }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: ShareReport | null; onShare: (v: boolean) => void; file: CsvFile; months: readonly string[] }) {
   const nw = r.netWorth
-  const rows = useMemo(() => nw.months.map((m) => ({ month: m.month, name: shortMonth(m.month), balance: m.totalBalance, owed: m.owed, netWorth: m.netWorth })), [nw.months])
+  const figures = share ? share.months : nw.months // My share swaps the monthly figures; everything else on the report is unchanged
+  const rows = useMemo(() => figures.map((m) => ({ month: m.month, name: shortMonth(m.month), balance: m.totalBalance, owed: m.owed, netWorth: m.netWorth })), [figures])
   const bars = useMemo(() => (nw.hasCredit
     ? [{ dataKey: 'balance', label: 'Total Balance', color: COLOR.balance }, { dataKey: 'owed', label: 'Owed', color: COLOR.owed }, { dataKey: 'netWorth', label: 'Net Worth', color: COLOR.netWorth }]
     : [{ dataKey: 'netWorth', label: 'Net Worth', color: COLOR.netWorth }]), [nw.hasCredit])
   return (
     <div className="card">
-      <Section title="Net Worth">
+      <Section title="Net Worth" actions={nw.hasAccounts ? <CsvButton file={file} months={months} /> : undefined}>
+        {nw.hasAccounts && (
+          <Segmented label="Net Worth view" value={share ? 'share' : 'whole'} options={[['whole', 'Whole wallets'], ['share', 'My share']] as const} onChange={(v) => onShare(v === 'share')} />
+        )}
         {!nw.hasAccounts ? (
           <p className="muted">{nw.omitted.length > 0 && nw.wallets.length === 0 ? 'No Net Worth to show until the saved data can be refreshed.' : 'No accounts in the selected wallets.'}</p>
         ) : (
           <>
             <Chart rows={rows} bars={bars} selectedMonth={detail} onSelectMonth={onDetail} />
             <Table label="Net Worth by month-end" head={nw.hasCredit ? ['Month end', 'Total Balance', 'Owed', 'Net Worth'] : ['Month end', 'Total Balance', 'Net Worth']}>
-              {nw.months.map((m) => (
+              {figures.map((m) => (
                 <tr key={m.month} className={m.month === detail ? 'is-detail' : undefined}>
                   <th scope="row">{monthLabel(m.month)}</th>
                   <td className={m.totalBalance < 0 ? 'neg' : undefined}><Money minor={m.totalBalance} /></td>
@@ -372,8 +452,9 @@ function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedRepo
                 </tr>
               ))}
             </Table>
-            <h3>Accounts at the end of {monthLabel(detail)}</h3>
-            {nw.wallets.map((w) => {
+            {share && <ShareDetail share={share} detail={detail} />}
+            {!share && <h3>Accounts at the end of {monthLabel(detail)}</h3>}
+            {!share && nw.wallets.map((w) => {
               const list = w.byMonth[detailIndex] ?? []
               return (
                 <div key={w.walletId} className="nw-wallet">
@@ -395,7 +476,7 @@ function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedRepo
                 </div>
               )
             })}
-            <p className="muted report-hint">An account counts with its opening balance in every month, including months before it was created, because the opening balance has no date. Shared wallets count in full, not as your share.</p>
+            <p className="muted report-hint">An account counts with its opening balance in every month, including months before it was created, because the opening balance has no date. {share ? 'My share divides each wallet equally among its current members.' : 'Shared wallets count in full, not as your share.'}</p>
           </>
         )}
       </Section>
@@ -403,12 +484,36 @@ function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedRepo
   )
 }
 
-function CategorySection({ title, empty, series, months, detail, detailIndex, onDetail, first = 'Category', hint = 'Chart shows the five largest categories; the table lists all of them.' }: { title: string; empty: string; series: Series[]; months: string[]; detail: string; detailIndex: number; onDetail: (m: string) => void; first?: string; hint?: string }) {
+/** My share, detail month: each wallet's whole figure, its member count and the user's share, then the notes the spec requires. */
+function ShareDetail({ share, detail }: { share: ShareReport; detail: string }) {
+  return (
+    <>
+      <h3>My share at the end of {monthLabel(detail)}</h3>
+      {share.wallets.length > 0 && (
+        <Table label={`My share by wallet at the end of ${monthLabel(detail)}`} head={['Wallet', 'Members', 'Whole Net Worth', 'My share']}>
+          {share.wallets.map((w) => (
+            <tr key={w.walletId}>
+              <th scope="row">{w.walletName}</th>
+              <td>{w.memberCount}</td>
+              <td className={w.whole.netWorth < 0 ? 'neg' : undefined}><Money minor={w.whole.netWorth} /></td>
+              <td className={w.share.netWorth < 0 ? 'neg' : undefined}><Money minor={w.share.netWorth} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      <p role="status" className="muted report-hint">{SHARE_TODAYS_MEMBERS}</p>
+      {share.leftovers.map((l) => <p key={`${l.walletName}:${l.figure}`} role="status" className="note">{leftoverNote(l, detail)}</p>)}
+      {share.omitted.length > 0 && <p role="status" className="note">My share leaves out {share.omitted.join(', ')}: its saved data has no member list. Connect to the internet to refresh it.</p>}
+    </>
+  )
+}
+
+function CategorySection({ title, file, empty, series, months, detail, detailIndex, onDetail, first = 'Category', hint = 'Chart shows the five largest categories; the table lists all of them.' }: { title: string; file: CsvFile; empty: string; series: Series[]; months: string[]; detail: string; detailIndex: number; onDetail: (m: string) => void; first?: string; hint?: string }) {
   const chart = useMemo(() => chartSeries(series, months), [series, months])
   const list = useMemo(() => breakdown(series, detailIndex), [series, detailIndex])
   return (
     <div className="card">
-      <Section title={title}>
+      <Section title={title} actions={<CsvButton file={file} months={months} />}>
         {series.length === 0 ? (
           <p className="muted">{empty}</p>
         ) : (
@@ -488,7 +593,7 @@ function AccountCells({ f, type }: { f: AccountCells; type: string }) {
 }
 
 /** Report 8 (spec 13.1): one account's months for the chart and table, and every account of the detail month grouped by wallet. */
-function AccountAnalysisSection({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+function AccountAnalysisSection({ r, detail, detailIndex, onDetail, file, months }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; file: CsvFile; months: readonly string[] }) {
   const [picked, setPicked] = useState<string | null>(null)
   const account = r.accounts.find((a) => a.id === picked) ?? r.accounts[0]
   const rows = useMemo(() => (account?.months ?? []).map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, expenses: m.expenses, net: m.net })), [account])
@@ -500,7 +605,7 @@ function AccountAnalysisSection({ r, detail, detailIndex, onDetail }: { r: Combi
   const label = (a: { name: string; walletName: string }) => (r.multiWallet ? `${a.name} · ${a.walletName}` : a.name)
   return (
     <div className="card">
-      <Section title="Account analysis">
+      <Section title="Account analysis" actions={r.accounts.length > 0 ? <CsvButton file={file} months={months} /> : undefined}>
         {!account ? (
           <p className="muted">{r.netWorth.omitted.length > 0 && r.netWorth.wallets.length === 0 ? 'No account analysis to show until the saved data can be refreshed.' : 'No accounts in the selected wallets.'}</p>
         ) : (

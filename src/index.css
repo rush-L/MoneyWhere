@@ -348,6 +348,21 @@ button:disabled { opacity: 0.6; cursor: default; }
 .check-name { min-width: 0; overflow-wrap: anywhere; }
 .report-hint, .muted { margin: 0; font-size: var(--t-sm); color: var(--c-muted); }
 .report-missing { display: grid; gap: var(--s-2); justify-items: start; }
+.range-fields { display: grid; gap: var(--s-2); }
+.range-error { margin: 0; }
+.report-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); }
+.report-banner .btn { flex: 1 1 auto; }
+.report-downloads { display: grid; gap: var(--s-2); justify-items: stretch; }
+.report-downloads .btn { width: 100%; }
+.report-share { margin-top: var(--s-2); }
+@media (min-width: 420px) {
+  .range-fields { grid-template-columns: 1fr 1fr; }
+  .range-error { grid-column: 1 / -1; }
+}
+@media (min-width: 640px) {
+  .report-banner .btn, .report-downloads .btn { flex: 0 0 auto; width: auto; }
+  .report-downloads { justify-items: start; }
+}
 .chart { min-width: 0; display: grid; gap: var(--s-2); }
 .chart-loading { height: 240px; background: var(--c-surface-2); border-radius: var(--r-1); }
 .chart svg { max-width: 100%; }

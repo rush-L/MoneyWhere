@@ -1,0 +1,250 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { currentMonth, shiftMonth } from '../budgets/budget'
+import type { Wallet } from '../wallets/wallet'
+import { downloadCsv } from '../export/downloadCsv'
+import { subscribeWalletChanges } from '../offline/realtime/walletChanges'
+import type { ReportInputs } from './report'
+import { ReportsPage } from './ReportsPage'
+
+const offline = { items: [] as unknown[], syncedTick: 0, cache: null, online: true }
+vi.mock('../offline/hooks/OfflineProvider', () => ({ useOffline: () => offline }))
+vi.mock('../../lib/supabase', () => ({ supabase: {} }))
+vi.mock('./ReportCharts', () => ({ default: () => null }))
+vi.mock('../export/downloadCsv', () => ({ downloadCsv: vi.fn() }))
+vi.mock('../offline/realtime/walletChanges', () => ({ subscribeWalletChanges: vi.fn() }))
+
+const wallet = (id: string, name: string, archivedAt: string | null = null) => ({ id, name, currency: 'PHP', mode: 'shared_log', role: 'owner', createdAt: '2026-01-01T00:00:00Z', archivedAt }) as Wallet
+let wallets: Wallet[] = []
+vi.mock('../wallets/walletService', () => ({ createWalletService: () => ({ list: async () => wallets }) }))
+const load = vi.fn<(id: string) => Promise<ReportInputs>>()
+vi.mock('./reportsService', () => ({ createReportsServiceFor: () => ({ load: (id: string) => load(id) }) }))
+
+const NOW = new Date()
+const THIS = currentMonth(NOW)
+const inputs = (withNotes = true): ReportInputs => ({
+  transactions: [
+    { id: 't1', type: 'expense', amount_minor: 12345, category_id: 'food', date: `${THIS.slice(0, 7)}-01`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', ...(withNotes ? { note: 'lunch, "big"' } : {}) },
+  ],
+  categories: [{ id: 'food', walletId: 'w1', parentId: null, name: 'Food', kind: 'expense' }],
+  budgets: [],
+  accounts: [{ id: 'cash', name: 'Cash', type: 'cash', openingBalanceMinor: 100001 }],
+  members: [
+    { userId: 'me', displayName: 'Me', role: 'owner', joinedAt: '2026-01-01T00:00:00Z' },
+    { userId: 'ben', displayName: 'Ben', role: 'member', joinedAt: '2026-01-02T00:00:00Z' },
+    { userId: 'cy', displayName: 'Cy', role: 'member', joinedAt: '2026-01-03T00:00:00Z' },
+  ],
+  confirmed: [],
+})
+
+// every active subscription: wallet id -> its change callback; unsub removes it
+const live = new Map<string, () => void>()
+const unsubscribed: string[] = []
+
+beforeEach(() => {
+  localStorage.clear()
+  offline.online = true
+  offline.syncedTick = 0
+  wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family'), wallet('w3', 'Old', '2026-02-01T00:00:00Z')]
+  load.mockReset()
+  load.mockImplementation(async () => inputs())
+  live.clear()
+  unsubscribed.length = 0
+  vi.mocked(downloadCsv).mockClear()
+  vi.mocked(subscribeWalletChanges).mockReset()
+  vi.mocked(subscribeWalletChanges).mockImplementation((_c, walletId, onChange) => {
+    live.set(walletId, onChange)
+    return () => {
+      live.delete(walletId)
+      unsubscribed.push(walletId)
+    }
+  })
+})
+afterEach(cleanup)
+
+const open = async () => {
+  render(<ReportsPage userId="me" />)
+  await screen.findByRole('heading', { name: 'Net Worth' })
+}
+
+describe('Reports: Custom period', () => {
+  it('Custom shows From and To, applies a valid range and remembers it for this user', async () => {
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    const from = screen.getByLabelText('From') as HTMLSelectElement
+    expect(from.value).toBe(shiftMonth(THIS, -5)) // starts as the window that was on screen
+    expect((screen.getByLabelText('To') as HTMLSelectElement).value).toBe(THIS)
+    const start = shiftMonth(THIS, -3)
+    await userEvent.selectOptions(from, start)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('4 months')).toBeTruthy()
+    const saved = JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}')
+    expect(saved).toMatchObject({ period: 'custom', from: start, to: THIS })
+    const table = screen.getByRole('region', { name: 'Income vs spending by month' })
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 4) // header + one row per month
+  })
+  it('refuses more than 24 months with the message and leaves the report unchanged', async () => {
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    await userEvent.selectOptions(screen.getByLabelText('From'), shiftMonth(THIS, -24)) // 25 months
+    expect(screen.getByRole('alert').textContent).toBe('Choose 24 months or fewer.')
+    expect((screen.getByLabelText('From') as HTMLSelectElement).value).toBe(shiftMonth(THIS, -24)) // the refused choice stays visible
+    const table = screen.getByRole('region', { name: 'Income vs spending by month' })
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 6) // still the 6 months
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').from).toBe(shiftMonth(THIS, -5))
+    await userEvent.selectOptions(screen.getByLabelText('From'), shiftMonth(THIS, -23)) // exactly 24
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Income vs spending by month' })).getAllByRole('row')).toHaveLength(1 + 24)
+  })
+  it('To before From is refused', async () => {
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Custom' }))
+    await userEvent.selectOptions(screen.getByLabelText('To'), shiftMonth(THIS, -8))
+    expect(screen.getByRole('alert').textContent).toMatch(/on or after/)
+  })
+  it('a remembered custom range is restored, and an invalid one falls back to 6 months', async () => {
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: 'custom', from: shiftMonth(THIS, -2), to: THIS, share: false }))
+    await open()
+    expect(screen.getByRole('button', { name: 'Custom' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(screen.getByRole('region', { name: 'Income vs spending by month' })).getAllByRole('row')).toHaveLength(1 + 3)
+    cleanup()
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: 'custom', from: shiftMonth(THIS, -40), to: THIS, share: false }))
+    await open()
+    expect(screen.getByRole('button', { name: '6 months' }).getAttribute('aria-pressed')).toBe('true')
+  })
+  it('‹ moves a custom range by its own length', async () => {
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: 'custom', from: shiftMonth(THIS, -2), to: THIS, share: false }))
+    await open()
+    expect(screen.getByRole('button', { name: /^Later/ }).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: /^Earlier/ }))
+    expect((screen.getByLabelText('To') as HTMLSelectElement).value).toBe(shiftMonth(THIS, -3))
+    expect((screen.getByLabelText('From') as HTMLSelectElement).value).toBe(shiftMonth(THIS, -5))
+    expect(screen.getByRole('button', { name: /^Later/ }).hasAttribute('disabled')).toBe(false)
+  })
+})
+
+describe('Reports: My share', () => {
+  it('toggles between Whole wallets and My share, divides by the current members and remembers the choice', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    await open()
+    expect(screen.getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
+    const whole = screen.getByRole('region', { name: 'Net Worth by month-end' })
+    expect(within(whole).getAllByText(/₱1,000\.01/).length).toBeGreaterThan(0)
+    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    const shared = screen.getByRole('region', { name: 'Net Worth by month-end' })
+    // 100001 - 12345 = 87656 whole; 3 members -> 29218 (rem 2)
+    expect(within(shared).getAllByText(/₱292\.18/).length).toBeGreaterThan(0)
+    const list = screen.getByRole('region', { name: /^My share by wallet/ })
+    expect(within(list).getByText('3')).toBeTruthy()
+    expect(within(list).getByText('₱876.56')).toBeTruthy()
+    expect(screen.getByText("Shares use today's members for every month.")).toBeTruthy()
+    expect(screen.getByText(/₱0\.02 of Personal could not be split evenly \(Net Worth/)).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').share).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Whole wallets' }))
+    expect(screen.queryByRole('region', { name: /^My share by wallet/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
+  })
+  it('a wallet saved without members is named and left out of My share', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
+    load.mockImplementation(async (id) => (id === 'w2' ? { ...inputs(), members: undefined } : inputs()))
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    expect(screen.getByText(/My share leaves out Family/)).toBeTruthy()
+    const list = screen.getByRole('region', { name: /^My share by wallet/ })
+    expect(within(list).queryByText('Family')).toBeNull()
+  })
+  it('the remembered toggle is restored on the next visit', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '12m', share: true }))
+    await open()
+    expect(screen.getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '12 months' }).getAttribute('aria-pressed')).toBe('true')
+  })
+})
+
+describe('Reports: live updates', () => {
+  it('subscribes once per selected wallet (archived wallets are not selected) and unsubscribes on unmount', async () => {
+    await open()
+    expect([...live.keys()].sort()).toEqual(['w1', 'w2'])
+    expect(vi.mocked(subscribeWalletChanges)).toHaveBeenCalledTimes(2)
+    cleanup()
+    expect(live.size).toBe(0)
+    expect(unsubscribed.sort()).toEqual(['w1', 'w2'])
+  })
+  it('changing the selection ends the subscription of an unselected wallet and adds a newly selected one', async () => {
+    await open()
+    await userEvent.click(screen.getByLabelText('Family'))
+    await waitFor(() => expect([...live.keys()]).toEqual(['w1']))
+    await userEvent.click(screen.getByLabelText(/Old/))
+    await waitFor(() => expect([...live.keys()].sort()).toEqual(['w1', 'w3']))
+  })
+  it('does not subscribe while offline', async () => {
+    offline.online = false
+    await open()
+    expect(live.size).toBe(0)
+    expect(vi.mocked(subscribeWalletChanges)).not.toHaveBeenCalled()
+  })
+  it('a wallet change only shows the banner: nothing reloads and the figures stay; Refresh reloads and keeps period, detail month and toggle', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: '12 months' }))
+    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    const detail = screen.getByLabelText('Detail month') as HTMLSelectElement
+    await userEvent.selectOptions(detail, shiftMonth(THIS, -3))
+    const before = screen.getByRole('region', { name: 'Net Worth by month-end' }).textContent
+    expect(screen.queryByText('New changes from your wallets — Refresh')).toBeNull()
+    const loads = load.mock.calls.length
+
+    load.mockImplementation(async () => ({ ...inputs(), transactions: [...inputs().transactions, { id: 't2', type: 'income', amount_minor: 500000, category_id: null, date: `${THIS.slice(0, 7)}-02`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: null }] }))
+    act(() => live.get('w1')?.())
+    expect(screen.getByText('New changes from your wallets — Refresh')).toBeTruthy()
+    expect(load.mock.calls.length).toBe(loads) // the event itself reloads nothing
+    expect(screen.getByRole('region', { name: 'Net Worth by month-end' }).textContent).toBe(before) // and no figure moved
+
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(load.mock.calls.length).toBe(loads + 1))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Net Worth by month-end' }).textContent).not.toBe(before))
+    expect(screen.queryByText('New changes from your wallets — Refresh')).toBeNull()
+    expect(screen.getByRole('button', { name: '12 months' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
+    expect((screen.getByLabelText('Detail month') as HTMLSelectElement).value).toBe(shiftMonth(THIS, -3))
+  })
+  it('the user\'s own synced changes still reload on their own, without the banner', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    const { rerender } = render(<ReportsPage userId="me" />)
+    await screen.findByRole('heading', { name: 'Net Worth' })
+    const loads = load.mock.calls.length
+    offline.syncedTick = 1
+    rerender(<ReportsPage userId="me" />)
+    await waitFor(() => expect(load.mock.calls.length).toBe(loads + 1))
+    expect(screen.queryByText('New changes from your wallets — Refresh')).toBeNull()
+  })
+})
+
+describe('Reports: CSV downloads', () => {
+  it('Download CSV saves the report with its file name and a byte-order mark; nothing else is sent', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: /Download CSV: income vs spending/ }))
+    const [name, text] = vi.mocked(downloadCsv).mock.calls[0] ?? []
+    expect(name).toBe(`moneywhere-income-vs-spending-${shiftMonth(THIS, -5).slice(0, 7)}-to-${THIS.slice(0, 7)}.csv`)
+    expect(String(text).startsWith('﻿Month,Income,Spent,Net\r\n')).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    await userEvent.click(screen.getByRole('button', { name: /Download CSV: net worth my share/ }))
+    expect(String(vi.mocked(downloadCsv).mock.calls[1]?.[0])).toMatch(/^moneywhere-net-worth-my-share-/)
+  })
+  it('Download transactions lists the period\'s rows with notes; a wallet saved before notes is named and left out', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
+    load.mockImplementation(async (id) => (id === 'w2' ? inputs(false) : inputs()))
+    await open()
+    expect(screen.getByText(/Download transactions leaves out Family/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Download transactions' }))
+    const [name, text] = vi.mocked(downloadCsv).mock.calls[0] ?? []
+    expect(name).toMatch(/^moneywhere-transactions-\d{4}-\d{2}-to-\d{4}-\d{2}\.csv$/)
+    const lines = String(text).slice(1).split('\r\n').filter(Boolean)
+    expect(lines[0]).toBe('date,wallet,account,destination_account,type,category,amount,currency,paid_or_received_by,note,status')
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toBe(`${THIS.slice(0, 7)}-01,Personal,Cash,,expense,Food,123.45,PHP,You,"lunch, ""big""",synced`)
+  })
+})

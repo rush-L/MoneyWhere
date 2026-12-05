@@ -58,7 +58,16 @@ export interface ReportMember {
  * is only for the member reports (Who Paid / Received by; null = anonymized payer, or a transfer); a snapshot saved before
  * them lacks the field entirely (see hasMemberData).
  */
-export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>> & { paid_by_user_id?: string | null }
+export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>> & {
+  paid_by_user_id?: string | null
+  /**
+   * The transaction's note, only for the transactions CSV (spec 13.1 item 10). `undefined` = a snapshot saved before notes were kept
+   * (see hasNoteData); pending outbox rows always carry theirs from the payload.
+   */
+  note?: string | null
+  /** Set by the pending projection while the row is an unsynced outbox item (PENDING, SYNCING, FAILED); absent on server rows. */
+  sync?: string
+}
 
 /**
  * True when the saved data carries what the member reports need: the wallet's members and the payer field on every row.
@@ -66,6 +75,12 @@ export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'cate
  */
 export const hasMemberData = (members: readonly ReportMember[] | undefined, rows: readonly ReportRow[]): members is readonly ReportMember[] =>
   Array.isArray(members) && members.every((m) => typeof m.joinedAt === 'string') && rows.every((r) => r.paid_by_user_id !== undefined)
+
+/**
+ * True when every server row of the saved data carries its note (`null` = no note; `undefined` = a snapshot from before notes were
+ * kept). Pending rows come from the outbox payload and always have one. The transactions CSV never writes a wallet's rows without notes.
+ */
+export const hasNoteData = (rows: readonly ReportRow[]): boolean => rows.every((r) => r.sync !== undefined || r.note !== undefined)
 
 /** True when the saved data carries what Net Worth needs: the accounts, and the account of every transaction. Never counted as zero otherwise. */
 export const hasNetWorthData = (accounts: readonly ReportAccount[] | undefined, rows: readonly ReportRow[]): accounts is readonly ReportAccount[] =>
@@ -92,22 +107,73 @@ export const canStepForward = (endMonth: string, now = new Date()): boolean => s
 
 // ---- period selector (spec 13.1) ----
 
-export type ReportPeriod = '6m' | '12m' | 'year'
+export type ReportPeriod = '6m' | '12m' | 'year' | 'custom'
 export const DEFAULT_PERIOD: ReportPeriod = '6m'
-export const PERIOD_OPTIONS = [['6m', '6 months'], ['12m', '12 months'], ['year', 'Year']] as const satisfies readonly (readonly [ReportPeriod, string])[]
+export const PERIOD_OPTIONS = [['6m', '6 months'], ['12m', '12 months'], ['year', 'Year'], ['custom', 'Custom']] as const satisfies readonly (readonly [ReportPeriod, string])[]
 const PERIOD_SIZE = { '6m': 6, '12m': 12 } as const
+
+/** A custom range: From and To months (YYYY-MM-01), both included. */
+export interface CustomRange { from: string; to: string }
+export const MAX_CUSTOM_MONTHS = 24
+export const CUSTOM_TOO_LONG = `Choose ${MAX_CUSTOM_MONTHS} months or fewer.`
+
+const monthIndex = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1
+const isMonthString = (m: unknown): m is string => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])-01$/.test(m)
+
+/** Number of months in the range, both ends included. */
+export const rangeMonths = (r: CustomRange): number => monthIndex(r.to) - monthIndex(r.from) + 1
+
+/** Why a custom range is refused (a message safe to show), or null when it is valid at `now`. */
+export function customRangeError(r: CustomRange, now = new Date()): string | null {
+  if (!isMonthString(r.from) || !isMonthString(r.to)) return 'Choose a start and an end month.'
+  if (r.to < r.from) return 'Choose an end month on or after the start month.'
+  if (r.to > currentMonth(now)) return 'Choose an end month up to the current month.'
+  if (rangeMonths(r) > MAX_CUSTOM_MONTHS) return CUSTOM_TOO_LONG
+  return null
+}
+
+/** What is remembered on this device for this user: the period, the last custom range and the Net Worth share toggle. */
+export interface ReportView { period: ReportPeriod; range: CustomRange | null; share: boolean }
+export const DEFAULT_VIEW: ReportView = { period: DEFAULT_PERIOD, range: null, share: false }
 
 export const periodKey = (userId: string) => `moneywhere.reportPeriod:${userId}`
 
-/** Stored value -> period, or null when absent or anything else (then the default applies). */
+/** Stored value -> a plain period, or null when absent or anything else (then the default applies). 'custom' needs a range: see parseReportView. */
 export const parsePeriod = (raw: string | null): ReportPeriod | null => (raw === '6m' || raw === '12m' || raw === 'year' ? raw : null)
 
 /**
- * The window's months, oldest first. 6 / 12 months end with `endMonth` (never past the current month). Year is January to
- * December of `endMonth`'s year; the current year ends with the current month.
+ * Stored value -> view. A bare '6m' / '12m' / 'year' (written before custom ranges existed) is still read. A custom range that
+ * is no longer valid at `now`, or a 'custom' period without one, falls back to the default period (the share toggle is kept).
+ * Anything unreadable gives the default view.
  */
-export function periodWindow(period: ReportPeriod, endMonth: string, now = new Date()): string[] {
+export function parseReportView(raw: string | null, now = new Date()): ReportView {
+  const plain = parsePeriod(raw)
+  if (plain) return { ...DEFAULT_VIEW, period: plain }
+  if (raw === null) return DEFAULT_VIEW
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return DEFAULT_VIEW
+  }
+  if (typeof v !== 'object' || v === null) return DEFAULT_VIEW
+  const o = v as { period?: unknown; from?: unknown; to?: unknown; share?: unknown }
+  const range = isMonthString(o.from) && isMonthString(o.to) && customRangeError({ from: o.from, to: o.to }, now) === null ? { from: o.from, to: o.to } : null
+  const period = o.period === '6m' || o.period === '12m' || o.period === 'year' ? o.period : o.period === 'custom' && range ? 'custom' : DEFAULT_PERIOD
+  return { period, range, share: o.share === true }
+}
+
+/** The stored form: a bare period when there is nothing else to keep (the format before custom ranges), else JSON. */
+export const serializeReportView = (v: ReportView): string =>
+  v.period !== 'custom' && !v.range && !v.share ? v.period : JSON.stringify({ period: v.period, ...(v.range ? { from: v.range.from, to: v.range.to } : {}), share: v.share })
+
+/**
+ * The window's months, oldest first. 6 / 12 months end with `endMonth` (never past the current month). Year is January to
+ * December of `endMonth`'s year; the current year ends with the current month. Custom is `length` months ending with `endMonth`.
+ */
+export function periodWindow(period: ReportPeriod, endMonth: string, now = new Date(), length = WINDOW_SIZE): string[] {
   const end = clampEndMonth(endMonth, now)
+  if (period === 'custom') return reportWindow(end, Math.min(MAX_CUSTOM_MONTHS, Math.max(1, length)))
   if (period !== 'year') return reportWindow(end, PERIOD_SIZE[period])
   const year = end.slice(0, 4)
   const cur = currentMonth(now)
@@ -115,13 +181,13 @@ export function periodWindow(period: ReportPeriod, endMonth: string, now = new D
   return Array.from({ length: count }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}-01`)
 }
 
-/** The `endMonth` after pressing ‹ (-1) or › (+1): one month for 6 / 12 months, one year for Year; never into the future. */
-export const stepPeriod = (period: ReportPeriod, endMonth: string, by: 1 | -1, now = new Date()): string =>
-  clampEndMonth(shiftMonth(endMonth, period === 'year' ? 12 * by : by), now)
+/** The `endMonth` after pressing ‹ (-1) or › (+1): one month for 6 / 12 months, one year for Year, the range's own length for Custom; never into the future. */
+export const stepPeriod = (period: ReportPeriod, endMonth: string, by: 1 | -1, now = new Date(), length = WINDOW_SIZE): string =>
+  clampEndMonth(shiftMonth(endMonth, period === 'year' ? 12 * by : period === 'custom' ? length * by : by), now)
 
-/** › is disabled when a step would reach past the current month (6 / 12 months) or the current year (Year). */
-export const canStepPeriod = (period: ReportPeriod, endMonth: string, now = new Date()): boolean =>
-  period === 'year' ? Number(endMonth.slice(0, 4)) < Number(currentMonth(now).slice(0, 4)) : canStepForward(endMonth, now)
+/** › is disabled when a step would reach past the current month (6 / 12 months), the current year (Year) or when the next Custom window would end after the current month. */
+export const canStepPeriod = (period: ReportPeriod, endMonth: string, now = new Date(), length = WINDOW_SIZE): boolean =>
+  period === 'year' ? Number(endMonth.slice(0, 4)) < Number(currentMonth(now).slice(0, 4)) : period === 'custom' ? shiftMonth(endMonth, length) <= currentMonth(now) : canStepForward(endMonth, now)
 
 const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const shortMonth = (month: string) => SHORT[Number(month.slice(5, 7)) - 1] ?? ''
@@ -210,6 +276,8 @@ export interface WalletReport {
   members: WalletMembers | null
   /** Per-account, per-month figures (report 8); null together with netWorth. */
   accounts: AccountAnalysis[] | null
+  /** Number of the wallet's CURRENT members (owner included), the N of My share; null when the snapshot has no member list (the wallet is then left out of My share). */
+  memberCount: number | null
 }
 
 /** Income, spending and net of one month, for the same-month-last-year comparison. `month` is that earlier month. */
@@ -341,6 +409,7 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     firstMonth: firstDate === null ? null : `${firstDate.slice(0, 7)}-01`,
     members: hasMemberData(members, rows) ? buildWalletMembers(rows, categories, months, members) : null,
     accounts: netWorth ? buildAccountAnalysis(wallet, netWorth, rows, months) : null,
+    memberCount: Array.isArray(members) && members.length > 0 ? members.length : null,
   }
 }
 
@@ -409,6 +478,9 @@ function buildAccountAnalysis(wallet: ReportWallet, nw: WalletNetWorth, rows: re
 export interface Series {
   key: string
   label: string
+  /** The plain name and, for a category, its wallet (the CSV has them as columns; `label` adds the wallet when several are selected). Member lines have no wallet. */
+  name?: string
+  walletName?: string
   byMonth: Minor[]
   total: Minor
   archived: boolean
@@ -421,6 +493,10 @@ export interface NetWorthWalletDetail {
   walletName: string
   /** Per window month, every account's month-end balance. */
   byMonth: AccountMonthEnd<ReportAccount>[][]
+  /** Per window month, the wallet's own totals (the whole-wallet figures My share divides). */
+  totals: WalletTotals[]
+  /** The wallet's current member count (N of My share), or null without a saved member list. */
+  memberCount: number | null
 }
 export interface NetWorthReport {
   /** Sums of the per-wallet figures over the wallets that could be included. */
@@ -478,6 +554,8 @@ function toSeries(raw: readonly RawSeries[], multi: boolean): Series[] {
   return raw.map((s) => ({
     key: `${s.walletId}:${s.categoryId ?? 'uncategorized'}`,
     label: multi ? `${s.name} · ${s.walletName}` : s.name,
+    name: s.name,
+    walletName: s.walletName,
     byMonth: s.byMonth,
     total: s.byMonth.reduce((t, v) => add(t, v), 0),
     archived: s.archived,
@@ -492,7 +570,7 @@ function combineNetWorth(reports: readonly WalletReport[], months: readonly stri
   const all = included.flatMap((r) => r.netWorth.months.flatMap((m) => m.accounts))
   return {
     months: rows,
-    wallets: included.map((r) => ({ walletId: r.wallet.id, walletName: r.wallet.name, byMonth: r.netWorth.months.map((m) => m.accounts) })),
+    wallets: included.map((r) => ({ walletId: r.wallet.id, walletName: r.wallet.name, byMonth: r.netWorth.months.map((m) => m.accounts), totals: r.netWorth.months.map((m) => m.totals), memberCount: r.memberCount })),
     omitted: reports.filter((r) => r.netWorth === null).map((r) => r.wallet.name),
     hasAccounts: all.length > 0,
     hasCredit: hasCreditAccount(all),

@@ -22,13 +22,30 @@ describe('reports service', () => {
     expect(d.transactions.list).toHaveBeenCalledWith('w1')
     expect(d.budgets.listAll).toHaveBeenCalledWith('w1')
   })
-  it('keeps (and caches) only the transaction fields the reports read: the five figures, account, destination and payer; no note, creator or version', async () => {
+  it('keeps (and caches) only the transaction fields the reports read: the five figures, account, destination, payer and note; no creator or version', async () => {
     const full = { id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, note: 'private note', created_by: 'u1', paid_by_user_id: 'u1', version: 3 }
     const r = await createReportsService(deps({ list: async () => [full] as never[] })).load('w1')
-    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1' }])
+    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: 'private note' }])
+    expect(JSON.stringify(r)).not.toMatch(/created_by|version/)
     const transfer = { ...full, id: 't2', type: 'transfer', category_id: null, destination_account_id: 'a2' }
     const r2 = await createReportsService(deps({ list: async () => [transfer] as never[] })).load('w1')
     expect(r2.transactions[0]).toMatchObject({ account_id: 'a1', destination_account_id: 'a2' })
+  })
+  it('keeps a missing note as null (not undefined), so a saved snapshot can tell it from a snapshot saved before notes were kept', async () => {
+    const r = await createReportsService(deps({ list: async () => [{ id: 't1', type: 'expense', amount_minor: 1, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: null }] as never[] })).load('w1')
+    expect(r.transactions[0]?.note).toBeNull()
+    expect(Object.keys(r.transactions[0] ?? {})).toContain('note')
+  })
+  it('the member list is the whole current membership: the owner and the signed-in member are both in it, so N = its length', async () => {
+    const d = deps()
+    d.members.listMembers.mockResolvedValue([
+      { userId: 'owner', role: 'owner', joinedAt: '2026-01-01T00:00:00Z', displayName: 'Ana', avatarUrl: null },
+      { userId: 'me', role: 'member', joinedAt: '2026-02-01T00:00:00Z', displayName: 'Me', avatarUrl: null },
+      { userId: 'other', role: 'member', joinedAt: '2026-03-01T00:00:00Z', displayName: null, avatarUrl: null },
+    ])
+    const r = await createReportsService(d).load('w1')
+    expect(r.members?.map((m) => m.userId)).toEqual(['owner', 'me', 'other'])
+    expect(r.members?.some((m) => m.role === 'owner')).toBe(true)
   })
   it('keeps only id, name, type and opening balance of each account: no holder, balance, limit or flags', async () => {
     const acct = { id: 'a1', walletId: 'w1', name: 'Visa', type: 'credit_card', openingBalanceMinor: -500, holder: 'Private Holder', currency: 'PHP', currentBalanceMinor: -900, hasTransactions: true, creditLimitMinor: 90000, dueDay: 12 }

@@ -1057,9 +1057,10 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 
 **Period**
 
-- A period selector offers **6 months**, **12 months** and **Year**. 6 and 12 months are that many calendar months ending with the selected month; the default is 6 months ending with the current month. **Year** is January to December of one year; for the current year it ends with the current month.
-- *‹ / ›* move the window back or forward by one month (6 and 12 months) or one year (Year). *›* is disabled at the current month or year, so the window never reaches into the future.
-- The period choice is remembered on this device for this user only, like the wallet selection.
+- A period selector offers **6 months**, **12 months**, **Year** and **Custom**. 6 and 12 months are that many calendar months ending with the selected month; the default is 6 months ending with the current month. **Year** is January to December of one year; for the current year it ends with the current month.
+- **Custom** is a *From* month and a *To* month, both included. *To* is on or after *From*, never after the current month, and the range is **at most 24 months**. Choosing a longer range is refused with *Choose 24 months or fewer.* Every report works on whole months, as for the other periods.
+- *‹ / ›* move the window back or forward by one month (6 and 12 months), one year (Year) or its own length (Custom). *›* is disabled at the current month or year, so the window never reaches into the future; for Custom it is disabled when the next window would end after the current month.
+- The period choice, including a custom range, is remembered on this device for this user only, like the wallet selection. A remembered range that is no longer valid (for example after a month change it would reach into the future) falls back to the default.
 - A month is the transaction's stored `date` (YYYY-MM-DD), with no timezone conversion, the same as Budgets and the Dashboard.
 - Tapping a month in a chart, or picking it in the month selector, chooses the **detail month** used by the breakdown lists. The default is the last month of the window.
 
@@ -1076,6 +1077,23 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 6. **Same month last year.** Income vs spending also shows, for the detail month, Monthly Income, Total Spent and Net of the same month one year earlier and the difference to it. A month before the wallets' first transaction shows *No data* instead of zero.
 7. **Spending by member** and **Income by member.** Expense and income totals per person for each month, with the same chart and breakdown layout as the category reports. An expense counts under **Who Paid** and an income under **Received by** (`paid_by_user_id`, section 9.1), never under who recorded it. The same person is one line across the selected wallets. The user's own line is *You*; others show their display name in a wallet they still share; a payer who left or was anonymized shows as **Former member**, and all of them are one line (section 6.5). The figures add up to Total Spent and Monthly Income.
 8. **Account analysis.** For each account of the selected wallets and each month: Income, Expenses, Transfers in, Transfers out, Net change and the month-end balance (the same balance as the Net Worth report, shown as *Owed* for credit accounts). Installment payments are transfers (section 9.5). An account picker chooses the account shown in the chart; the detail month lists every account, grouped by wallet. An archived wallet's accounts appear only when that wallet is selected.
+
+**Report follow-ups** (added to the reports above)
+
+9. **My share** (Net Worth report only). A **Whole wallets / My share** toggle on the Net Worth report. *Whole wallets* is the report as above. *My share* shows, per wallet, Total Balance, Owed and Net Worth divided **equally among the wallet's current members**, then summed over the selected wallets.
+   - Share = figure ÷ N, rounded **toward zero** to a whole centavo, where N is the wallet's number of **current** members (owner included). A wallet with one member is 100%. The leftover centavos are never dropped silently: a note names them (*₱0.01 of Family could not be split evenly*).
+   - Membership history is not stored, so **every month uses today's members**. A note says so (*Shares use today's members for every month*).
+   - The detail list shows each wallet's whole figure, its member count and the user's share. Money stays integer minor units; the share is a display figure, never stored.
+   - Offline, N comes from the reports snapshot's member list. A snapshot without one names the wallet and leaves it out of *My share*.
+   - The toggle is remembered with the period on this device. Other reports have no share view; spending and income by member stay as they are.
+10. **CSV export.** Files are built on the device from the data Reports already shows and downloaded by the browser; nothing is uploaded.
+   - **Report CSVs:** each report has a **Download CSV** button that saves exactly its table for the selected wallets and period: one row per month and, for the breakdown reports, one row per category, member or account and month. Columns are the labels on screen plus *wallet* where rows are per wallet. Net Worth follows the *Whole wallets / My share* toggle.
+   - **Transactions CSV:** a **Download transactions** button saves every transaction of the selected wallets dated in the period, oldest first, with exactly these columns: `date, wallet, account, destination_account, type, category, amount, currency, paid_or_received_by, note, status`. *paid_or_received_by* is *You*, a display name of a member the user still shares the wallet with, or *Former member* (section 6.5); it is empty for a transfer. *status* is *synced* or *pending*. No ids, no *recorded by*, no email and no avatar.
+   - **Notes:** the reports data and its device snapshot now also keep each transaction's note, which every member of the wallet can already read (removed on sign-out like every snapshot). Pending items take their note from the outbox. A snapshot saved before this change has no notes: offline, the transactions CSV names that wallet and leaves it out, never writing its rows without notes. Report CSVs are unaffected.
+   - **Same figures as the screen:** pending, syncing and failed outbox items count and are listed with status *pending*; blocked and conflicted items are left out, as in Reports. Offline, the CSVs are built from the snapshot like the reports, and a wallet left out of the reports is left out of the files with the same note.
+   - **Format:** UTF-8 with a byte-order mark, comma-separated, a header row, quotes per RFC 4180. Amounts are pesos with exactly two decimals and a dot (`1234.50`) computed from minor units without floating point, negative with a leading minus, plus a `currency` column (PHP). Dates are YYYY-MM-DD. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'` so spreadsheets never run it as a formula.
+   - **File names:** `moneywhere-<report>-<from>-to-<to>.csv` and `moneywhere-transactions-<from>-to-<to>.csv`, months as YYYY-MM. Wallet names are not in the file name.
+11. **Live updates.** While Reports is open and online, it listens on the existing Realtime channel of each selected wallet (section 15), which signals that a transaction of that wallet changed. Figures never change by themselves: Reports shows a banner *New changes from your wallets — Refresh*, and only tapping **Refresh** reloads, keeping the period, detail month, toggle and scroll position. The user's own changes refresh as they do today. Changes that are not broadcast (budgets, accounts, categories) show on the next open or Refresh. The subscriptions end when Reports closes or the wallet selection changes. Offline or without Realtime, Reports works as before.
 
 The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
@@ -1099,7 +1117,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 - Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
 - When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
 
-**Out of scope:** export of reports as CSV (the data export in section 17.1 already contains the underlying data), custom date ranges, a member's share of a shared wallet, live updates while Reports is open, and forecasting.
+**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split (for example ownership percentages), a share for reports other than Net Worth, and membership history for past months.
 
 ---
 
@@ -1136,7 +1154,7 @@ Transactions must not be silently lost.
 - The due and upcoming lists are computed on the device from a per-user, per-wallet snapshot of the wallet's rules and skips, saved when they were last loaded, plus server transactions and outbox items. Outbox items in every status count as handling their occurrence, BLOCKED and CONFLICT included, so a rejected confirmation is resolved through its visible sync warning rather than by confirming again. Dismissing that item makes the occurrence due again unless the server has a linked transaction. The snapshot is removed on sign-out, like every other snapshot.
 - Replay is idempotent like any CREATE (same UUID). A replay that hits the (rule, occurrence) unique key from another confirmation becomes **BLOCKED** with *"This occurrence was already recorded."* It is never retried, never dropped and never turned into a different transaction. A replay for a rule that was deleted in the meantime still records the transaction, without a link to a rule. Archived-wallet and payer rejections behave as for any other transaction.
 
-**Credit cards, loans and Net Worth (sections 7.1, 8.1):** credit limit and due day are account fields, so changing them needs a connection, like every other account change. Owed, Net Worth, the limit status and the due label are computed on the device from the same balances the Dashboard shows, so pending outbox items move them at once and they work from the saved snapshot. The Reports snapshot also keeps each transaction's account and destination account, and each account's type and opening balance, which the Net Worth report needs. Notes, creators and payers are still left out. A snapshot saved before this change has none of these fields: the Net Worth report then names that wallet in a note and leaves it out, never counting it as zero, until Reports can load it again.
+**Credit cards, loans and Net Worth (sections 7.1, 8.1):** credit limit and due day are account fields, so changing them needs a connection, like every other account change. Owed, Net Worth, the limit status and the due label are computed on the device from the same balances the Dashboard shows, so pending outbox items move them at once and they work from the saved snapshot. The Reports snapshot also keeps each transaction's account and destination account, and each account's type and opening balance, which the Net Worth report needs. Payers and member names were added for the member reports, and notes for the transactions CSV (section 13.1); creators are still left out. A snapshot saved before this change has none of these fields: the Net Worth report then names that wallet in a note and leaves it out, never counting it as zero, until Reports can load it again.
 
 **Wishlist (section 9.4):**
 
@@ -1182,6 +1200,8 @@ Conflict handling must be deterministic and tested.
 When online, changes should synchronize between devices/users.
 
 Shared wallet changes should eventually appear for other members without requiring a manual refresh.
+
+Reports is the exception: it shows a *Refresh* banner instead of reloading by itself, so figures never move while someone reads them (section 13.1).
 
 Server-side authorization remains authoritative.
 
@@ -1470,6 +1490,10 @@ Test:
 - Six-month window boundaries (year change, no future months) and months with no data
 - Offline: snapshot used, and a wallet without a snapshot is named, not silently dropped
 - Net Worth report: month-end balances include only transactions dated on or before month end; transfers between asset and credit accounts move Total Balance and Owed but not Net Worth; the current month equals the Dashboard; several wallets sum; a snapshot from before this change is named and left out
+- Custom range: From = To, exactly 24 months, 25 refused, To after the current month refused, a year change inside the range, stepping by the range length, a remembered range that became invalid falls back
+- My share: 1, 2 and 3 members; amounts that divide and that leave 1 or 2 centavos (noted, never dropped); negative Net Worth rounds toward zero; several wallets sum per-wallet shares; a snapshot without members is named and left out
+- CSV: report files equal the on-screen tables (pending counted, blocked and conflicted not); transactions file has exactly the listed columns, no ids, recorded-by or emails, *You* / name / *Former member*, status pending; amounts with two decimals from minor units (including negative and the safe-integer bound); quotes, commas and newlines in notes; formula-like cells prefixed; byte-order mark
+- Live updates: a change on a selected wallet shows the banner and changes no figure until Refresh; Refresh keeps period, detail month and toggle; unselected wallets are not subscribed; subscriptions end on leaving Reports
 
 ### Wishlist
 
@@ -1618,6 +1642,6 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
-| Report follow-ups: CSV export, custom date ranges, a member's share, live updates, forecasting | Reports with 6 / 12 months and Year, last-year comparison, per-member and account analysis are in section 13.1 |
+| Report follow-ups: forecasting, ownership-percentage shares, shares in other reports | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share, CSV export and live updates are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |
