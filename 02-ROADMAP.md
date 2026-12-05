@@ -102,15 +102,15 @@ Income categories (spec section 11.1) and archived categories with an optional c
 
 ## Recurring and Planned Purchases
 
-Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). What remains here: planned purchases, as part of the planning features below. Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports or forecasts.
+Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). Planned purchases became the Wishlist (spec section 9.4). Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports or forecasts.
 
 ## Custom Domain, SMTP and Production Google Sign-in
 
 Register a domain, move Auth URLs, configure custom SMTP (SPF/DKIM/DMARC), then enable email delivery to arbitrary users and Google sign-in. See the free-tier production strategy in `03-CHANGELOG.md`.
 
-## Reserved Funds, Wishlist / Purchase Goals, Events
+## Reserved Funds, Events
 
-Already described under Planning Features below. They remain Deferred, and the "available to spend" dashboard figure depends on Reserved Funds.
+Already described under Planning Features below. They remain Deferred, and the "available to spend" dashboard figure depends on Reserved Funds. The Wishlist was promoted into the spec (section 9.4).
 
 ---
 
@@ -141,6 +141,8 @@ Buy
 ```
 
 The feature should discourage impulsive purchases and unnecessary debt.
+
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Possible follow-ups, not requirements: reminders (with Notifications), a Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 
