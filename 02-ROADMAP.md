@@ -94,7 +94,7 @@ Offline creation and edits for wallets, accounts, categories, budgets and member
 
 ## Notifications
 
-In-app notification centre and alerts for upcoming bills, credit-card due dates, loan payments and new shared-wallet transactions, alongside Push Notifications below.
+The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Possible follow-ups, not requirements: Web Push and email reminders (see Push Notifications below), per-group or per-wallet muting, read state shared across devices, and notifications for edits or deletions by others.
 
 ## Custom Categories
 

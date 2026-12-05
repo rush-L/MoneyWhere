@@ -338,7 +338,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 - The next due date is the due day in the current month if that date is today or later. Otherwise it is the due day in the next month. Day 29-31 falls on the month's last day, as for recurring rules (section 9.3). "Today" is the device's local date.
 - The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. The app does not track statements, so it never claims a payment is late or paid.
 
-**Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days. Reminders by push or email stay deferred (section 16).
+**Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days, and so does the notification centre (section 16). Reminders by push or email stay deferred.
 
 **Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10).
 
@@ -513,7 +513,7 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 
 - **Dashboard:** an *Upcoming & due* card for the selected wallet lists due occurrences first, with an overdue marker, then upcoming ones. Each shows the rule's note or category, account, amount and date, with *Confirm* and *Skip*. An empty card is hidden; a wallet with no rules shows nothing.
 - **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount and creator (or *Former member*). It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
-- Due and upcoming counts are not notifications. Reminders by push or email stay deferred (section 16).
+- Due and upcoming occurrences also appear in the in-app notification centre (section 16). Reminders by push or email stay deferred.
 
 ## 9.4 Wishlist
 
@@ -598,7 +598,7 @@ For an item with a wallet that is not yet funded, the item shows *"Your wallet's
 - **Wishlist tab:** sections for *Still want it?*, *Waiting*, *Planned* (sorted by target date, then name) and a collapsed *Bought & cancelled*. Each item shows name, status, target, funded and left with a progress bar, work time, target date, wallet (or *Private*) and creator.
 - The item view lists its linked transfers and purchase.
 - In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
-- The Dashboard does not show wishlist items in this slice. Notifications for the wishlist come with section 16's next slice.
+- The Dashboard does not show wishlist items in this slice. *Still want it?*, a near target date and *fully funded* appear in the notification centre (section 16).
 
 ---
 
@@ -740,7 +740,7 @@ Progress is `spent / limit` for the budget's category and month. The **limit** i
 
 Exactly 100% is **Exceeded**.
 
-Budget alerts are in-app indicators only; push and advanced notifications are Deferred (section 16).
+Budget alerts are in-app: these indicators, and the notification centre at 80% and 100% (section 16). Push notifications are Deferred.
 
 Important rule:
 
@@ -893,6 +893,8 @@ Transactions must not be silently lost.
 
 **Archived categories and colours (section 11.2):** archive, unarchive and colour need a connection, like every other category change. They are never queued. Archiving is allowed while this device has pending transactions for that category: the server accepts them when they sync. The categories snapshot keeps each category's archived state and colour. A snapshot saved before this change has neither, so every category reads as active with no colour until the next load.
 
+**Notifications (section 16):** the centre is computed on the device from the snapshots the Dashboard, the Upcoming & due card and the Wishlist already save (the current month's dashboard data and the recurring rules and skips per wallet, and the wishlist), plus outbox items counted as those pages count them, so it works offline. A wallet without a snapshot is named in a note and left out. Co-member activity needs a connection. Read keys and *last seen* are a per-user record in the same IndexedDB store, removed on sign-out. Opening the centre never queues anything.
+
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
 
 The UI should communicate sync status.
@@ -923,12 +925,53 @@ Server-side authorization remains authoritative.
 
 # 16. Notifications
 
-Required now:
+**In-app notification centre.** A bell button in the app header, next to the sync status, shows the number of unread notifications (none shown at 0, *9+* above 9). It opens the notification centre: a full-screen panel on phones, a side panel on tablet and desktop. Nothing is sent outside the app: web push and email stay deferred (section 25).
 
-- In-app budget indicators (warning and exceeded states, section 12)
-- In-app credit-limit status and payment-due labels, and the Dashboard's *Needs attention* entries for them (section 7.1)
+**What it covers.** Every **active** wallet the user is a current member of, plus the user's private wishlist items. Archived wallets and their items are left out. Each notification names its wallet (or *Private* for a private wishlist item).
 
-**Deferred** (section 25): web push notifications, and advanced notifications (upcoming bills, credit-card due dates, loan payment due, new shared-wallet transaction alerts). iOS PWA installation requirements apply when push is promoted.
+**Events**
+
+| Group | Notification | When it is listed |
+|---|---|---|
+| Bills & dues | *Rent is due* (overdue marker when the date has passed) | a recurring occurrence is **Due** (section 9.3) |
+| Bills & dues | *Rent on Dec 9* | a recurring occurrence is **Upcoming** (within 7 days) |
+| Bills & dues | *Visa: ₱12,000 owed. Due in 3 days.* | a credit account with something owed whose next due date is within 7 days (section 7.1) |
+| Bills & dues | *Visa is over its credit limit* | a card's limit status is Over limit (section 7.1) |
+| Budgets | *Food reached 80% of its budget* | a budget of the **current month** is Warning (section 12) |
+| Budgets | *Food is over budget* | a budget of the current month is Exceeded, including a limit of zero or below (section 12.1) |
+| Wishlist | *Still want the Bike?* | the item's status is Still want it? (section 9.4) |
+| Wishlist | *Bike: target date in 5 days* (or *target date passed*) | the item is Waiting or Planned, not yet funded, and its target date is within the next 7 days or has passed |
+| Wishlist | *Bike is fully funded* | the item is Waiting or Planned and Funded ≥ target |
+| Activity | *Trisha added 3 transactions in Family* | co-members added transactions since this device last looked (below) |
+
+- Everything except Activity is a **condition**: it is computed from the same domain functions and figures as the Dashboard, Budgets, the Upcoming & due card and the Wishlist, so the centre never disagrees with them. It stays listed while the condition holds and disappears when it no longer does (confirmed, skipped, paid, bought, budget back under 80%, and so on). Figures include pending outbox items exactly as those pages count them.
+- One wallet's recurring occurrences follow section 9.3's rules (handled, 12-per-rule cap). Budget thresholds use the limit including carry-over.
+- Groups are shown in the order above. Within a group, overdue and over-limit items come first, then by date.
+- Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues and budgets), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
+
+**Co-member activity**
+
+- Lists transactions **created** in the covered wallets by **other** current or former members whose server `created_at` is after this device's *last seen* time. Each line groups one member in one wallet: the member's display name (*A former member* when anonymized), the count and the wallet. Amounts, notes and categories are not shown in the centre.
+- Edits and deletions are not notified, and the user's own transactions never are.
+- *Last seen* is stored on this device. On a device that has never looked (first sign-in, new device, after sign-out), it starts at the moment the centre is first computed, so there is no backlog.
+- Opening the centre shows the activity since the previous *last seen* and then moves *last seen* to now. The lines stay visible while the centre is open and are gone the next time it opens.
+- The query asks the server only for `id`, `wallet_id`, `created_by` and `created_at` of the matching rows, under the user's normal session and RLS. No new table, column, policy or function is needed.
+- Activity needs a connection. Offline, the group shows *Activity from co-members needs a connection* instead.
+
+**Read state**
+
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, or the wishlist item and event. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
+- Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
+- Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
+
+**When it is computed.** When the app opens, when the user returns to it, after a sync or a Realtime change, and when the centre is opened. There is no background polling and nothing runs while the app is closed.
+
+**States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above.
+
+**Still required** (unchanged): in-app budget indicators (section 12), and the credit-limit status, payment-due labels and the Dashboard's *Needs attention* entries (section 7.1).
+
+**Deferred** (section 25): web push notifications and reminders by email, notification settings (muting a group or a wallet), a read state shared across devices, and notifications for edits or deletions by others. iOS PWA installation requirements apply when push is promoted.
 
 ---
 
@@ -1169,6 +1212,15 @@ Test:
 - RLS: a private item is visible and writable only by its creator (another user, a co-member and anon denied); a wallet item is visible and editable by every current member and denied to non-members, former members, other wallets and anon; delete, unassign and move by creator or owner only (owner also for anonymized); the income declaration is readable and writable by its owner only and never through co-member functions
 - Account deletion deletes private items and anonymizes wallet items; export includes visible items, link fields and the user's own declaration only
 
+### Notifications
+
+- Each event is listed exactly when its condition holds and disappears when it clears: recurring due and upcoming (handled by server, outbox in any status, or skip), credit due within 7 days only while owed, over limit, budget at 79%/80%/99%/100% and a limit of zero or below, wishlist still want it, target date within 7 days or passed, fully funded, and none of these once bought or cancelled
+- Figures and states match the Dashboard, Budgets, Upcoming & due and Wishlist for the same data, including pending outbox items; archived wallets are left out
+- Read state: stable keys; opening marks all shown as read; a state change (upcoming → due, 80% → exceeded) and a condition that clears and returns are unread again; keys for a wallet that failed to load are kept
+- Co-member activity: only others' creations after last seen, grouped per member and wallet, own transactions never; first look starts from now; opening moves last seen; offline shows the note; the query selects only id, wallet_id, created_by and created_at
+- Read keys and last seen are per user and removed on sign-out; another user on the same device never sees them
+- A wallet with no snapshot offline is named and left out, never shown as having nothing due
+
 ### Credit cards, loans and Net Worth
 
 - Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
@@ -1253,7 +1305,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
 | Credit-card interest, minimum payments, statements; installments; loan schedules | Owed, limit, due day and Net Worth are built (sections 7.1, 8.1) |
 | Receipts and file storage | Includes upload validation and private storage |
-| Web push and advanced notifications | In-app budget indicators remain |
+| Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Events | |
