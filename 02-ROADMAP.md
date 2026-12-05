@@ -165,6 +165,8 @@ Purchase Budgets should eventually share the broader **Reserved Funds** concept 
 
 ## Events / Event Planning
 
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2). What follows here remains future work: planning ahead, recurring events, manual association and the reserved-funds side.
+
 Treat events as **future financial commitments**, not merely calendar reminders.
 
 Examples:

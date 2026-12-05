@@ -841,6 +841,63 @@ An owner can turn on **Carry over to next month** for a budget. That month's lef
 - **Display:** a budget with carry-in shows the amount, the carry (*+ ₱800 carried* or *− ₱300 carried*) and the limit (*Budget incl. carry-over*). The word *Available* is not used, because it is reserved for a deferred concept (section 2).
 - **Computed, never stored:** carry-over is always computed from budgets and transactions. Editing or deleting a past expense, or changing a past budget or its setting, updates every later month. Amounts stay in integer minor units, and nothing is rounded.
 
+## 12.2 Events
+
+An **event** is a budget for a set period, such as a trip or Christmas week. Every expense in its wallet dated inside the period counts toward it, and the event has a summary of how the money was handled.
+
+**Fields**
+
+- **Wallet**: exactly one. The event covers every account and category of that wallet.
+- **Name**: 1 to 60 characters after trimming.
+- **Start date** and **end date**: calendar dates (YYYY-MM-DD), **both included**, end ≥ start. There is no time of day, the same as transaction dates (section 9): no timezone conversion is applied.
+- **Event budget**: one total limit, greater than zero, in the wallet's currency.
+- **Category limits** (optional): at most one per top-level **expense** category, each greater than zero. A new limit cannot use an archived category; an existing one keeps it (section 11.2). The category limits are independent of the total; when they add up to more than the total, the event shows the note *Category limits add up to more than the event budget* and nothing is refused.
+
+**No overlap.** Two events of the same wallet cannot share a day. The server refuses a create or an edit whose dates overlap another event in the wallet (an event ending on the day another starts overlaps), safely against concurrent requests, and the error names the other event. So a transaction counts toward at most one event. Events of different wallets are independent.
+
+**Status** is computed from the device's local date (*today*), never stored:
+
+```text
+today < start date          Upcoming
+start ≤ today ≤ end date    Active
+today > end date            Ended
+```
+
+**What counts (linking).** Linking is **computed, never stored**: an event's transactions are the wallet's **expenses** whose `date` is between the start and end date, both included. Nothing is written to transactions, so changing an event's dates, ending it early or deleting it changes only which transactions count, never a transaction.
+
+- **Spent** = the sum of those expenses. Income and transfers never count toward it. Income received in the period is shown in the summary on its own and does not offset spending.
+- A category limit counts expenses in that category and its subcategories (the same roll-up as Budgets, section 12).
+- Progress, status thresholds (Normal < 80% ≤ Warning < 100% ≤ Exceeded) and *Over by* follow section 12, for the total and for each category limit.
+- Pending outbox transactions count exactly as Budgets count them (section 14). A transaction recorded offline keeps the date it was given on the device, so after sync it falls in the right event without any re-tagging. Editing a transaction's date or type moves it in or out of an event.
+
+**Who can do what**
+
+- Owners create events, edit them (name, dates, budget, category limits), end them early and delete them.
+- Members see every event of the wallet, its progress and its summary, but cannot change them. Former members and non-members see nothing.
+- In an archived wallet events are read-only, like its budgets (section 5).
+- **End now** (an Active event) sets the end date to today. An Upcoming event cannot be ended; it is edited or deleted. Dates of an Ended event can still be edited.
+- **Delete** asks for confirmation and removes the event and its category limits only. No transaction is ever changed or deleted.
+- Event writes need a connection, like other non-transaction data (section 14). Events are readable offline from the wallet's saved snapshot.
+- Data export and account deletion treat events and their category limits like budgets (sections 17.1, 17.2).
+
+**Where it is shown**
+
+- The Budgets tab has two views: *Monthly* (sections 12 and 12.1) and *Events*. The Events view lists the wallet's events grouped Active, Upcoming, Ended (newest first), each with its dates, status and budget progress.
+- **Active-event indicator:** while a wallet has an Active event, the Dashboard shows a card for it with its name, *N days left* (*Last day* on the end date), and its budget progress. Tapping it opens the event.
+
+**Summary.** Each event has a summary page, titled *So far* while Active and *Summary* once Ended (an Upcoming event shows its budget only). It contains:
+
+- **Spent vs budget:** spent, the limit, *Left* or *Over by*, the status and percentage.
+- **By category:** spent per top-level category, highest first, with the limit and status where a category limit is set; categories with no spending are left out, except those with a limit.
+- **By payer:** spent per `paid_by_user_id` (section 9.1), with display names; *A former member* when anonymized (section 6.5).
+- **By day:** spent on each day of the period up to today (the whole period once Ended), and the daily average (spent ÷ number of days shown).
+- **Biggest transactions:** the five largest expenses (ties: earlier date first), with date, category, payer and amount.
+- **Income in the period:** the total, shown apart from spending.
+
+The summary is computed from the same figures as the event's progress, in integer minor units with no rounding except the displayed percentage.
+
+**Not in this version** (section 25): notifications for events, manually adding or removing a single transaction, limiting an event to chosen accounts or categories, recurring events, planning money aside ahead of an event, and comparison with normal spending.
+
 ---
 
 # 13. Dashboard
@@ -1318,6 +1375,16 @@ Test:
 - RLS: owner and member create; member changes/ends/deletes own only; owner manages all including anonymized; any member confirms; non-member, former member, other wallet and anon denied on plans and linked inserts; the plan's fixed fields cannot be updated; an account used by a plan cannot be deleted
 - Account deletion anonymizes plans; export includes plans and link fields
 
+### Events
+
+- Boundaries: an expense dated the start date and the end date counts; the day before the start and the day after the end do not; status at local 23:59 on the end date is Active and at 00:00 the next day is Ended (same for Upcoming → Active)
+- Only expenses count: income is reported apart, transfers ignored; category limits roll subcategories up to the parent
+- Total and category limits at 0, below 80%, exactly 80%, exactly 100% and over; *Left* / *Over by*; the over-total note when category limits add up to more than the total
+- Pending outbox items count; an offline transaction dated inside the event counts after sync; editing a transaction's date moves it in or out
+- Summary: by category, by payer (anonymized former member), by day with daily average, top five with ties, income total
+- Overlap refused on create and edit (including end = other start), also for concurrent requests; allowed across wallets; End now on Active only; deleting an event leaves every transaction unchanged
+- RLS: owner creates, edits, ends and deletes; a member can read but not write; a non-member, a former member, another wallet and anon are denied; writes refused in an archived wallet
+
 ### Credit cards, loans and Net Worth
 
 - Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
@@ -1405,7 +1472,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
-| Events | |
+| Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, planning money ahead, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |
