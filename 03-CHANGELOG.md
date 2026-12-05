@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Events (2026-12-05)
 
-Implements spec section 12.2 "Events" (an event is a budget for a set period of one wallet). New migration `20261110000000_events.sql`. It is applied to DEV (`sitlhdkfihzmdzxfrliv`, with the project owner's approval) and **not yet to production**. Nothing is pushed or deployed.
+Implements spec section 12.2 "Events" (an event is a budget for a set period of one wallet). New migration `20261110000000_events.sql`. It is applied to DEV (`sitlhdkfihzmdzxfrliv`, with the project owner's approval), and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - The Budgets tab has a *Monthly | Events* switch. The Events view lists the wallet's events grouped Active, Upcoming, Ended (newest first) with dates, status and budget progress. An event has a name, inclusive start and end dates (no timezone), one total budget and optional per-category limits (top-level expense categories; subcategories roll up).
@@ -17,7 +17,8 @@ Implements spec section 12.2 "Events" (an event is a budget for a set period of 
 - **Domain:** `spendingByBudgetCategory` now delegates to a new `spendingByTopCategory(txs, categories, inRange)`; Budgets behavior is unchanged.
 - **Verified:** new `supabase/tests/events.rls.test.ts` (20 tests on PGlite with the real migrations: owner CRUD and End now, member read-only, non-member, former member, other wallet and anon denied, archived wallet (owner still manages, member cannot), overlap on create and edit including end = start and across wallets, category validation, delete leaves transactions untouched, wallet delete cascade) and unit tests for status boundaries, window, thresholds, summary, parsing, service and outbox projection. `npm test`: 73 files, 1379 tests pass; typecheck, lint and build pass.
 - **DEV:** migration applied; new `supabase/hosted/events.verify.ts` passed 6/6 with throwaway users (owner CRUD and End now, member read-only, overlap refused naming the other event, four concurrent overlapping creates leave exactly one, former member, outsider and anon denied, no direct writes, category validation, delete leaves transactions unchanged, owner still manages in an archived wallet).
-- **Not verified:** browser layout at 320-1440 px; production.
+- **Verified after rebase onto main (PR #8):** npm test (1587), typecheck, lint, build; `events.verify.ts` 6/6 on DEV; layout at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px on DEV with dummy data (no horizontal overflow, tap targets ≥ 44 px), measured in the DOM.
+- **Not verified:** visual polish by screenshot (the preview could not capture frames); the app against production.
 
 ## Installments and loan schedules (2026-12-05)
 
