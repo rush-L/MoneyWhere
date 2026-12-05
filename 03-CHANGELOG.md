@@ -2,6 +2,24 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## In-app notifications (2026-12-05)
+
+Spec section 16 "Notifications" rewritten (from the roadmap item "Notifications"), with changes to sections 7.1, 9.3, 9.4, 12, 14, 21 and 25. No migration.
+
+- **Behavior:**
+  - A bell in the app header with an unread count (hidden at 0, *9+* above 9) opens the notification centre: full-screen on phones, a side panel from 640 px (native `<dialog>`).
+  - It covers every active wallet plus the user's private wishlist items: recurring occurrences due and upcoming, credit accounts due within 7 days while owed and cards over their limit, current-month budgets at 80% and exceeded (limit including carry-over), wishlist *Still want it?*, a target date within 7 days or passed, and fully funded, and co-member activity.
+  - Conditions reuse the Dashboard, Budgets, Upcoming & due and Wishlist functions (the Dashboard now also exposes every budget line and the next due date), so figures match those pages, pending outbox items included.
+  - Tapping opens the Dashboard with that wallet, the Wishlist tab, or that wallet's Transactions (without the add form).
+  - Read state: stable keys that include the state; opening marks all shown as read; keys of a wallet that failed to load are kept. Activity is not counted in the badge: it is fetched when the centre opens, since the previous *last seen*, grouped per member and wallet, without amounts. *Last seen* starts at the first compute (no backlog) and moves only after the activity was fetched, so an offline or failed open skips nothing.
+- **Server:** none changed. The activity query reads only `id, wallet_id, created_by, created_at` from `transactions` under normal RLS. `created_at` is not insertable, so a row can't be backdated to hide it.
+- **Offline:** computed from the existing Dashboard, recurring and wishlist snapshots plus the outbox; a wallet with no snapshot is named in a note. Activity needs a connection. Read keys and *last seen* are one per-user record in the IndexedDB cache store, removed on sign-out with the other snapshots.
+- **Verified:**
+  - New `notifications.test.ts` and `notificationService.test.ts` (70 tests: thresholds, due/upcoming/handled, wishlist events, archived wallets, read state, activity rules, per-user purge). `npm test`: 71 files, 1383 tests pass; typecheck, lint and build pass.
+  - DEV: new `supabase/hosted/notifications.verify.ts` passed 6/6 with throwaway users (owner and member see others' new rows incl. a former member's, never their own, with only the four columns; nothing before last seen; former member, outsider and anon get nothing; grouped lines name *A former member*; a client-set `created_at` is refused).
+- **Known limitations:** recomputing loads each active wallet's dashboard and recurring data, so it grows with the number of wallets. The activity query relies on PostgREST's default row cap. A read-state save still in flight at sign-out could in theory land after the purge.
+- **Not verified:** browser check at 320-1440 px, dialog focus behaviour and screen-reader announcements. The React hook and components have no component tests (no jsdom setup in the project).
+
 ## Wishlist (2026-12-05)
 
 New spec section 9.4 "Wishlist" (from the roadmap items "Wishlist" and planned purchases), with changes to sections 6.1, 13, 13.1, 14, 17.1, 17.2, 21 and 25. New migration `20261103000000_wishlist.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
