@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Reserved funds and Available to spend (2026-12-05)
 
-Implements spec section 12.3 (commit 5b29074). **State: implemented and committed on branch `batch/8`, not pushed, not deployed to production.** The migration is applied to DEV (2026-12-05) and `supabase/hosted/reserved_funds.verify.ts` passes there (4/4); it is not applied to production. No new dependency.
+Implements spec section 12.3 (commit 5b29074). **State: implemented, pushed on branch `batch/8`, not merged.** The migration is applied to DEV (2026-12-05; `supabase/hosted/reserved_funds.verify.ts` 4/4) and to production (2026-12-05, before merge). The app code reaches production only when the PR is merged and Vercel deploys it. No new dependency.
 
 - **Migration `20261111000000_reserved_funds.sql` (forward-only):**
   - `reserved_funds` (server-generated id; wallet, asset account via the composite FK to `accounts (wallet_id, id)`, name 1-60 trimmed, optional target > 0 up to the safe-integer bound, target date, `wishlist_item_id` / `event_id` (plain FKs `ON DELETE SET NULL` on that column only, each UNIQUE, never both), note <= 500, `created_by`). The wallet is not in the update grant. Select / insert / update for current members; delete for the creator while a member or the owner (also for an anonymized creator). Allowed in an archived wallet.
@@ -23,7 +23,7 @@ Implements spec section 12.3 (commit 5b29074). **State: implemented and committe
 - **Hosted script** `supabase/hosted/reserved_funds.verify.ts`: 4/4 on DEV. Its account-delete check accepts the existing delete policy filtering an account that has transactions (no row deleted) as well as the fund FK refusal (23503).
 - **Browser check (DEV, throwaway user, made-up amounts):** Dashboard Reserved / Available to spend, the Reserved view, the fund page, the reserve cap, Spend from fund (prefill, *Fund · name* label), the edit lock and an over-reserved account in Needs attention. No page overflow and no tap target under 44 px at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px (measured in same-origin iframes). Fixed during the check: the cap message now formats amounts with separators, and the account picker is locked in Spend from fund.
 - **Gates (local):** typecheck, lint, `npm test` (91 files, 1764 tests) and build pass.
-- **Not verified:** production; the wishlist Mark bought with a fund, Release and offline Spend from fund in a browser (covered by unit / offline tests only); Realtime (a fund changed by another member appears only on the next load, by design); `account_deletion_plan` was not changed (it does not look at funds).
+- **Not verified:** the app on production (not deployed until merge; only the migration is applied); the wishlist Mark bought with a fund, Release and offline Spend from fund in a browser (covered by unit / offline tests only); Realtime (a fund changed by another member appears only on the next load, by design); `account_deletion_plan` was not changed (it does not look at funds).
 
 ## Advanced reports (2026-12-05)
 
