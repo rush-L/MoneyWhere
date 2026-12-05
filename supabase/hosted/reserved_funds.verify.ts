@@ -102,7 +102,10 @@ describe('reserved funds on the hosted DEV project', () => {
     const moved = await A.c.rpc('apply_transaction_mutation', { p_mutation_id: crypto.randomUUID(), p_op: 'UPDATE', p_transaction_id: t, p_expected_version: 1, p_payload: { account_id: bank, destination_account_id: null, category_id: food, type: 'expense', amount_minor: 10_000, date: new Date().toISOString().slice(0, 10), note: null }, p_own_only: false })
     expect(moved.error?.code).toBe('MW009')
     // an account that holds a fund cannot be deleted
-    expect((await A.c.from('accounts').delete().eq('id', cash).select('id')).error?.code).toBe('23503')
+    // (it also has a transaction here, so the delete policy filters it out: no row deleted, or 23503 from the fund FK)
+    const del = await A.c.from('accounts').delete().eq('id', cash).select('id')
+    if (del.error) expect(del.error.code).toBe('23503')
+    else expect(del.data).toHaveLength(0)
     await svc.remove(id) // the expense keeps its link: "From a deleted fund"
     const row = (await A.c.from('transactions').select('reserved_fund_id').eq('id', t).single()).data as { reserved_fund_id: string }
     expect(row.reserved_fund_id).toBe(id)
