@@ -124,6 +124,11 @@ export function loadReports(
 /**
  * One wallet's rows for Reports: the whole history plus pending outbox items, through the SAME localSpend the Dashboard
  * uses (BLOCKED and CONFLICT never count, synced rows count once). The domain functions then pick each month.
+ *
+ * Payer for the member reports: a queued create whose payload has no paid_by_user_id ("keep the default" in the form) is
+ * counted under the item's owner, because the server sets paid_by to the creator when it is empty and an outbox item is only
+ * ever sent by the user who queued it (itemToRow does this; a transfer has none). A queued edit with no payer keeps the row's
+ * payer, even null (Former member). Rows carry account ids and destination ids from the payload for the account analysis.
  */
 export const projectReportRows = (s: ReportInputs, items: readonly OutboxItem[], walletId: string): ReportRow[] =>
   localSpend(s.transactions, s.confirmed.map((id) => ({ id })), items, walletId)

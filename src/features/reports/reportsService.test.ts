@@ -1,15 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Member } from '../wallets/membership'
 import { loadReports, reportsKey } from '../offline/localFinance'
 import { freshStores } from '../offline/testing'
 import type { ReportInputs } from './report'
 import { createReportsService, ReportsError } from './reportsService'
 
-const data: ReportInputs = { transactions: [], categories: [], budgets: [], accounts: [], confirmed: [] }
+const data: ReportInputs = { transactions: [], categories: [], budgets: [], accounts: [], members: [], confirmed: [] }
 const deps = (over: { list?: () => Promise<never[]>; existing?: (ids: readonly string[]) => Promise<string[]> } = {}) => ({
   transactions: { list: vi.fn(over.list ?? (async () => [])), existingIds: vi.fn(over.existing ?? (async (ids: readonly string[]) => [...ids])) },
   categories: { list: vi.fn(async () => []) },
   budgets: { listAll: vi.fn(async () => []) },
   accounts: { list: vi.fn(async () => []) },
+  members: { listMembers: vi.fn(async (): Promise<Member[]> => []) },
 })
 
 describe('reports service', () => {
@@ -20,10 +22,10 @@ describe('reports service', () => {
     expect(d.transactions.list).toHaveBeenCalledWith('w1')
     expect(d.budgets.listAll).toHaveBeenCalledWith('w1')
   })
-  it('keeps (and caches) only the transaction fields the reports read: the five figures plus account and destination; no note, creator, payer or version', async () => {
+  it('keeps (and caches) only the transaction fields the reports read: the five figures, account, destination and payer; no note, creator or version', async () => {
     const full = { id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, note: 'private note', created_by: 'u1', paid_by_user_id: 'u1', version: 3 }
     const r = await createReportsService(deps({ list: async () => [full] as never[] })).load('w1')
-    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null }])
+    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1' }])
     const transfer = { ...full, id: 't2', type: 'transfer', category_id: null, destination_account_id: 'a2' }
     const r2 = await createReportsService(deps({ list: async () => [transfer] as never[] })).load('w1')
     expect(r2.transactions[0]).toMatchObject({ account_id: 'a1', destination_account_id: 'a2' })
@@ -36,6 +38,28 @@ describe('reports service', () => {
     expect(r.accounts).toEqual([{ id: 'a1', name: 'Visa', type: 'credit_card', openingBalanceMinor: -500 }])
     expect(JSON.stringify(r)).not.toContain('Private Holder')
     expect(d.accounts.list).toHaveBeenCalledWith('w1')
+  })
+  it('keeps a payer of null (anonymized) as null, never undefined, so a saved snapshot can tell it from a snapshot without payers', async () => {
+    const r = await createReportsService(deps({ list: async () => [{ id: 't1', type: 'expense', amount_minor: 1, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: null }] as never[] })).load('w1')
+    expect(r.transactions[0]?.paid_by_user_id).toBeNull()
+  })
+  it('keeps only the id, display name, role and join date of each current member: no email or avatar', async () => {
+    const d = deps()
+    d.members.listMembers.mockResolvedValue([
+      { userId: 'u1', role: 'owner', joinedAt: '2026-01-01T00:00:00Z', displayName: 'Ana', avatarUrl: 'https://x.test/a.png', email: 'ana@example.test' } as unknown as Member,
+      { userId: 'u2', role: 'member', joinedAt: '2026-02-01T00:00:00Z', displayName: null, avatarUrl: null },
+    ])
+    const r = await createReportsService(d).load('w1')
+    expect(r.members).toEqual([{ userId: 'u1', displayName: 'Ana', role: 'owner', joinedAt: '2026-01-01T00:00:00Z' }, { userId: 'u2', displayName: null, role: 'member', joinedAt: '2026-02-01T00:00:00Z' }])
+    expect(JSON.stringify(r)).not.toMatch(/ana@example|a.png|avatar|email/)
+    expect(d.members.listMembers).toHaveBeenCalledWith('w1')
+  })
+  it('a failing member list fails the whole load (the saved snapshot, with its members, is used instead)', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const d = deps()
+    d.members.listMembers.mockRejectedValue(new Error('rpc down'))
+    await expect(createReportsService(d).load('w1')).rejects.toThrow(ReportsError)
+    spy.mockRestore()
   })
   it('wraps any failure in a user-safe ReportsError (all-or-nothing)', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})

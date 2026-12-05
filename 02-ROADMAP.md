@@ -385,7 +385,7 @@ Potential areas include:
 * Income vs spending
 * Budget performance
 
-A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). Still open here, and not requirements: account analysis, per-member breakdowns, longer or custom periods, year-over-year comparisons, report export (CSV), and live updates from other members while Reports is open.
+A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). The follow-ups **Advanced reports** (6 / 12 months and Year periods, same month last year, spending and income by member, account analysis) are now in spec section 13.1 and built. Still open here, and not requirements: report export (CSV), custom date ranges, a member's share of a shared wallet, live updates from other members while Reports is open, and forecasting.
 
 ---
 
