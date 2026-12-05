@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Wishlist (2026-12-05)
 
-New spec section 9.4 "Wishlist" (from the roadmap items "Wishlist" and planned purchases), with changes to sections 6.1, 13, 13.1, 14, 17.1, 17.2, 21 and 25. New migration `20261103000000_wishlist.sql`. It is applied to DEV and **not yet applied to production**.
+New spec section 9.4 "Wishlist" (from the roadmap items "Wishlist" and planned purchases), with changes to sections 6.1, 13, 13.1, 14, 17.1, 17.2, 21 and 25. New migration `20261103000000_wishlist.sql`. It is applied to DEV, and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.
 
 - **Behavior:**
   - New main-navigation tab **Wishlist** (five tabs). Items have a name, target, optional wallet, funding account, category, target date, note and waiting period (none, 1, 7, 30 days or a date). Statuses: Waiting, Still want it? (Keep or Drop), Planned, Bought, Cancelled (reopenable).
