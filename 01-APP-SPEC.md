@@ -1109,7 +1109,7 @@ Server-side authorization remains authoritative.
 
 **When it is computed.** When the app opens, when the user returns to it, after a sync or a Realtime change, and when the centre is opened. There is no background polling and nothing runs while the app is closed.
 
-**States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above.
+**States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above. Activity is counted from at most the latest 500 new transactions; when there were more, a note in the Activity group says *Showing the latest 500 new transactions. There may be more.*
 
 **Still required** (unchanged): in-app budget indicators (section 12), and the credit-limit status, payment-due labels and the Dashboard's *Needs attention* entries (section 7.1).
 

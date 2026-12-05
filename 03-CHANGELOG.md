@@ -2,6 +2,16 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Notifications: activity limit and sign-out guard (2026-12-05)
+
+Closes the two known limitations recorded in the In-app notifications entry. No migration, no new dependency.
+
+- **Behavior:**
+  - The activity query now requests `ACTIVITY_LIMIT + 1` (501) rows, newest first, instead of relying on PostgREST's default row cap. If more than 500 come back the extra row is dropped and the Activity group shows *Showing the latest 500 new transactions. There may be more.* The per-member counts come from the kept rows. *Last seen* still moves to now once the activity has loaded, truncated or not. The column allowlist is unchanged.
+  - The notification hook tracks whether its (cache, user) is still current; the load, open and read-state continuations stop updating state when it is not, and `saveReadState` checks it immediately before creating the write, so a save requested after sign-out or a user switch cannot re-create the record after the snapshot purge. A put created before the purge is ordered before it by IndexedDB and is deleted by it. The purge, the outbox and the other snapshot writers are unchanged.
+- **Verified:** new tests in `notificationService.test.ts` (limit requested as 501; exactly 500 not truncated; 501 truncated with the extra row dropped; `activityOnOpen` passes `truncated` through and moves last seen; a late save for a non-current user writes nothing after a purge while a normal save still writes). `npm test`: 80 files, 1592 tests pass; typecheck, lint and build pass.
+- **Not verified:** the note in the browser; the hook guard has no component test (no jsdom setup), only the service-level check is tested.
+
 ## Browser check of notifications and installments; dialog close fix (2026-12-05)
 
 - **Browser check (PR #8, previously not done):** local app against DEV with two throwaway accounts and made-up amounts, measured in the DOM at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px (no horizontal overflow, tap targets ≥ 44 px). Notification centre: full-screen on phones, 420 px side panel from 640 px, focus on Close when opened and back on the bell after Escape or a backdrop click, unread badge for a due installment payment (cleared when the centre was opened), co-member activity line, empty state, offline activity note. Installments: *Pay in installments* in the add-expense form (purchase + fee + plan), converting a card expense (uneven split shown exactly), the Recurring page section, Confirm from *Upcoming & due* (prefilled Payment transfer, synced, card cleared), End plan / Resume plan, *Installments: ₱X left* on the card row.

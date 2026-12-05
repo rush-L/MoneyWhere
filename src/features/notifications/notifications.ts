@@ -326,4 +326,4 @@ export type ActivityState =
   | { kind: 'loading' }
   | { kind: 'offline' }
   | { kind: 'error' }
-  | { kind: 'ready'; notices: Notice[] }
+  | { kind: 'ready'; notices: Notice[]; truncated: boolean }

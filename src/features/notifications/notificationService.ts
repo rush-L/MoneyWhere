@@ -13,6 +13,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The only columns the activity query reads. */
 export const ACTIVITY_COLUMNS = 'id, wallet_id, created_by, created_at'
 
+/** Most new transactions the Activity lines are counted from; one more is requested to learn whether there were others. */
+export const ACTIVITY_LIMIT = 500
+
 function fail(message: string, err: unknown): never {
   console.error('[notifications]', err)
   throw new NotificationError(message)
@@ -24,8 +27,8 @@ function fail(message: string, err: unknown): never {
  * amount, note, category or account ever leaves the database for this feature. Nothing is written.
  */
 export function createNotificationService(client: SupabaseClient) {
-  async function activitySince(userId: string, walletIds: readonly string[], since: string): Promise<ActivityRow[]> {
-    if (walletIds.length === 0) return []
+  async function activitySince(userId: string, walletIds: readonly string[], since: string): Promise<{ rows: ActivityRow[]; truncated: boolean }> {
+    if (walletIds.length === 0) return { rows: [], truncated: false }
     // userId comes from the session; it is checked anyway because it is placed into a filter expression.
     if (!UUID.test(userId)) fail('Could not load activity. Please try again.', 'invalid user id')
     const { data, error } = await client
@@ -35,24 +38,25 @@ export function createNotificationService(client: SupabaseClient) {
       .or(`created_by.is.null,created_by.neq.${userId}`) // others' rows, and rows whose creator is now anonymized (null)
       .gt('created_at', since)
       .order('created_at', { ascending: false })
+      .limit(ACTIVITY_LIMIT + 1) // newest first: the latest ACTIVITY_LIMIT are kept, the extra row only reveals that there are more
       .returns<ActivityRow[]>()
     if (error) fail('Could not load activity. Please try again.', error)
-    return data
+    return { rows: data.slice(0, ACTIVITY_LIMIT), truncated: data.length > ACTIVITY_LIMIT }
   }
 
   return {
     activitySince,
 
     /** The Activity lines: one per member per wallet. Member names come from the wallet's current members only. */
-    async activity(userId: string, wallets: readonly Wallet[], since: string): Promise<Notice[]> {
-      const rows = await activitySince(userId, wallets.map((w) => w.id), since)
+    async activity(userId: string, wallets: readonly Wallet[], since: string): Promise<{ notices: Notice[]; truncated: boolean }> {
+      const { rows, truncated } = await activitySince(userId, wallets.map((w) => w.id), since)
       const wanted = [...new Set(rows.filter((r) => r.created_by !== userId).map((r) => r.wallet_id))]
       const members = createMembershipService(client)
       const labels = new Map<string, ReadonlyMap<string, string> | null>()
       await Promise.all(wanted.map(async (id) => {
         labels.set(id, await members.listMembers(id).then((m) => memberLabels(m, userId), () => null))
       }))
-      return groupActivity(rows, userId, wallets, labels)
+      return { notices: groupActivity(rows, userId, wallets, labels), truncated }
     },
   }
 }
@@ -68,7 +72,12 @@ export async function loadReadState(cache: Cache | null, userId: string): Promis
   return parseReadState(await cache.get<unknown>(notificationsKey(userId)).catch(() => null))
 }
 
-export async function saveReadState(cache: Cache | null, userId: string, state: ReadState): Promise<void> {
+/**
+ * `stillCurrent` is checked immediately before the write is created: a save requested for a user who is no longer the
+ * current one (signed out, so the snapshot purge has run or is about to) must not re-create the record after it.
+ */
+export async function saveReadState(cache: Cache | null, userId: string, state: ReadState, stillCurrent: () => boolean = () => true): Promise<void> {
+  if (!stillCurrent()) return
   await cache?.put(notificationsKey(userId), state)
 }
 
@@ -83,9 +92,10 @@ export async function activityOnOpen(
   o: { userId: string; wallets: readonly Wallet[]; lastSeen: string | null; online: boolean; now: string },
 ): Promise<{ activity: ActivityState; lastSeen: string | null }> {
   if (!o.online) return { activity: { kind: 'offline' }, lastSeen: null }
-  if (o.lastSeen === null || !svc) return { activity: { kind: 'ready', notices: [] }, lastSeen: null }
+  if (o.lastSeen === null || !svc) return { activity: { kind: 'ready', notices: [], truncated: false }, lastSeen: null }
   try {
-    return { activity: { kind: 'ready', notices: await svc.activity(o.userId, o.wallets, o.lastSeen) }, lastSeen: o.now }
+    const { notices, truncated } = await svc.activity(o.userId, o.wallets, o.lastSeen)
+    return { activity: { kind: 'ready', notices, truncated }, lastSeen: o.now }
   } catch {
     return { activity: { kind: 'error' }, lastSeen: null }
   }
