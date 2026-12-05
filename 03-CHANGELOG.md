@@ -2,6 +2,12 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Browser check of notifications and installments; dialog close fix (2026-12-05)
+
+- **Browser check (PR #8, previously not done):** local app against DEV with two throwaway accounts and made-up amounts, measured in the DOM at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px (no horizontal overflow, tap targets ≥ 44 px). Notification centre: full-screen on phones, 420 px side panel from 640 px, focus on Close when opened and back on the bell after Escape or a backdrop click, unread badge for a due installment payment (cleared when the centre was opened), co-member activity line, empty state, offline activity note. Installments: *Pay in installments* in the add-expense form (purchase + fee + plan), converting a card expense (uneven split shown exactly), the Recurring page section, Confirm from *Upcoming & due* (prefilled Payment transfer, synced, card cleared), End plan / Resume plan, *Installments: ₱X left* on the card row.
+- **Fix:** a native `<dialog>` `close` event that arrives after the dialog was already reopened (a quick close and reopen) was taken as a dismissal and closed the new dialog. Found on the notification centre, where every second open closed itself in the throttled preview; the shared `Dialog` (all form dialogs) had the same handler. Both now act on `close` only when the dialog is really closed. Rechecked in the browser: five quick reopens of each stay open; Escape still closes.
+- **Not verified:** visual polish by screenshot (the preview window produced no frames, so all checks are DOM measurements); the transient loading state of the centre; real phones and Safari.
+
 ## Events (2026-12-05)
 
 Implements spec section 12.2 "Events" (an event is a budget for a set period of one wallet). New migration `20261110000000_events.sql`. It is applied to DEV (`sitlhdkfihzmdzxfrliv`, with the project owner's approval), and was applied to production on 2026-12-05 (dry run first, explicit project ref) before the merge of this batch.

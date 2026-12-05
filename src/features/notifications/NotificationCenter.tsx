@@ -41,7 +41,7 @@ export function NotificationCenter({ userId, onNavigate }: { userId: string; onN
         ref={ref}
         className="notice-panel"
         aria-labelledby={titleId}
-        onClose={() => { if (open) close() }} // Escape closes it natively
+        onClose={() => { if (open && !ref.current?.open) close() }} // Escape closes it natively; a late event from the previous close finds it open again and is ignored
         onClick={(e) => { if (e.target === e.currentTarget) close() }} // the backdrop (tablet and desktop side panel)
       >
         <div className="notice-head">
