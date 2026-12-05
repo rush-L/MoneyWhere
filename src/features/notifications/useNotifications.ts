@@ -27,6 +27,7 @@ export function useNotifications(userId: string) {
   const openRef = useRef(open)
   const onlineRef = useRef(online)
   const persisted = useRef<ReadState | null>(null)
+  const scopeRef = useRef<{ live: boolean }>({ live: false }) // liveness of this (cache, userId); false once signed out, unmounted or switched
   const loadSeq = useRef(0)
   const openSeq = useRef(0)
   const loadedAt = useRef(0)
@@ -37,6 +38,14 @@ export function useNotifications(userId: string) {
     openRef.current = open
     onlineRef.current = online
   }, [items, read, baseline, open, online])
+
+  useEffect(() => {
+    const scope = { live: true }
+    scopeRef.current = scope
+    return () => {
+      scope.live = false
+    }
+  }, [cache, userId])
 
   // Prune cleared keys, start last seen on a first look and, while the centre is open, mark what is shown as read. Runs
   // from loads and open / close (never from an effect), so the read record only changes when something was computed.
@@ -62,9 +71,10 @@ export function useNotifications(userId: string) {
   const refresh = useCallback(async (): Promise<Baseline | null> => {
     if (!supabase) return null
     const n = ++loadSeq.current // newest load wins
+    const scope = scopeRef.current
     loadedAt.current = Date.now()
     const b = await loadBaseline(cache, supabase, userId, itemsRef.current)
-    if (n === loadSeq.current) {
+    if (n === loadSeq.current && scope.live) {
       baselineRef.current = b
       setBaseline(b)
       settle(b, openRef.current)
@@ -88,11 +98,13 @@ export function useNotifications(userId: string) {
   useEffect(() => {
     if (!read || read === persisted.current) return
     persisted.current = read
-    saveReadState(cache, userId, read).catch((e) => console.error('[notifications] could not save read state', e))
+    const scope = scopeRef.current
+    saveReadState(cache, userId, read, () => scope.live).catch((e) => console.error('[notifications] could not save read state', e))
   }, [read, cache, userId])
 
   const openCentre = useCallback(async () => {
     const n = ++openSeq.current
+    const scope = scopeRef.current
     const prev = readRef.current?.lastSeen ?? null
     setOpenedWith(new Set(readRef.current?.readKeys ?? []))
     openRef.current = true
@@ -100,9 +112,9 @@ export function useNotifications(userId: string) {
     if (baselineRef.current) settle(baselineRef.current, true) // what is listed now is read at once; the reload below settles anything new
     setActivity({ kind: 'loading' })
     const b = await refresh()
-    if (n !== openSeq.current) return
+    if (n !== openSeq.current || !scope.live) return
     const r = await activityOnOpen(service, { userId, wallets: (b?.wallets ?? []).map((w) => w.wallet), lastSeen: prev, online: onlineRef.current, now: new Date().toISOString() })
-    if (n !== openSeq.current) return
+    if (n !== openSeq.current || !scope.live) return
     setActivity(r.activity)
     const moved = r.lastSeen
     if (moved) setRead((p) => (p ? { ...p, lastSeen: moved } : p)) // moves only after the activity was actually fetched: nothing is skipped

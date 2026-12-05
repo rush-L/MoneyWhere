@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { State } from '../../ui/State'
+import { ACTIVITY_LIMIT } from './notificationService'
 import { badgeText, bellLabel, GROUP_ORDER, GROUP_TITLE, missingNote, OFFLINE_ACTIVITY_NOTE, type Notice } from './notifications'
 import { useNotifications } from './useNotifications'
 
@@ -25,6 +26,7 @@ export function NotificationCenter({ userId, onNavigate }: { userId: string; onN
   const byGroup = (g: (typeof GROUP_ORDER)[number]) => (g === 'activity' ? activityLines : notices.filter((n) => n.group === g))
   const nothing = !loading && notices.length === 0 && activityLines.length === 0 && (activity.kind === 'ready' || activity.kind === 'idle')
   const note = missingNote(missing)
+  const truncated = activity.kind === 'ready' && activity.truncated
 
   const pick = (n: Notice) => {
     close()
@@ -41,7 +43,7 @@ export function NotificationCenter({ userId, onNavigate }: { userId: string; onN
         ref={ref}
         className="notice-panel"
         aria-labelledby={titleId}
-        onClose={() => { if (open) close() }} // Escape closes it natively
+        onClose={() => { if (open && !ref.current?.open) close() }} // Escape closes it natively; a late event from the previous close finds it open again and is ignored
         onClick={(e) => { if (e.target === e.currentTarget) close() }} // the backdrop (tablet and desktop side panel)
       >
         <div className="notice-head">
@@ -56,11 +58,13 @@ export function NotificationCenter({ userId, onNavigate }: { userId: string; onN
             {!loading && GROUP_ORDER.map((g) => {
               const list = byGroup(g)
               const status = g === 'activity' ? (activity.kind === 'offline' ? OFFLINE_ACTIVITY_NOTE : activity.kind === 'error' ? 'Could not load activity. Please try again.' : activity.kind === 'loading' ? 'Checking activity…' : null) : null
-              if (list.length === 0 && !status) return null
+              const more = g === 'activity' && truncated
+              if (list.length === 0 && !status && !more) return null
               return (
                 <section key={g} className="notice-group" aria-label={GROUP_TITLE[g]}>
                   <h3>{GROUP_TITLE[g]}</h3>
                   {status && <p role="status" className="note info">{status}</p>}
+                  {more && <p role="status" className="note info">{`Showing the latest ${ACTIVITY_LIMIT.toLocaleString('en-US')} new transactions. There may be more.`}</p>}
                   {list.length > 0 && (
                     <ul className="notice-list">
                       {list.map((n) => (

@@ -3,6 +3,7 @@ import { createAccountService } from '../accounts/accountService'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createTransactionService } from '../transactions/transactionService'
+import { createMembershipService } from '../wallets/membershipService'
 import type { ReportInputs } from './report'
 
 /** Message is always safe to show to the user. */
@@ -13,6 +14,7 @@ type Deps = {
   categories: Pick<ReturnType<typeof createCategoryService>, 'list'>
   budgets: Pick<ReturnType<typeof createBudgetService>, 'listAll'>
   accounts: Pick<ReturnType<typeof createAccountService>, 'list'>
+  members: Pick<ReturnType<typeof createMembershipService>, 'listMembers'>
 }
 
 /**
@@ -25,20 +27,24 @@ export function createReportsService(d: Deps) {
   return {
     async load(walletId: string, pendingIds: readonly string[] = []): Promise<ReportInputs> {
       try {
-        const [transactions, categories, budgets, accounts, confirmed] = await Promise.all([
+        const [transactions, categories, budgets, accounts, members, confirmed] = await Promise.all([
           d.transactions.list(walletId),
           d.categories.list(walletId),
           d.budgets.listAll(walletId),
           d.accounts.list(walletId),
+          d.members.listMembers(walletId),
           d.transactions.existingIds(pendingIds),
         ])
-        // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account and
-        // destination account, and each account's id, name, type and opening balance (Net Worth). Notes, payers, creators and holders are dropped.
+        // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account,
+        // destination account and payer (paid_by_user_id, for the member reports), each account's id, name, type and opening
+        // balance, and each CURRENT member's id, display name, role and join date (what memberLabels names them by). Notes, creators, holders, emails and avatars are dropped.
+        // The members call is part of the all-or-nothing load, so a failure falls back to the saved snapshot, which keeps its members.
         return {
-          transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null })),
+          transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id, paid_by_user_id }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null, paid_by_user_id: paid_by_user_id ?? null })),
           categories,
           budgets,
           accounts: accounts.map(({ id, name, type, openingBalanceMinor }) => ({ id, name, type, openingBalanceMinor })),
+          members: members.map(({ userId, displayName, role, joinedAt }) => ({ userId, displayName, role, joinedAt })),
           confirmed,
         }
       } catch (e) {
@@ -50,4 +56,4 @@ export function createReportsService(d: Deps) {
 }
 
 export const createReportsServiceFor = (c: SupabaseClient) =>
-  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c) })
+  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c), members: createMembershipService(c) })

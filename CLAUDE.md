@@ -10,7 +10,7 @@ Docs: `01-APP-SPEC.md` is the source of truth for what to build. `02-ROADMAP.md`
 
 ```
 npm run dev | build | preview | lint | typecheck      # build = tsc -b && vite build
-npm test                                               # vitest run: src/**/*.test.ts + supabase/tests/**/*.test.ts
+npm test                                               # vitest run: src/**/*.test.ts + src/**/*.test.tsx (jsdom) + supabase/tests/**/*.test.ts
 npx vitest run path/to/file.test.ts                    # single file
 npx vitest run -t "name fragment"                      # single test by name
 npx vitest run --config supabase/hosted/vitest.hosted.config.ts   # hosted suites (see below)

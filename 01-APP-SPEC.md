@@ -945,8 +945,9 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 
 **Period**
 
-- Six calendar months ending with the selected month. The default ends with the current month.
-- *‹ / ›* move the window back or forward by one month. *›* is disabled at the current month, so the window never reaches into the future.
+- A period selector offers **6 months**, **12 months** and **Year**. 6 and 12 months are that many calendar months ending with the selected month; the default is 6 months ending with the current month. **Year** is January to December of one year; for the current year it ends with the current month.
+- *‹ / ›* move the window back or forward by one month (6 and 12 months) or one year (Year). *›* is disabled at the current month or year, so the window never reaches into the future.
+- The period choice is remembered on this device for this user only, like the wallet selection.
 - A month is the transaction's stored `date` (YYYY-MM-DD), with no timezone conversion, the same as Budgets and the Dashboard.
 - Tapping a month in a chart, or picking it in the month selector, chooses the **detail month** used by the breakdown lists. The default is the last month of the window.
 
@@ -957,6 +958,14 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 3. **Income by category.** Income totals per income category for each month. Income without a category is shown as **Uncategorized income**, per wallet. The layout is the same as spending by category.
 4. **Budget performance.** For each month: Total Budgeted (limits including carry-over, section 12.1), Budgeted Spent, Total Remaining, and how many budgets were exceeded out of how many were set. The detail month lists each budget's result with the same progress display and thresholds as Budgets. A month without budgets shows *No budgets*.
 5. **Net Worth.** For each month, the month-end Total Balance, Owed and Net Worth (section 8.1) of the selected wallets. Each figure is the sum of the per-wallet figures. Month-end balances are computed from each account's opening balance plus every transaction dated on or before the last day of that month, with the same balance formula as section 8, so Reports needs no stored history. For the current month, this is today's balance. The detail month lists each account's month-end balance, grouped by wallet and shown as *Owed* for credit accounts. An account created after a month still counts in it with its opening balance, because the opening balance has no date. A note says so.
+
+**Advanced reports** (added to the slice above)
+
+6. **Same month last year.** Income vs spending also shows, for the detail month, Monthly Income, Total Spent and Net of the same month one year earlier and the difference to it. A month before the wallets' first transaction shows *No data* instead of zero.
+7. **Spending by member** and **Income by member.** Expense and income totals per person for each month, with the same chart and breakdown layout as the category reports. An expense counts under **Who Paid** and an income under **Received by** (`paid_by_user_id`, section 9.1), never under who recorded it. The same person is one line across the selected wallets. The user's own line is *You*; others show their display name in a wallet they still share; a payer who left or was anonymized shows as **Former member**, and all of them are one line (section 6.5). The figures add up to Total Spent and Monthly Income.
+8. **Account analysis.** For each account of the selected wallets and each month: Income, Expenses, Transfers in, Transfers out, Net change and the month-end balance (the same balance as the Net Worth report, shown as *Owed* for credit accounts). Installment payments are transfers (section 9.5). An account picker chooses the account shown in the chart; the detail month lists every account, grouped by wallet. An archived wallet's accounts appear only when that wallet is selected.
+
+The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
 **Rules**
 
@@ -978,7 +987,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 - Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
 - When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
 
-**Out of scope for this slice:** export of reports (the data export in section 17.1 already contains the underlying data), account analysis, per-member breakdowns, and forecasting.
+**Out of scope:** export of reports as CSV (the data export in section 17.1 already contains the underlying data), custom date ranges, a member's share of a shared wallet, live updates while Reports is open, and forecasting.
 
 ---
 
@@ -1109,7 +1118,7 @@ Server-side authorization remains authoritative.
 
 **When it is computed.** When the app opens, when the user returns to it, after a sync or a Realtime change, and when the centre is opened. There is no background polling and nothing runs while the app is closed.
 
-**States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above.
+**States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above. Activity is counted from at most the latest 500 new transactions; when there were more, a note in the Activity group says *Showing the latest 500 new transactions. There may be more.*
 
 **Still required** (unchanged): in-app budget indicators (section 12), and the credit-limit status, payment-due labels and the Dashboard's *Needs attention* entries (section 7.1).
 
@@ -1474,5 +1483,6 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, planning money ahead, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
+| Report follow-ups: CSV export, custom date ranges, a member's share, live updates, forecasting | Reports with 6 / 12 months and Year, last-year comparison, per-member and account analysis are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

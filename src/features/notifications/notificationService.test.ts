@@ -10,7 +10,7 @@ import { freshStores } from '../offline/testing'
 import { recurringKey } from '../recurring/recurring'
 import type { Wallet } from '../wallets/wallet'
 import { loadBaseline } from './notificationData'
-import { activityOnOpen, ACTIVITY_COLUMNS, createNotificationService, loadReadState, NotificationError, saveReadState } from './notificationService'
+import { activityOnOpen, ACTIVITY_COLUMNS, ACTIVITY_LIMIT, createNotificationService, loadReadState, NotificationError, saveReadState } from './notificationService'
 import { buildNotifications, EMPTY_READ, notificationsKey, settleRead } from './notifications'
 
 beforeAll(() => {
@@ -23,13 +23,14 @@ const wallet = (id: string, name: string, archivedAt: string | null = null): Wal
 
 /** A chainable stand-in for the query builder that records what was asked. */
 function fakeClient(rows: unknown[], opts: { error?: boolean; members?: Record<string, unknown[]> } = {}) {
-  const calls: { from?: string; select?: string; in?: [string, unknown[]]; or?: string; gt?: [string, string]; rpc: string[] } = { rpc: [] }
+  const calls: { from?: string; select?: string; in?: [string, unknown[]]; or?: string; gt?: [string, string]; limit?: number; rpc: string[] } = { rpc: [] }
   const q = {
     select: (c: string) => ((calls.select = c), q),
     in: (c: string, v: unknown[]) => ((calls.in = [c, v]), q),
     or: (f: string) => ((calls.or = f), q),
     gt: (c: string, v: string) => ((calls.gt = [c, v]), q),
     order: () => q,
+    limit: (n: number) => ((calls.limit = n), q),
     returns: () => Promise.resolve(opts.error ? { data: null, error: { code: 'X', message: 'boom' } } : { data: rows, error: null }),
   }
   const client = {
@@ -56,7 +57,7 @@ describe('activity query', () => {
   it('does not query at all without covered wallets, and refuses an id that is not a UUID (it goes into a filter)', async () => {
     const { client, calls } = fakeClient([])
     const svc = createNotificationService(client)
-    expect(await svc.activitySince(ME, [], 'x')).toEqual([])
+    expect(await svc.activitySince(ME, [], 'x')).toEqual({ rows: [], truncated: false })
     expect(calls.from).toBeUndefined()
     await expect(svc.activitySince('a,b.eq.1', ['w1'], 'x')).rejects.toBeInstanceOf(NotificationError)
     expect(calls.from).toBeUndefined()
@@ -74,16 +75,48 @@ describe('activity query', () => {
     ]
     const members = { w2: [{ user_id: ME, role: 'owner', joined_at: '1', display_name: 'Me', avatar_url: null }, { user_id: TRI, role: 'member', joined_at: '2', display_name: 'Trisha', avatar_url: null }] }
     const { client, calls } = fakeClient(rows, { members })
-    const out = await createNotificationService(client).activity(ME, [wallet('w1', 'Home'), wallet('w2', 'Family')], 'since')
+    const { notices: out, truncated } = await createNotificationService(client).activity(ME, [wallet('w1', 'Home'), wallet('w2', 'Family')], 'since')
+    expect(truncated).toBe(false)
     expect(out.map((x) => x.text).sort()).toEqual(['A former member added 1 transaction in Family', 'Trisha added 2 transactions in Family'])
     expect(calls.rpc).toEqual(['list_wallet_members:w2']) // only wallets that have activity are looked up
   })
   it('activity(): when the member list cannot be read the name is neutral, not a guess', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { client } = fakeClient([{ id: '1', wallet_id: 'w2', created_by: TRI, created_at: 't' }])
-    const out = await createNotificationService(client).activity(ME, [wallet('w2', 'Family')], 'since')
+    const { notices: out } = await createNotificationService(client).activity(ME, [wallet('w2', 'Family')], 'since')
     expect(out.map((x) => x.text)).toEqual(['Another member added 1 transaction in Family'])
     spy.mockRestore()
+  })
+})
+
+describe('activity row limit', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: String(i), wallet_id: 'w2', created_by: TRI, created_at: 't' }))
+  const members = { w2: [{ user_id: TRI, role: 'member', joined_at: '1', display_name: 'Trisha', avatar_url: null }] }
+
+  it('asks for ACTIVITY_LIMIT + 1 rows so it can tell whether there are more', async () => {
+    const { client, calls } = fakeClient([])
+    await createNotificationService(client).activitySince(ME, ['w2'], 'x')
+    expect(ACTIVITY_LIMIT).toBe(500)
+    expect(calls.limit).toBe(ACTIVITY_LIMIT + 1)
+  })
+  it('exactly ACTIVITY_LIMIT rows is not truncated', async () => {
+    const { client } = fakeClient(many(ACTIVITY_LIMIT))
+    const r = await createNotificationService(client).activitySince(ME, ['w2'], 'x')
+    expect(r.truncated).toBe(false)
+    expect(r.rows).toHaveLength(ACTIVITY_LIMIT)
+  })
+  it('ACTIVITY_LIMIT + 1 rows is truncated and the extra (oldest) row is dropped', async () => {
+    const { client } = fakeClient(many(ACTIVITY_LIMIT + 1))
+    const r = await createNotificationService(client).activitySince(ME, ['w2'], 'x')
+    expect(r.truncated).toBe(true)
+    expect(r.rows).toHaveLength(ACTIVITY_LIMIT)
+    expect(r.rows.at(-1)?.id).toBe(String(ACTIVITY_LIMIT - 1))
+  })
+  it('activityOnOpen passes truncated through, counts only the kept rows, and still moves last seen to now', async () => {
+    const { client } = fakeClient(many(ACTIVITY_LIMIT + 1), { members })
+    const r = await activityOnOpen(createNotificationService(client), { userId: ME, wallets: [wallet('w2', 'Family')], lastSeen: 'T0', online: true, now: 'T1' })
+    expect(r.lastSeen).toBe('T1')
+    expect(r.activity).toMatchObject({ kind: 'ready', truncated: true, notices: [{ text: `Trisha added ${ACTIVITY_LIMIT} transactions in Family` }] })
   })
 })
 
@@ -113,6 +146,19 @@ describe('read state store (IndexedDB cache, per user)', () => {
     expect(await cache.get(notificationsKey('u1'))).toBeNull()
     expect(await cache.get(notificationsKey('u1x'))).toEqual({ readKeys: ['w9:z'], lastSeen: 'T9' })
     expect(await cache.get(notificationsKey('u2'))).toEqual({ readKeys: ['w2:b'], lastSeen: 'T2' })
+  })
+  it('a save requested after the user is no longer current does not write, even after a purge; a normal save still does', async () => {
+    const factory = new IDBFactory()
+    const open = () => openOfflineDb(factory, 'notif-late-save')
+    const db = await open()
+    const cache = createCache(db)
+    let current = true
+    await saveReadState(cache, 'u1', { readKeys: ['w1:a'], lastSeen: 'T' }, () => current)
+    expect(await cache.get(notificationsKey('u1'))).toEqual({ readKeys: ['w1:a'], lastSeen: 'T' })
+    current = false // signed out
+    await purgeUserSnapshots('u1', open)
+    await saveReadState(cache, 'u1', { readKeys: ['w1:late'], lastSeen: 'T2' }, () => current)
+    expect(await cache.get(notificationsKey('u1'))).toBeNull()
   })
   it('without IndexedDB (cache null) it is in memory only and does not fail', async () => {
     expect(await loadReadState(null, 'u1')).toEqual(EMPTY_READ)
@@ -164,12 +210,12 @@ describe('opening the centre: activity and last seen', () => {
     const r = await open(createNotificationService(client))
     expect(calls.gt).toEqual(['created_at', 'T0']) // the PREVIOUS last seen
     expect(r.lastSeen).toBe('T1')
-    expect(r.activity).toMatchObject({ kind: 'ready', notices: [{ text: 'Trisha added 2 transactions in Family' }] })
+    expect(r.activity).toMatchObject({ kind: 'ready', truncated: false, notices: [{ text: 'Trisha added 2 transactions in Family' }] })
   })
   it('a first look (never seen) lists nothing and queries nothing: it starts from now, no backlog', async () => {
     const { client, calls } = fakeClient([row])
     const r = await open(createNotificationService(client), { lastSeen: null })
-    expect(r).toEqual({ activity: { kind: 'ready', notices: [] }, lastSeen: null })
+    expect(r).toEqual({ activity: { kind: 'ready', notices: [], truncated: false }, lastSeen: null })
     expect(calls.from).toBeUndefined()
   })
   it('offline: the note instead of lines, no query, and last seen stays so nothing is skipped', async () => {

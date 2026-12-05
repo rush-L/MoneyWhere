@@ -11,17 +11,18 @@ import { Section } from '../../ui/Section'
 import { State } from '../../ui/State'
 import { CreditAmount } from '../accounts/AccountCard'
 import { ACCOUNT_TYPE_LABELS, isCreditType, type AccountType } from '../accounts/account'
-import { currentMonth, monthLabel, shiftMonth } from '../budgets/budget'
+import { currentMonth, monthLabel } from '../budgets/budget'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { loadReports, projectReportRows } from '../offline/localFinance'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
 import {
-  breakdown, buildWalletReport, canStepForward, chartSeries, clampEndMonth, combineReports, exceededLabel, lacksRollover, parseSelection, reportWindow,
-  resolveSelection, selectionKey, shortMonth, windowLabel, type CombinedReport, type ReportInputs, type Series,
+  breakdown, buildWalletReport, chartSeries, combineReports, compareLastYear, DEFAULT_PERIOD, exceededLabel, lacksRollover, parsePeriod, parseSelection, periodKey,
+  periodWindow, resolveSelection, selectionKey, shortMonth, stepPeriod, type AccountMonthFigures, type CombinedReport, type ReportInputs, type ReportPeriod, type Series,
 } from './report'
 import { createReportsServiceFor } from './reportsService'
 
@@ -40,6 +41,21 @@ const readSaved = (userId: string): string[] | null => {
 const remember = (userId: string, ids: string[]) => {
   try {
     localStorage.setItem(selectionKey(userId), JSON.stringify(ids))
+  } catch {
+    /* per-device convenience only */
+  }
+}
+
+const readPeriod = (userId: string): ReportPeriod => {
+  try {
+    return parsePeriod(localStorage.getItem(periodKey(userId))) ?? DEFAULT_PERIOD
+  } catch {
+    return DEFAULT_PERIOD
+  }
+}
+const rememberPeriod = (userId: string, p: ReportPeriod) => {
+  try {
+    localStorage.setItem(periodKey(userId), p)
   } catch {
     /* per-device convenience only */
   }
@@ -82,6 +98,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
   const now = useMemo(() => new Date(), [])
   const [endMonth, setEndMonth] = useState(() => currentMonth(now))
+  const [period, setPeriod] = useState<ReportPeriod>(() => readPeriod(userId))
   const [pickedDetail, setPickedDetail] = useState<string | null>(null)
   const [open, setOpen] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 640px)').matches)
 
@@ -146,7 +163,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   }
 
   // ---- derived ----
-  const months = useMemo(() => reportWindow(endMonth), [endMonth])
+  const months = useMemo(() => periodWindow(period, endMonth, now), [period, endMonth, now])
   const lastMonth = months[months.length - 1] ?? endMonth
   const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
   const detailIndex = Math.max(0, months.indexOf(detail))
@@ -156,10 +173,11 @@ export function ReportsPage({ userId }: { userId: string }) {
       combineReports(
         selected.flatMap((w) => {
           const l = loaded[w.id]
-          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts)] : []
+          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members)] : []
         }),
+        userId,
       ),
-    [selected, loaded, items, months],
+    [selected, loaded, items, months, userId],
   )
 
   if (walletsError) return <State kind="error" action={<Button onClick={loadWallets}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
@@ -171,8 +189,13 @@ export function ReportsPage({ userId }: { userId: string }) {
     setSaved(next)
     remember(userId, next)
   }
-  const step = (by: number) => {
-    setEndMonth((m) => clampEndMonth(shiftMonth(m, by), now))
+  const step = (by: 1 | -1) => {
+    setEndMonth((m) => stepPeriod(period, m, by, now))
+    setPickedDetail(null)
+  }
+  const choosePeriod = (p: ReportPeriod) => {
+    setPeriod(p)
+    rememberPeriod(userId, p)
     setPickedDetail(null)
   }
 
@@ -183,6 +206,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const stale = selected.some((w) => loaded[w.id]?.stale)
   const checking = selected.some((w) => loaded[w.id]?.checking)
   const noCarryNames = selected.filter((w) => loaded[w.id] && lacksRollover(loaded[w.id]!.data.budgets)).map((w) => w.name) // saved before rollover: carry unknown, never shown as zero
+  const noMemberNames = combined.kind === 'ok' ? combined.members.omitted : [] // saved before the member reports: named and left out of them, never counted as Former member
   const noNetWorthNames = combined.kind === 'ok' ? combined.netWorth.omitted : [] // saved before Net Worth existed: named and left out of that report, never counted as zero
   const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
   const check = (w: Wallet) => (
@@ -206,14 +230,7 @@ export function ReportsPage({ userId }: { userId: string }) {
         </ul>
       </details>
 
-      <nav aria-label="Report period" className="month-nav">
-        <Button variant="secondary" aria-label={`Earlier months, ${windowLabel(reportWindow(shiftMonth(endMonth, -1)))}`} onClick={() => step(-1)}>‹</Button>
-        <div className="month-current">
-          <strong aria-current="date">{windowLabel(months)}</strong>
-          <span className="report-hint">Six months</span>
-        </div>
-        <Button variant="secondary" aria-label={`Later months, ${windowLabel(reportWindow(shiftMonth(endMonth, 1)))}`} disabled={!canStepForward(endMonth, now)} onClick={() => step(1)}>›</Button>
-      </nav>
+      <PeriodSelector period={period} endMonth={endMonth} now={now} onPeriod={choosePeriod} onStep={step} />
       <Field label="Detail month">
         <select value={detail} onChange={(e) => setPickedDetail(e.target.value)}>
           {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
@@ -231,7 +248,8 @@ export function ReportsPage({ userId }: { userId: string }) {
       {loadingNames.length > 0 && <p role="status" aria-busy="true" className="note info">Loading {loadingNames.join(', ')}…</p>}
       {noCarryNames.length > 0 && <p role="status" className="note">Carry-over isn&apos;t available for {noCarryNames.join(', ')}: its saved data predates the setting, so budget limits show amounts only. Connect to the internet to refresh it.</p>}
 
-      {noNetWorthNames.length > 0 && <p role="status" className="note">Net Worth leaves out {noNetWorthNames.join(', ')}: its saved data predates this report, so it isn&apos;t counted as zero. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
+      {noNetWorthNames.length > 0 && <p role="status" className="note">Net Worth and Account analysis leave out {noNetWorthNames.join(', ')}: its saved data predates this report, so it isn&apos;t counted as zero. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
+      {noMemberNames.length > 0 && <p role="status" className="note">Spending and Income by member leave out {noMemberNames.join(', ')}: its saved data predates these reports, so it isn&apos;t counted as a former member. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
 
       {selected.length === 0 ? (
         <State kind="empty">Choose at least one wallet above to see reports.</State>
@@ -270,16 +288,20 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
                   </tr>
                 ))}
               </Table>
+              <LastYear r={r} detail={detail} detailIndex={detailIndex} />
             </Section>
           </div>
-          <CategorySection title="Spending by category" empty="No spending in these six months." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
-          <CategorySection title="Income by category" empty="No income in these six months." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Spending by category" empty="No spending in this period." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Income by category" empty="No income in this period." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Spending by member" first="Member" empty="No spending in this period." series={r.members.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Who Paid. Chart shows the five largest; the table lists everyone." />
+          <CategorySection title="Income by member" first="Member" empty="No income in this period." series={r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Received by. Chart shows the five largest; the table lists everyone." />
         </>
       ) : (
-        <State kind="empty">No income or spending in these six months. Try an earlier period.</State>
+        <State kind="empty">No income or spending in this period. Try an earlier period.</State>
       )}
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+      <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
 
       <div className="card">
         <Section title="Budget performance">
@@ -317,7 +339,7 @@ function ReportBody({ r, detail, detailIndex, onDetail }: { r: CombinedReport; d
               )}
             </>
           ) : (
-            <State kind="empty">No budgets were set in these six months.</State>
+            <State kind="empty">No budgets were set in this period.</State>
           )}
         </Section>
       </div>
@@ -381,7 +403,7 @@ function NetWorthSection({ r, detail, detailIndex, onDetail }: { r: CombinedRepo
   )
 }
 
-function CategorySection({ title, empty, series, months, detail, detailIndex, onDetail }: { title: string; empty: string; series: Series[]; months: string[]; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+function CategorySection({ title, empty, series, months, detail, detailIndex, onDetail, first = 'Category', hint = 'Chart shows the five largest categories; the table lists all of them.' }: { title: string; empty: string; series: Series[]; months: string[]; detail: string; detailIndex: number; onDetail: (m: string) => void; first?: string; hint?: string }) {
   const chart = useMemo(() => chartSeries(series, months), [series, months])
   const list = useMemo(() => breakdown(series, detailIndex), [series, detailIndex])
   return (
@@ -392,7 +414,7 @@ function CategorySection({ title, empty, series, months, detail, detailIndex, on
         ) : (
           <>
             <Chart rows={chart.rows} bars={categoryBars(chart.columns)} stacked selectedMonth={detail} onSelectMonth={onDetail} />
-            <Table label={`${title}, ${monthLabel(detail)} and six-month total`} head={['Category', monthLabel(detail), 'Six months']}>
+            <Table label={`${title}, ${monthLabel(detail)} and period total`} head={[first, monthLabel(detail), 'Period total']}>
               {list.map((x) => (
                 <tr key={x.key}>
                   <th scope="row">{x.color !== undefined && <Swatch color={x.color} />}{x.label}{x.archived && <span className="archived-tag"> · Archived</span>}</th>
@@ -401,7 +423,7 @@ function CategorySection({ title, empty, series, months, detail, detailIndex, on
                 </tr>
               ))}
             </Table>
-            <p className="muted report-hint">Chart shows the five largest categories; the table lists all of them.</p>
+            <p className="muted report-hint">{hint}</p>
           </>
         )}
       </Section>
@@ -419,6 +441,105 @@ function Table({ label, head, children }: { label: string; head: string[]; child
         </thead>
         <tbody>{children}</tbody>
       </table>
+    </div>
+  )
+}
+
+/** Report 6 (spec 13.1): the detail month against the same month a year earlier. *No data* (not zero) before the wallets' first transaction. */
+function LastYear({ r, detail, detailIndex }: { r: CombinedReport; detail: string; detailIndex: number }) {
+  const now = r.months[detailIndex]
+  const last = r.lastYear[detailIndex]
+  const diff = now ? compareLastYear(now, last) : null
+  return (
+    <>
+      <h3>{monthLabel(detail)} vs {last ? monthLabel(last.month) : 'a year earlier'}</h3>
+      {!now || !last || diff === null ? (
+        <p className="muted">No data for {last ? monthLabel(last.month) : 'the same month last year'}.</p>
+      ) : (
+        <Table label={`${monthLabel(detail)} compared with ${monthLabel(last.month)}`} head={['', monthLabel(detail), monthLabel(last.month), 'Difference']}>
+          {([['Monthly Income', now.income, last.income, diff.income], ['Total Spent', now.spent, last.spent, diff.spent], ['Net', now.net, last.net, diff.net]] as const).map(([name, a, b, d]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td className={name === 'Net' && a < 0 ? 'neg' : undefined}><Money minor={a} /></td>
+              <td className={name === 'Net' && b < 0 ? 'neg' : undefined}><Money minor={b} /></td>
+              <td className={d < 0 ? 'neg' : undefined}><Money minor={d} /></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </>
+  )
+}
+
+const ACCOUNT_HEAD = ['Income', 'Expenses', 'Transfers in', 'Transfers out', 'Net change', 'Balance']
+type AccountCells = Pick<AccountMonthFigures, 'income' | 'expenses' | 'transfersIn' | 'transfersOut' | 'net' | 'balance'>
+function AccountCells({ f, type }: { f: AccountCells; type: string }) {
+  const credit = isCreditType(type as AccountType)
+  return (
+    <>
+      <td><Money minor={f.income} /></td>
+      <td><Money minor={f.expenses} /></td>
+      <td><Money minor={f.transfersIn} /></td>
+      <td><Money minor={f.transfersOut} /></td>
+      <td className={f.net < 0 ? 'neg' : undefined}><Money minor={f.net} /></td>
+      <td className={!credit && f.balance < 0 ? 'neg' : undefined}>{credit ? <CreditAmount balance={f.balance} /> : <Money minor={f.balance} />}</td>
+    </>
+  )
+}
+
+/** Report 8 (spec 13.1): one account's months for the chart and table, and every account of the detail month grouped by wallet. */
+function AccountAnalysisSection({ r, detail, detailIndex, onDetail }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void }) {
+  const [picked, setPicked] = useState<string | null>(null)
+  const account = r.accounts.find((a) => a.id === picked) ?? r.accounts[0]
+  const rows = useMemo(() => (account?.months ?? []).map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, expenses: m.expenses, net: m.net })), [account])
+  const wallets = useMemo(() => {
+    const out = new Map<string, { name: string; accounts: typeof r.accounts }>()
+    for (const a of r.accounts) out.set(a.walletId, { name: a.walletName, accounts: [...(out.get(a.walletId)?.accounts ?? []), a] })
+    return [...out]
+  }, [r])
+  const label = (a: { name: string; walletName: string }) => (r.multiWallet ? `${a.name} · ${a.walletName}` : a.name)
+  return (
+    <div className="card">
+      <Section title="Account analysis">
+        {!account ? (
+          <p className="muted">{r.netWorth.omitted.length > 0 && r.netWorth.wallets.length === 0 ? 'No account analysis to show until the saved data can be refreshed.' : 'No accounts in the selected wallets.'}</p>
+        ) : (
+          <>
+            <Field label="Account">
+              <select value={account.id} onChange={(e) => setPicked(e.target.value)}>
+                {r.accounts.map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+              </select>
+            </Field>
+            <Chart rows={rows} bars={[{ dataKey: 'income', label: 'Income', color: COLOR.income }, { dataKey: 'expenses', label: 'Expenses', color: COLOR.spent }, { dataKey: 'net', label: 'Net change', color: COLOR.netWorth }]} selectedMonth={detail} onSelectMonth={onDetail} />
+            <Table label={`${label(account)} by month`} head={['Month', ...ACCOUNT_HEAD]}>
+              {account.months.map((m) => (
+                <tr key={m.month} className={m.month === detail ? 'is-detail' : undefined}>
+                  <th scope="row">{monthLabel(m.month)}</th>
+                  <AccountCells f={m} type={account.type} />
+                </tr>
+              ))}
+            </Table>
+            <h3>All accounts in {monthLabel(detail)}</h3>
+            {wallets.map(([walletId, w]) => (
+              <div key={walletId} className="nw-wallet">
+                {r.multiWallet && <h4>{w.name}</h4>}
+                <Table label={`Accounts in ${monthLabel(detail)}${r.multiWallet ? `, ${w.name}` : ''}`} head={['Account', ...ACCOUNT_HEAD]}>
+                  {w.accounts.map((a) => {
+                    const f = a.months[detailIndex]
+                    return (
+                      <tr key={a.id}>
+                        <th scope="row">{a.name} <span className="muted">· {ACCOUNT_TYPE_LABELS[a.type as AccountType] ?? a.type}</span></th>
+                        {f && <AccountCells f={f} type={a.type} />}
+                      </tr>
+                    )
+                  })}
+                </Table>
+              </div>
+            ))}
+            <p className="muted report-hint">Transfers, including installment payments, are not income or spending. Balance is the Net Worth month-end balance; credit accounts show what is owed.</p>
+          </>
+        )}
+      </Section>
     </div>
   )
 }

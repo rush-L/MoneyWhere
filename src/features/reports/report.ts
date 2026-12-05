@@ -4,7 +4,8 @@ import {
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
-import { isArchived, type Wallet } from '../wallets/wallet'
+import { FORMER_MEMBER, memberLabels } from '../wallets/membership'
+import { isArchived, type Wallet, type WalletRole } from '../wallets/wallet'
 
 /** Server baseline of one wallet for Reports: its whole transaction history, categories and every budget. */
 export interface ReportInputs {
@@ -17,6 +18,11 @@ export interface ReportInputs {
    * saved before the report existed: the report then names the wallet and leaves it out (see hasNetWorthData).
    */
   accounts?: ReportAccount[]
+  /**
+   * The wallet's CURRENT members, id and display name only (no email, no avatar, no role), for the member reports. Absent in a
+   * snapshot saved before those reports existed: the report then names the wallet and leaves it out (see hasMemberData).
+   */
+  members?: ReportMember[]
   /** Unsynced outbox ids the server already has (counted once). */
   confirmed: string[]
 }
@@ -36,10 +42,30 @@ export interface ReportAccount {
 }
 
 /**
- * What the domain functions read from a row (the Dashboard's rows after the pending projection). The account fields are
- * only for Net Worth; a snapshot saved before it lacks them (see hasNetWorthData).
+ * A current member of a wallet as the member reports need it: what memberLabels needs to name them like the rest of the app
+ * (display name, else Owner / Member N by join order). `displayName` null = the profile has no name. No email, no avatar.
  */
-export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>>
+export interface ReportMember {
+  userId: string
+  displayName: string | null
+  role: WalletRole
+  joinedAt: string
+}
+
+/**
+ * What the domain functions read from a row (the Dashboard's rows after the pending projection). The account fields are
+ * only for Net Worth and the account analysis; a snapshot saved before it lacks them (see hasNetWorthData). `paid_by_user_id`
+ * is only for the member reports (Who Paid / Received by; null = anonymized payer, or a transfer); a snapshot saved before
+ * them lacks the field entirely (see hasMemberData).
+ */
+export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>> & { paid_by_user_id?: string | null }
+
+/**
+ * True when the saved data carries what the member reports need: the wallet's members and the payer field on every row.
+ * `null` is a real value (a former member); `undefined` is a snapshot from before the field existed. Never counted as Former member.
+ */
+export const hasMemberData = (members: readonly ReportMember[] | undefined, rows: readonly ReportRow[]): members is readonly ReportMember[] =>
+  Array.isArray(members) && members.every((m) => typeof m.joinedAt === 'string') && rows.every((r) => r.paid_by_user_id !== undefined)
 
 /** True when the saved data carries what Net Worth needs: the accounts, and the account of every transaction. Never counted as zero otherwise. */
 export const hasNetWorthData = (accounts: readonly ReportAccount[] | undefined, rows: readonly ReportRow[]): accounts is readonly ReportAccount[] =>
@@ -64,12 +90,46 @@ export const clampEndMonth = (endMonth: string, now = new Date()): string => {
 
 export const canStepForward = (endMonth: string, now = new Date()): boolean => shiftMonth(endMonth, 1) <= currentMonth(now)
 
+// ---- period selector (spec 13.1) ----
+
+export type ReportPeriod = '6m' | '12m' | 'year'
+export const DEFAULT_PERIOD: ReportPeriod = '6m'
+export const PERIOD_OPTIONS = [['6m', '6 months'], ['12m', '12 months'], ['year', 'Year']] as const satisfies readonly (readonly [ReportPeriod, string])[]
+const PERIOD_SIZE = { '6m': 6, '12m': 12 } as const
+
+export const periodKey = (userId: string) => `moneywhere.reportPeriod:${userId}`
+
+/** Stored value -> period, or null when absent or anything else (then the default applies). */
+export const parsePeriod = (raw: string | null): ReportPeriod | null => (raw === '6m' || raw === '12m' || raw === 'year' ? raw : null)
+
+/**
+ * The window's months, oldest first. 6 / 12 months end with `endMonth` (never past the current month). Year is January to
+ * December of `endMonth`'s year; the current year ends with the current month.
+ */
+export function periodWindow(period: ReportPeriod, endMonth: string, now = new Date()): string[] {
+  const end = clampEndMonth(endMonth, now)
+  if (period !== 'year') return reportWindow(end, PERIOD_SIZE[period])
+  const year = end.slice(0, 4)
+  const cur = currentMonth(now)
+  const count = year === cur.slice(0, 4) ? Number(cur.slice(5, 7)) : 12
+  return Array.from({ length: count }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}-01`)
+}
+
+/** The `endMonth` after pressing ‹ (-1) or › (+1): one month for 6 / 12 months, one year for Year; never into the future. */
+export const stepPeriod = (period: ReportPeriod, endMonth: string, by: 1 | -1, now = new Date()): string =>
+  clampEndMonth(shiftMonth(endMonth, period === 'year' ? 12 * by : by), now)
+
+/** › is disabled when a step would reach past the current month (6 / 12 months) or the current year (Year). */
+export const canStepPeriod = (period: ReportPeriod, endMonth: string, now = new Date()): boolean =>
+  period === 'year' ? Number(endMonth.slice(0, 4)) < Number(currentMonth(now).slice(0, 4)) : canStepForward(endMonth, now)
+
 const SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const shortMonth = (month: string) => SHORT[Number(month.slice(5, 7)) - 1] ?? ''
 /** "Jul – Dec 2026", or "Nov 2026 – Apr 2027" across a year change. */
 export function windowLabel(months: readonly string[]): string {
   const first = months[0] ?? ''
   const last = months[months.length - 1] ?? ''
+  if (first === last) return `${shortMonth(first)} ${first.slice(0, 4)}`
   return first.slice(0, 4) === last.slice(0, 4) ? `${shortMonth(first)} – ${shortMonth(last)} ${last.slice(0, 4)}` : `${shortMonth(first)} ${first.slice(0, 4)} – ${shortMonth(last)} ${last.slice(0, 4)}`
 }
 
@@ -142,6 +202,55 @@ export interface WalletReport {
   budgets: BudgetResult[][]
   /** Month-end balances (spec 8.1); null when the wallet's data predates the report. */
   netWorth: WalletNetWorth | null
+  /** The same month one year earlier for each window month (spec 13.1 report 6), from the same rows and formulas. */
+  lastYear: LastYearFigures[]
+  /** First month (YYYY-MM-01) with any transaction of this wallet; null for a wallet with none. Decides *No data*. */
+  firstMonth: string | null
+  /** Per-payer series (report 7); null when the wallet's data predates the report (it is then named and left out). */
+  members: WalletMembers | null
+  /** Per-account, per-month figures (report 8); null together with netWorth. */
+  accounts: AccountAnalysis[] | null
+}
+
+/** Income, spending and net of one month, for the same-month-last-year comparison. `month` is that earlier month. */
+export interface LastYearFigures {
+  month: string
+  income: Minor
+  spent: Minor
+  net: Minor
+}
+
+/** One payer of one wallet over the window. `payerId` null = anonymized (a former member). */
+export interface RawMemberSeries {
+  payerId: string | null
+  byMonth: Minor[]
+}
+export interface WalletMembers {
+  /** The wallet's current members. */
+  current: ReportMember[]
+  expense: RawMemberSeries[]
+  income: RawMemberSeries[]
+}
+
+/** One account over the window (spec 13.1 report 8). */
+export interface AccountMonthFigures {
+  month: string
+  income: Minor
+  expenses: Minor
+  transfersIn: Minor
+  transfersOut: Minor
+  /** income - expenses + transfers in - transfers out, from the domain accountBalance over that month's rows. */
+  net: Minor
+  /** The Net Worth report's month-end balance. */
+  balance: Minor
+}
+export interface AccountAnalysis {
+  walletId: string
+  walletName: string
+  id: string
+  name: string
+  type: string
+  months: AccountMonthFigures[]
 }
 
 export interface WalletNetWorth {
@@ -172,7 +281,7 @@ export function buildWalletNetWorth(accounts: readonly ReportAccount[], rows: re
  * (spendingByBudgetCategory, monthlyIncome, computeRollover, summarizeBudgets); this only loops over months and adds.
  * `rows` must already be this wallet's rows with pending outbox items applied (see projectReportRows).
  */
-export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[], accounts?: readonly ReportAccount[]): WalletReport {
+export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[], accounts?: readonly ReportAccount[], members?: readonly ReportMember[]): WalletReport {
   const nameOf = new Map(categories.map((c) => [c.id, c.name]))
   const expense = new Map<string, RawSeries>()
   const income = new Map<string, RawSeries>()
@@ -214,7 +323,84 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     }
   })
   const netWorth = hasNetWorthData(accounts, rows) ? buildWalletNetWorth(accounts, rows, months) : null
-  return { wallet, months: figures, expense: [...expense.values()], income: [...income.values()], budgets: budgetsByMonth, netWorth }
+  const lastYear = months.map((month): LastYearFigures => {
+    const earlier = shiftMonth(month, -12)
+    const inc = monthlyIncome(rows, earlier)
+    const spent = spentIn(rows, categories, earlier) // the same function as Total Spent above
+    return { month: earlier, income: inc, spent, net: sub(inc, spent) }
+  })
+  const firstDate = rows.reduce<string | null>((min, r) => (min === null || r.date < min ? r.date : min), null)
+  return {
+    wallet,
+    months: figures,
+    expense: [...expense.values()],
+    income: [...income.values()],
+    budgets: budgetsByMonth,
+    netWorth,
+    lastYear,
+    firstMonth: firstDate === null ? null : `${firstDate.slice(0, 7)}-01`,
+    members: hasMemberData(members, rows) ? buildWalletMembers(rows, categories, months, members) : null,
+    accounts: netWorth ? buildAccountAnalysis(wallet, netWorth, rows, months) : null,
+  }
+}
+
+/** Total Spent of one month: the sum of spendingByBudgetCategory, exactly what summarizeBudgets reports as totalSpent. */
+const spentIn = (rows: readonly ReportRow[], categories: readonly Category[], month: string): Minor =>
+  [...spendingByBudgetCategory(rows, categories, month).values()].reduce((t, v) => add(t, v), 0)
+
+/**
+ * Spending (Who Paid) and income (Received by) per payer over the window. Rows are split by `paid_by_user_id` and each part goes
+ * through the same spendingByBudgetCategory / monthlyIncome as the totals, so the payers always add up to Total Spent and
+ * Monthly Income. Never `created_by` (not even in the data). Transfers have no payer and are skipped.
+ */
+function buildWalletMembers(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], current: readonly ReportMember[]): WalletMembers {
+  const byPayer = new Map<string | null, ReportRow[]>()
+  for (const r of rows) {
+    if (r.type === 'transfer') continue
+    const key = r.paid_by_user_id ?? null
+    byPayer.set(key, [...(byPayer.get(key) ?? []), r])
+  }
+  const expense: RawMemberSeries[] = []
+  const income: RawMemberSeries[] = []
+  for (const [payerId, list] of byPayer) {
+    const spent = months.map((m) => spentIn(list, categories, m))
+    const received = months.map((m) => monthlyIncome(list, m))
+    if (spent.some((v) => v !== 0)) expense.push({ payerId, byMonth: spent })
+    if (received.some((v) => v !== 0)) income.push({ payerId, byMonth: received })
+  }
+  return { current: [...current], expense, income }
+}
+
+/**
+ * Per account and month: Income, Expenses, Transfers in/out, Net change (domain accountBalance from 0 over the month's rows)
+ * and the month-end balance taken from the Net Worth computation (no second balance formula). A transfer, including an
+ * installment payment (spec 9.5), is Transfers out of its source and Transfers in of its destination. For the current month
+ * the balance is today's (spec 13.1), so it can differ from last month's balance plus Net change only by rows dated after the month.
+ */
+function buildAccountAnalysis(wallet: ReportWallet, nw: WalletNetWorth, rows: readonly ReportRow[], months: readonly string[]): AccountAnalysis[] {
+  const txs = rows as readonly Transaction[] // hasNetWorthData guarantees account ids
+  const perMonth = months.map((m) => txs.filter((t) => t.date.startsWith(m.slice(0, 7))))
+  const list = nw.months[0]?.accounts ?? []
+  return list.map((a, k) => ({
+    walletId: wallet.id,
+    walletName: wallet.name,
+    id: a.id,
+    name: a.name,
+    type: a.type,
+    months: months.map((month, i): AccountMonthFigures => {
+      const monthRows = perMonth[i] ?? []
+      let inc: Minor = 0, exp: Minor = 0, tin: Minor = 0, tout: Minor = 0
+      for (const t of monthRows) {
+        if (t.type === 'income' && t.account_id === a.id) inc = add(inc, t.amount_minor)
+        else if (t.type === 'expense' && t.account_id === a.id) exp = add(exp, t.amount_minor)
+        else if (t.type === 'transfer') {
+          if (t.account_id === a.id) tout = add(tout, t.amount_minor)
+          if (t.destination_account_id === a.id) tin = add(tin, t.amount_minor)
+        }
+      }
+      return { month, income: inc, expenses: exp, transfersIn: tin, transfersOut: tout, net: accountBalance(a.id, 0, monthRows), balance: nw.months[i]?.accounts[k]?.balanceMinor ?? 0 }
+    }),
+  }))
 }
 
 // ---- several wallets ----------------------------------------------------------------------------------------
@@ -254,9 +440,25 @@ export interface CombinedReport {
   income: Series[]
   budgets: BudgetResult[][]
   netWorth: NetWorthReport
+  /** Same month one year earlier, per window month (report 6). */
+  lastYear: CombinedLastYear[]
+  members: MemberReport
+  /** Every account of the selected wallets that could be included, with its months (report 8). Names of wallets left out are in netWorth.omitted. */
+  accounts: AccountAnalysis[]
   multiWallet: boolean
   hasTransactions: boolean
   hasBudgets: boolean
+}
+/** The earlier month's figures summed over the wallets. `noData`: that month is before the selected wallets' first transaction. */
+export interface CombinedLastYear extends LastYearFigures {
+  noData: boolean
+}
+export interface MemberReport {
+  /** One line per person (Who Paid) / (Received by). */
+  expense: Series[]
+  income: Series[]
+  /** Names of selected wallets left out because their saved data predates the member reports. Never counted as Former member. */
+  omitted: string[]
 }
 export type Combined = { kind: 'none' } | { kind: 'mixed-currency'; currencies: Currency[] } | CombinedReport
 
@@ -297,8 +499,61 @@ function combineNetWorth(reports: readonly WalletReport[], months: readonly stri
   }
 }
 
-/** Sum of per-wallet figures (never a second formula). Different currencies are never added. */
-export function combineReports(reports: readonly WalletReport[]): Combined {
+const MEMBER_KEY_FORMER = 'member:former'
+
+/**
+ * One line per person across the wallets that could be included. The current user is "You"; another payer is named by the
+ * app's memberLabels (display name, else Owner / Member N by join order) in the first included wallet (selection order) where
+ * they are a current member; anyone not currently in any of these wallets, and an anonymized payer (null), is one
+ * "Former member" line (spec 6.5, 13.1).
+ */
+function combineMembers(reports: readonly WalletReport[], userId: string): MemberReport {
+  const included = reports.filter((r): r is WalletReport & { members: WalletMembers } => r.members !== null)
+  const names = new Map<string, string>() // current member id -> label from the first wallet they are a current member of
+  for (const r of included) {
+    const labels = memberLabels(r.members.current.map((m) => ({ ...m, avatarUrl: null })), userId)
+    for (const [id, label] of labels) if (!names.has(id)) names.set(id, label)
+  }
+  const keyOf = (payer: string | null) => (payer === userId ? 'member:you' : payer !== null && names.has(payer) ? `member:${payer}` : MEMBER_KEY_FORMER)
+  const labelOf = (payer: string | null) => {
+    if (payer === userId) return 'You'
+    return (payer !== null ? names.get(payer) : undefined) ?? FORMER_MEMBER
+  }
+  const merge = (pick: (m: WalletMembers) => RawMemberSeries[]): Series[] => {
+    const out = new Map<string, Series>()
+    for (const r of included) {
+      for (const s of pick(r.members)) {
+        const key = keyOf(s.payerId)
+        const have = out.get(key)
+        const byMonth = have ? have.byMonth.map((v, i) => add(v, s.byMonth[i] ?? 0)) : [...s.byMonth]
+        out.set(key, { key, label: labelOf(s.payerId), byMonth, total: byMonth.reduce((t, v) => add(t, v), 0), archived: false })
+      }
+    }
+    return [...out.values()]
+  }
+  return { expense: merge((m) => m.expense), income: merge((m) => m.income), omitted: reports.filter((r) => r.members === null).map((r) => r.wallet.name) }
+}
+
+function combineLastYear(reports: readonly WalletReport[], months: readonly string[]): CombinedLastYear[] {
+  const firsts = reports.map((r) => r.firstMonth).filter((m): m is string => m !== null)
+  const first = firsts.reduce<string | null>((min, m) => (min === null || m < min ? m : min), null)
+  return months.map((month, i) => {
+    const earlier = shiftMonth(month, -12)
+    const income = reports.reduce((t, r) => add(t, r.lastYear[i]?.income ?? 0), 0)
+    const spent = reports.reduce((t, r) => add(t, r.lastYear[i]?.spent ?? 0), 0)
+    // YYYY-MM-01 strings compare in calendar order. No transaction anywhere = nothing to compare with.
+    return { month: earlier, income, spent, net: sub(income, spent), noData: first === null || earlier < first }
+  })
+}
+
+/** Difference of the detail month to the same month last year (this year minus last year), or null for *No data*. */
+export function compareLastYear(m: Pick<MonthFigures, 'income' | 'spent' | 'net'>, last: CombinedLastYear | undefined): { income: Minor; spent: Minor; net: Minor } | null {
+  if (!last || last.noData) return null
+  return { income: sub(m.income, last.income), spent: sub(m.spent, last.spent), net: sub(m.net, last.net) }
+}
+
+/** Sum of per-wallet figures (never a second formula). Different currencies are never added. `userId` is the signed-in user ("You" in the member reports). */
+export function combineReports(reports: readonly WalletReport[], userId = ''): Combined {
   const [first, ...rest] = reports
   if (!first) return { kind: 'none' }
   const currencies = [...new Set(reports.map((r) => r.wallet.currency))]
@@ -314,6 +569,9 @@ export function combineReports(reports: readonly WalletReport[]): Combined {
     income: toSeries(reports.flatMap((r) => r.income), multi),
     budgets,
     netWorth: combineNetWorth(reports, months.map((m) => m.month)),
+    lastYear: combineLastYear(reports, months.map((m) => m.month)),
+    members: combineMembers(reports, userId),
+    accounts: reports.flatMap((r) => r.accounts ?? []),
     multiWallet: multi,
     hasTransactions: months.some((m) => m.income !== 0 || m.spent !== 0),
     hasBudgets: budgets.some((b) => b.length > 0),

@@ -23,7 +23,9 @@ export function Dialog({ open, onClose, title, dismissible = true, sheet = false
       className={sheet ? 'dialog dialog-sheet' : 'dialog'}
       aria-labelledby={id}
       onCancel={(e) => { if (!dismissible) e.preventDefault() }}
-      onClose={() => { if (open) onClose() }} // a programmatic close() after `open` went false must not call back
+      // Only a dialog that is really closed while `open` is still true was dismissed (Escape). A programmatic close() after
+      // `open` went false must not call back, and neither may that close's event when it lands after a quick reopen.
+      onClose={() => { if (open && !ref.current?.open) onClose() }}
       onClick={(e) => { if (dismissible && e.target === e.currentTarget) onClose() }}
     >
       <div className="dialog-head">
