@@ -7,6 +7,8 @@ import { loadAccounts, pendingAccountUse, projectAccounts, type AccountsSnapshot
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { handledPayments, installmentsLeftByAccount } from '../installments/installments'
 import { planSnapshot } from '../recurring/recurring'
+import { buildFunds } from '../reserved/reserved'
+import { useFundsBaseline } from '../reserved/reservedData'
 import { useRecurringData } from '../recurring/useRecurringData'
 import { createTransactionService } from '../transactions/transactionService'
 import type { Wallet } from '../wallets/wallet'
@@ -32,6 +34,9 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
     const s = recurring ? planSnapshot(recurring) : null
     return s ? installmentsLeftByAccount(s.plans, handledPayments(s.planLinks, items.filter((i) => i.wallet_id === wallet.id))) : new Map<string, number>()
   }, [recurring, items, wallet.id])
+  // "₱X reserved" under an asset account that holds a fund (spec 12.3): nothing shown while the funds are unknown.
+  const { data: fundsData } = useFundsBaseline(wallet.id, userId)
+  const reservedOn = useMemo(() => (fundsData ? buildFunds(fundsData, items, wallet.id).byAccount : new Map<string, number>()), [fundsData, items, wallet.id])
   const seq = useRef(0) // newest load wins
   const itemsRef = useRef(items)
   useEffect(() => {
@@ -148,7 +153,7 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   function card(a: Account) {
     const l = accountLock(a, pendingUse)
     return (
-      <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)}>
+      <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)} reserved={reservedOn.get(a.id)}>
         {isOwner && l.locked && (
           <small>{lockNote(l.pendingOnly)} {l.pendingOnly ? DELETE_NOTE.pending : DELETE_NOTE.server}</small>
         )}

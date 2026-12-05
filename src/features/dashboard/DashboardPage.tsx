@@ -10,6 +10,7 @@ import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import { UpcomingDueCard } from '../recurring/UpcomingDueCard'
 import type { DuePrefill } from '../recurring/UpcomingDueCard'
+import type { QuickPrefill } from '../wishlist/wishlist'
 import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
@@ -45,7 +46,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -53,6 +54,7 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
   const [error, setError] = useState(false)
   const [budgetsOpen, setBudgetsOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState<string | null>(null)
+  const [reservedOpen, setReservedOpen] = useState(false)
 
   const load = useCallback(
     () => {
@@ -77,6 +79,7 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
   if (eventOpen) return <EventPage wallet={wallet} userId={userId} eventId={eventOpen} onBack={() => setEventOpen(null)} backLabel="Dashboard" />
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
+  if (reservedOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setReservedOpen(false)} initialView="reserved" onSpend={(p) => onQuickAdd(wallet, p)} />
 
   return (
     <>
@@ -89,13 +92,13 @@ export function DashboardPage({ userId, initialWalletId = null, onQuickAdd }: { 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()
@@ -146,6 +149,12 @@ function DashboardView({ wallet, userId, onBudgets, onEvent, onConfirm }: { wall
         <SummaryCard label="Total Balance" note={data.accountCount === 0 ? 'No accounts yet. Add an account to start tracking your money.' : data.hasCredit ? 'Cash, e-wallet and bank accounts' : `${data.accountCount} account${data.accountCount === 1 ? '' : 's'}`}>
           {data.accountCount === 0 ? '—' : <Money minor={data.totalBalance} />}
         </SummaryCard>
+        {data.reserved && (
+          <>
+            <SummaryCard label="Reserved" note={<>Set aside in funds, still in your accounts <Button variant="ghost" onClick={onReserved}>View reserved</Button></>}><Money minor={data.reserved.reserved} /></SummaryCard>
+            <SummaryCard label="Available to spend" tone={data.reserved.available < 0 ? 'over' : undefined} note="Total Balance minus Reserved"><Money minor={data.reserved.available} /></SummaryCard>
+          </>
+        )}
         {data.hasCredit && (
           <>
             <SummaryCard label="Owed" note="Credit cards and loans">
@@ -188,6 +197,9 @@ function DashboardView({ wallet, userId, onBudgets, onEvent, onConfirm }: { wall
                           ? <>⚠ {c.name}: {c.overBy === 0 ? 'credit limit fully used' : <>over its credit limit by <Money minor={c.overBy} /></>}</>
                           : <>↻ {c.name}: <Money minor={c.owed} /> owed. {c.label}.</>}
                       </span>
+                    ))}
+                    {a.kind === 'over-reserved' && a.items.map((o) => (
+                      <span key={o.accountId} role="alert" className="error">⚠ {o.name} is over-reserved by <Money minor={o.overBy} /></span>
                     ))}
                     {a.kind === 'no-budgets' && <><span>No budgets set for this month.</span><Button variant="secondary" onClick={onBudgets}>Go to Budgets</Button></>}
                   </li>

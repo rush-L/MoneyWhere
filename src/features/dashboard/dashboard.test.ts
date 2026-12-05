@@ -172,6 +172,15 @@ describe('dashboard service', () => {
     const d = await createDashboardService(deps() as never).load('w', M)
     expect(buildDashboard(d)).toMatchObject({ totalBalance: 100, totalBudgeted: 1000, totalSpent: 0, totalRemaining: 1000 })
   })
+  it('saves the wallet funds in the snapshot, and a failed funds read hides only Reserved (never ₱0)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const funds = { funds: [], entries: [], linked: [] }
+    const withFunds = await createDashboardService({ ...deps(), reserved: { baseline: async () => funds } } as never).load('w', M)
+    expect(withFunds.funds).toEqual(funds)
+    const failed = await createDashboardService({ ...deps(), reserved: { baseline: async () => { throw new Error('relation does not exist') } } } as never).load('w', M)
+    expect(failed).not.toHaveProperty('funds')
+    expect(buildDashboard(failed)).toMatchObject({ totalBalance: 100, reserved: null })
+  })
   it('turns any failure into a safe message with no raw error', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const failing = deps({ spend: async () => { throw new Error('PGRST301 secret detail') } })

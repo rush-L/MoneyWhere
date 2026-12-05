@@ -70,3 +70,13 @@ export const describeFailure = (e: unknown) => {
   const f = (e ?? {}) as SendFailure
   return (e instanceof Error ? e.message : [f.code, f.message].filter(Boolean).join(': ') || 'Unknown error').slice(0, 300)
 }
+
+/** Shown for an edit the server refused because the expense was spent from a reserved fund (spec 12.3): its type and account are locked. */
+export const FUND_LINK_LOCKED_MESSAGE = "This expense was spent from a reserved fund, so its account and type can't change."
+/** SQLSTATE the database raises when a fund-linked expense changes type or account (spec 12.3). A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export const FUND_LINK_LOCKED_CODE = 'MW009'
+export class FundLinkLockedError extends IntegrityError {
+  constructor() {
+    super(FUND_LINK_LOCKED_MESSAGE)
+  }
+}

@@ -18,6 +18,8 @@ import { createInstallmentService } from '../installments/installmentService'
 import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
 import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
 import { createWishlistService } from '../wishlist/wishlistService'
+import { capMessage, fundMarker, fundPrefillNote, fundSpendError, isFundLocked, isFundPrefill, withFundLink } from '../reserved/reserved'
+import { createReservedFundService } from '../reserved/reservedFundService'
 import { memberLabels, participantLabel } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -56,7 +58,8 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
 const SAVED = 'Saved'
 /** `wishlist`: item names of this wallet, to label linked transactions. Absent in a snapshot saved before the Wishlist existed. */
 /** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[] }
+/** `funds`: fund names of the wallet, to label expenses spent from a fund. Absent in a snapshot saved before reserved funds existed. */
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string> }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
@@ -75,6 +78,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [categories, setCategories] = useState<Category[]>([])
   const [wishlistNames, setWishlistNames] = useState<Record<string, string> | undefined>(undefined)
   const [plans, setPlans] = useState<InstallmentPlan[] | undefined>(undefined)
+  const [fundNames, setFundNames] = useState<Record<string, string> | undefined>(undefined)
   const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
   const [instRaw, setInstRaw] = useState<PlanFormInput>(emptyPlanForm)
   const [instIds, setInstIds] = useState(() => ({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })) // one set per form opening: a retry after a lost response finds the plan
@@ -125,20 +129,22 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setCategories(data.cats)
         setWishlistNames(data.wishlist)
         setPlans(data.plans)
+        setFundNames(data.funds)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats, wishlist, planList] = await Promise.all([
+        const [list, accs, cats, wishlist, planList, funds] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
           createWishlistService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
           createInstallmentService(supabase!).list(wallet.id).catch(() => undefined), // labels and the convert action only
+          createReservedFundService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
         ])
-        return { list, accs, cats, wishlist, plans: planList }
+        return { list, accs, cats, wishlist, plans: planList, funds }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -294,8 +300,15 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     }
     const wishlistLink = !editing && link && isWishlistPrefill(link) ? link : null
     const installmentLink = !editing && link && isInstallmentPrefill(link) ? link : null
-    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : installmentLink ? installmentLinkError(installmentLink, parsed.value) : null
+    const fundLink = !editing && link && isFundPrefill(link) ? link : null
+    // Mark bought on an item with a fund: the expense carries the fund link when it is on the fund's account. "Spend from fund" of such a fund also caps the amount.
+    const itemFundId = wishlistLink?.reservedFundId && wishlistLink.mode === 'buy' && parsed.value.type === 'expense' && parsed.value.account_id === wishlistLink.fundAccountId ? wishlistLink.reservedFundId : null
+    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : installmentLink ? installmentLinkError(installmentLink, parsed.value) : fundLink ? fundSpendError(fundLink, parsed.value) : null
     if (linkError) return setFormError(linkError)
+    if (wishlistLink?.capMinor !== undefined) {
+      if (!itemFundId) return setFormError(`Spending from "${wishlistLink.fundName ?? 'the fund'}" records an expense from the fund's account.`)
+      if (parsed.value.amount_minor > wishlistLink.capMinor) return setFormError(capMessage('spend', wishlistLink.capMinor))
+    }
     setBusy(true)
     setFormError(null)
     setNotice(null)
@@ -305,7 +318,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? withWishlistLink(parsed.value, wishlistLink) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setForm(blank(link ? lastType.current : parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
@@ -385,6 +398,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
+  const fundLocked = !!editing && isFundLocked(editing) // type and account of an expense spent from a fund are locked (spec 12.3)
   // The other side's account is left out so the same account cannot be picked twice.
   const accountOptions = (exclude: string) =>
     localAccounts.filter((a) => !transfer || a.id !== exclude).map((a) => (
@@ -405,6 +419,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // Row text only rearranges what the row already showed: the note leads when there is one, else the category (or the transfer route).
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
   const marker = (t: TransactionRow) => wishlistMarker(t, wishlistNames)
+  const fundMark = (t: TransactionRow) => fundMarker(t, fundNames)
   const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (marker(t) ?? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   // The swatch always sits beside the category's name: in the title when the title is the category, else in the meta line.
   const catOf = (t: TransactionRow) => (t.type !== 'transfer' && t.category_id ? categories.find((c) => c.id === t.category_id) : undefined)
@@ -467,7 +482,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <div className="tx-body">
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
-                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}</span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -512,7 +527,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isWishlistPrefill(link) ? prefillTitle(link) : link && isInstallmentPrefill(link) ? 'Confirm installment payment' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isFundPrefill(link) ? 'Spend from fund' : link && isWishlistPrefill(link) ? prefillTitle(link) : link && isInstallmentPrefill(link) ? 'Confirm installment payment' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
             {!editing && !link && speech.supported && (
               <div className="actions">
@@ -528,10 +543,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {speech.listening && <p role="status" className="note">Listening… e.g. “coffee 120 cash”</p>}
             {heard && !speech.listening && <p role="status" className="note">Heard: “{heard}” · check the fields below.</p>}
             {speech.error && <p role="alert" className="error">{speech.error}</p>}
-            {link && isWishlistPrefill(link) && <p role="status" className="note">{prefillNote(link)}</p>}
+            {link && isWishlistPrefill(link) && <p role="status" className="note">{prefillNote(link)}{link.reservedFundId && link.mode === 'buy' && <> {link.capMinor !== undefined ? `Spent from the fund "${link.fundName}".` : `If you pay from the fund's account, it is spent from the fund "${link.fundName}".`}</>}</p>}
+            {link && isFundPrefill(link) && <p role="status" className="note">{fundPrefillNote(link)}</p>}
+            {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
             {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
-            <fieldset className="segmented" disabled={busy || !!link}>
+            <fieldset className="segmented" disabled={busy || !!link || fundLocked}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
                 <label key={v} className={`seg-${v}`}>
@@ -544,7 +561,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               <input ref={amountRef} className="amount-input" inputMode="decimal" enterKeyHint="done" value={form.amount} placeholder="0.00" onChange={set('amount')} disabled={busy} />
             </Field>
             <Field label={transfer ? 'From Account' : 'Account'}>
-              <select value={form.accountId} onChange={set('accountId')} disabled={busy}>
+              <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked || (!editing && !!link && isFundPrefill(link))}>
                 <option value="">Choose…</option>
                 {accountOptions(form.destinationAccountId)}
               </select>

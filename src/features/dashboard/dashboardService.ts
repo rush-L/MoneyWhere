@@ -3,6 +3,8 @@ import { createAccountService } from '../accounts/accountService'
 import { budgetsOfMonth, loadCarry } from '../budgets/carry'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
+import { createReservedFundService } from '../reserved/reservedFundService'
+import type { FundsBaseline } from '../reserved/reserved'
 import { createTransactionService } from '../transactions/transactionService'
 import type { DashboardInputs } from './dashboard'
 
@@ -14,6 +16,8 @@ type Deps = {
   categories: Pick<ReturnType<typeof createCategoryService>, 'list'>
   budgets: Pick<ReturnType<typeof createBudgetService>, 'listAll' | 'spendingRange' | 'spending' | 'income'>
   transactions: Pick<ReturnType<typeof createTransactionService>, 'existingIds'>
+  /** Reserved funds (spec 12.3). Optional: without it, or when it fails, the snapshot has no funds and the Dashboard shows no Reserved figure. */
+  reserved?: { baseline: (walletId: string) => Promise<FundsBaseline> }
 }
 
 /**
@@ -27,15 +31,17 @@ export function createDashboardService(d: Deps) {
   return {
     async load(walletId: string, month: string, pendingIds: readonly string[] = []): Promise<DashboardInputs> {
       try {
-        const [accounts, categories, carry, spend, income, confirmed] = await Promise.all([
+        const [accounts, categories, carry, spend, income, confirmed, funds] = await Promise.all([
           d.accounts.list(walletId),
           d.categories.list(walletId),
           loadCarry(d.budgets, walletId, month), // every budget + the earlier months' spending a carry chain needs (spec 12.1)
           d.budgets.spending(walletId, month),
           d.budgets.income(walletId, month),
           d.transactions.existingIds(pendingIds),
+          // Only Reserved / Available to spend depend on it, and they are hidden when unknown (never ₱0), so a failure here must not hide the rest of the Dashboard.
+          d.reserved ? d.reserved.baseline(walletId).catch((e): undefined => { console.error('[dashboard] reserved funds', e); return undefined }) : undefined,
         ])
-        return { month, accounts, budgets: budgetsOfMonth(carry.budgets, month), spend, income, carry, categories, confirmed }
+        return { month, accounts, budgets: budgetsOfMonth(carry.budgets, month), spend, income, carry, categories, confirmed, ...(funds ? { funds } : {}) }
       } catch (e) {
         console.error('[dashboard]', e)
         throw new DashboardError("We couldn't load your financial summary. Please try again.")
@@ -50,4 +56,5 @@ export const createDashboardServiceFor = (c: SupabaseClient) =>
     categories: createCategoryService(c),
     budgets: createBudgetService(c),
     transactions: createTransactionService(c),
+    reserved: createReservedFundService(c),
   })

@@ -37,7 +37,7 @@ The core philosophy is:
 
 # 2. Product Model
 
-The application uses four financial concepts. **Actual Balance** and **Budgeted** are implemented. **Reserved** and **Available** are **Deferred** (section 25): until Reserved Funds exist, the dashboard shows *Total Balance* (the sum of the asset accounts' actual balances), *Owed* and *Net Worth* (section 8.1), and never an "Available" figure.
+The application uses four financial concepts, all implemented. The dashboard shows *Total Balance* (the sum of the asset accounts' actual balances), *Owed* and *Net Worth* (section 8.1), and, once a wallet has reserved funds, *Reserved* and *Available to spend* (section 12.3).
 
 ## Actual Balance
 
@@ -60,9 +60,9 @@ Food Budget = ₱5,000
 Transportation Budget = ₱3,000
 ```
 
-## Reserved (Deferred)
+## Reserved
 
-Money intentionally protected for a future purpose.
+Money intentionally protected for a future purpose, held on an account as a reserved fund (section 12.3). It stays in the account.
 
 Examples:
 
@@ -71,9 +71,9 @@ Christmas = ₱8,000 reserved
 Laptop Purchase = ₱5,000 reserved
 ```
 
-## Available (Deferred)
+## Available
 
-Money that can reasonably be spent without violating the user's financial plan. Depends on Reserved.
+Money that can reasonably be spent without violating the user's financial plan: **Available to spend** = Total Balance − Reserved (section 12.3).
 
 The UI should make these concepts understandable without requiring accounting knowledge.
 
@@ -222,6 +222,9 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
 | Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
 | Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
+| Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet (section 12.3) | Yes | Yes |
+| Delete **own** reserved funds | Yes | Yes |
+| Delete **another member's** or an anonymized reserved fund | Yes | No |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -575,7 +578,7 @@ The status is computed from the stored decision and the linked purchase:
 - **Funded** = linked transfers into the funding account − linked transfers out of it. It can never be shown below zero. **Left** = target amount − funded, shown as zero once the target is reached. Progress = funded ÷ target, and is shown as *Funded* at 100% or more.
 - A linked transfer is edited and deleted like any other transfer, with the same permissions (section 6.1). Funded is recomputed from whatever linked transfers exist.
 - Changing the funding account later is allowed only while the item has no linked transfers.
-- Nothing is reserved. Funded money stays in its account and counts in Total Balance like any other money. Reserved Funds and *Available to spend* stay deferred (section 25).
+- Funding does not reserve. Funded money stays in its account and counts in Total Balance and Available to spend like any other money. To set it aside, link a reserved fund to the item (section 12.3).
 
 **Mark bought**
 
@@ -896,7 +899,87 @@ today > end date            Ended
 
 The summary is computed from the same figures as the event's progress, in integer minor units with no rounding except the displayed percentage.
 
-**Not in this version** (section 25): notifications for events, manually adding or removing a single transaction, limiting an event to chosen accounts or categories, recurring events, planning money aside ahead of an event, and comparison with normal spending.
+**Not in this version** (section 25): notifications for events, manually adding or removing a single transaction, limiting an event to chosen accounts or categories, recurring events, and comparison with normal spending. Money can be set aside for an event with a linked reserved fund (section 12.3).
+
+## 12.3 Reserved funds
+
+A **reserved fund** sets money aside for a purpose, such as Christmas or a laptop, without moving it. The money stays in its account and still counts in Total Balance, but the Dashboard shows how much of it is spoken for and what is **Available to spend** (section 2).
+
+**Fields**
+
+```text
+Wallet              exactly one; never changes
+Account             exactly one asset account (Cash, E-wallet, Bank) of the wallet; the fund is held on it
+Name                1 to 60 characters after trimming
+Target amount       optional; greater than zero, integer minor units, in the wallet's currency
+Target date         optional
+Linked to           optional; one wishlist item of the wallet (section 9.4) or one event of the wallet (section 12.2), not both
+Note                optional, up to 500 characters
+created_by          system-set
+```
+
+- The server validates every field. The account, wishlist item and event must belong to the fund's wallet; a credit account is refused.
+- A wishlist item or an event can be linked to **at most one** fund. Linking one prefills the name, and the target from the item's target amount or the event's budget; both can be changed.
+- The account can be changed only while the fund has **no linked expenses**. Its reserve and release entries move with it.
+- Deleting a linked wishlist item or event, or moving the item to another wallet or making it private, clears the link; the fund stays.
+- The type of an account that holds a fund cannot change to Credit Card or Loan.
+
+**Reserve and release**
+
+- **Reserve** adds money to the fund and **Release** takes it back. Each is an **entry** with an amount greater than zero, a date (today by default), an optional note and its creator. Entries are never transactions: they move no money, and income, spending, balances, Total Balance, Owed, Net Worth, Budgets, Events and Reports are unchanged by them.
+- Entries cannot be edited. A mistake is corrected by an opposite entry, and the fund lists every entry with its date and creator.
+- **Reserved** (per fund) = reserve entries − release entries − linked expenses, never shown below zero. When it would be below zero (for example two devices spent from the fund at the same time), the fund shows ₱0 reserved and *Overspent by ₱X*; reserving more covers that first.
+- **Progress** (only when a target is set) = Reserved ÷ target, shown as *Fully reserved* at 100% or more, with *Left to reserve* = target − Reserved, never below zero.
+- The reserve form refuses more than the account's **free** money (below); the release form refuses more than the fund's Reserved. These are UI rules: the server checks amounts but never balances, because balances depend on offline changes it cannot see.
+
+**Spend from fund**
+
+- **Spend from fund** opens the add-expense form in the fund's wallet with the fund's account, its linked wishlist item's category (if any), the fund's name as the note and Reserved as the suggested amount. The amount cannot be more than Reserved (UI rule).
+- Saving records a **normal expense** through the outbox (it works offline) with an immutable link to the fund (`reserved_fund_id`, set at creation and never changed). It counts as spending, in Budgets and Events, like any other expense, and lowers the fund's Reserved by its amount.
+- The server accepts a fund link only on an **expense** whose account is the fund's account. Income and transfers are refused. A fund can have any number of linked expenses.
+- A linked expense is edited and deleted like any other expense, with the same permissions (section 6.1); Reserved follows its amount. Its **type and account cannot change**: the edit form locks them and the server refuses such an edit. A queued edit refused this way becomes **BLOCKED** with *"This expense was spent from a reserved fund, so its account and type can't change."*
+- Deleting a linked expense gives its amount back to the fund.
+- A queued linked expense whose fund was deleted in the meantime is still recorded, without the link. One whose fund moved to another account in the meantime cannot happen, because a fund with linked expenses keeps its account.
+- **Wishlist purchase from a fund.** When a fund is linked to a wishlist item, *Spend from fund* opens the item's *Mark bought* (section 9.4) and saves one expense carrying both links. *Mark bought* on an item with a linked fund does the same when the expense's account is the fund's account. The unique-purchase rule of section 9.4 is unchanged.
+
+**Free money and Available to spend**
+
+For an asset account, **Reserved on the account** = the sum of the Reserved of its funds, and **Free** = the account's balance (section 8) − Reserved on the account. For a wallet:
+
+```text
+Reserved            = the sum of the Reserved of every fund in the wallet
+Available to spend  = Total Balance − Reserved
+```
+
+- Balances include pending outbox items exactly as the Dashboard counts them (section 14). Linked expenses in the outbox lower Reserved at once.
+- When an account's balance falls below what is reserved on it, Free is negative and the account shows *Over-reserved by ₱X*. Available to spend can then be negative and is shown as such; nothing is refused.
+- All figures are integer minor units, computed on the device and never stored.
+
+**Who can do what**
+
+- Every current member of the wallet sees all its funds and their entries.
+- The owner and members create funds, edit their fields, reserve, release and spend from any fund of the wallet.
+- Only the fund's creator (while still a member) or the wallet owner deletes a fund. The owner deletes an anonymized creator's funds.
+- Former members and non-members see nothing. A former member's funds and entries stay in the wallet and show *Former member*.
+- In an archived wallet funds can be created, edited, reserved, released and deleted like budgets (section 5), but nothing can be spent from them, because that is a transaction write.
+- Fund writes (create, edit, reserve, release, delete) need a connection, like other non-transaction data (section 14). Funds are readable offline from the saved snapshot.
+
+**Deleting**
+
+- **Delete fund** asks for confirmation, then removes the fund and its entries, which releases its money. No transaction is changed or deleted: linked expenses keep their link and show *From a deleted fund*.
+- An account that a fund is held on **cannot be deleted** until the fund is moved to another account or deleted. The error names the fund.
+- Deleting a wallet deletes its funds and entries with it.
+
+**Where it is shown**
+
+- The Budgets tab gets a third view, **Reserved** (Monthly, Events, Reserved). It shows the wallet's Reserved, Available to spend, and per asset account its balance, Reserved and Free, then the funds sorted by target date (no date last), then name. Each fund shows name, account, Reserved, target with progress and *Left to reserve*, target date, link (*Wishlist · item* / *Event · name*), and creator.
+- The fund view lists its entries and linked expenses, newest first, with Reserve, Release, Spend from fund, Edit and Delete.
+- **Dashboard:** when the wallet has at least one fund, the Dashboard shows **Reserved** and **Available to spend** next to Total Balance, and each asset account in the account list shows *₱X reserved*. Tapping Reserved opens the Reserved view. Without funds nothing changes.
+- **Needs attention** lists every over-reserved account (*BPI is over-reserved by ₱X*).
+- A linked wishlist item shows *Reserved ₱X* from its fund; a linked event's page and summary show *Reserved for this event ₱X*. Neither changes the item's Funded or the event's Spent.
+- In the transaction list a linked expense is marked **Fund · *name***.
+
+**Not in this version** (section 25): notifications for funds, automatic or scheduled reserving, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds.
 
 ---
 
@@ -923,9 +1006,11 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 - **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), and installment payments, with Confirm (section 9.5)
 
-- **Needs attention** also lists cards over their limit, and credit accounts with something owed whose payment is due within 7 days (section 7.1).
+- **Needs attention** also lists cards over their limit, credit accounts with something owed whose payment is due within 7 days (section 7.1), and over-reserved accounts (section 12.3).
 
-**Deferred** dashboard items (section 25): reserved funds and an "available to spend" figure. Wishlist items have their own tab (section 9.4) and are not on the Dashboard.
+- **Reserved** and **Available to spend** (Total Balance − Reserved), shown only when the wallet has at least one reserved fund, and *₱X reserved* on each asset account that holds a fund (section 12.3).
+
+Wishlist items have their own tab (section 9.4) and are not on the Dashboard.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -1059,6 +1144,8 @@ Example:
 
 Conflict handling must be deterministic and tested.
 
+**Reserved funds (section 12.3):** creating, editing, reserving, releasing and deleting funds need a connection and are never queued. *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions, so a queued linked expense lowers Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
+
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
 ---
@@ -1156,7 +1243,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist and installment link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their entries (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1174,6 +1261,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
+| Reserved funds and their entries (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1394,6 +1482,17 @@ Test:
 - Overlap refused on create and edit (including end = other start), also for concurrent requests; allowed across wallets; End now on Active only; deleting an event leaves every transaction unchanged
 - RLS: owner creates, edits, ends and deletes; a member can read but not write; a non-member, a former member, another wallet and anon are denied; the owner can still manage events in an archived wallet
 
+### Reserved funds
+
+- Reserved = reserve − release − linked expenses; *Overspent by* when below zero; progress at 0, 99.99%, exactly 100% and over; no progress without a target
+- Free per account and Available to spend per wallet, including pending outbox expenses; over-reserved account and negative Available; asset accounts without funds have Free = balance
+- Reserve and release are never transactions: balances, Total Balance, Net Worth, Budgets, Events and Reports are unchanged by them
+- UI caps: reserve ≤ Free, release ≤ Reserved, Spend from fund ≤ Reserved
+- Linked expense: offline create counts at once and syncs; edit amount moves Reserved; delete gives it back; type or account change refused on the server and BLOCKED offline; insert after the fund was deleted is recorded without the link; wishlist purchase carrying both links
+- Server: a fund link on income, a transfer, another account or another wallet's fund is refused; a credit account for a fund is refused; account change refused while the fund has linked expenses; a wishlist item or event links to at most one fund and to the fund's wallet only; deleting the item or event clears the link; an account holding a fund cannot be deleted
+- RLS: owner and member create, edit, reserve and release; member deletes own fund only; owner deletes any including anonymized; entries cannot be updated; non-member, former member, another wallet and anon are denied on funds, entries and linked inserts; archived wallet allows fund writes but refuses linked expenses
+- Account deletion anonymizes funds and entries; export includes funds, entries and the link field
+
 ### Credit cards, loans and Net Worth
 
 - Total Balance counts asset accounts only; Owed is minus the sum of credit balances; Net Worth equals the sum of all accounts, which is the old Total Balance
@@ -1463,7 +1562,7 @@ What am I preparing for?
 Am I going to exceed my plan?
 ```
 
-Today the application answers the first and last questions (balances, budgets). The rest depend on Deferred features (section 25).
+Today the application answers how much there is, what is reserved and what can safely be spent (balances, reserved funds, Available to spend), and whether a plan is exceeded (budgets, events). Commitments and income planning remain Deferred (section 25).
 
 The application should guide users toward financial awareness without shaming them or unnecessarily blocking legitimate decisions.
 
@@ -1479,9 +1578,9 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
-| Reserved Funds and "Available to spend" | Dashboard shows Total Balance instead |
+| Reserved-fund follow-ups: notifications, scheduled reserving, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds and Available to spend are built (section 12.3) |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
-| Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, planning money ahead, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
+| Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Report follow-ups: CSV export, custom date ranges, a member's share, live updates, forecasting | Reports with 6 / 12 months and Year, last-year comparison, per-member and account analysis are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |

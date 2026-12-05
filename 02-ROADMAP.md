@@ -110,7 +110,7 @@ Register a domain, move Auth URLs, configure custom SMTP (SPF/DKIM/DMARC), then 
 
 ## Reserved Funds, Events
 
-Already described under Planning Features below. They remain Deferred, and the "available to spend" dashboard figure depends on Reserved Funds. The Wishlist was promoted into the spec (section 9.4).
+Both promoted into the spec: Events (section 12.2) and Reserved funds with the *Available to spend* figure (section 12.3). The Wishlist was promoted into the spec (section 9.4). Remaining ideas are listed under Planning Features below.
 
 ---
 
@@ -160,6 +160,8 @@ A Purchase Budget should allow users to:
 * Avoid silently consuming existing budgets
 
 Purchase Budgets should eventually share the broader **Reserved Funds** concept with Events and other financial goals.
+
+Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Possible follow-ups, not requirements: notifications (fully reserved, target date, over-reserved), scheduled or automatic reserving, a fund spread over several accounts, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds (Income budgeting plans).
 
 ---
 

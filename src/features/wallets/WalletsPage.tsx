@@ -43,6 +43,7 @@ export function WalletsPage({ userId, openWallet = null, quickAdd = null, confir
   const [renameName, setRenameName] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
+  const [spend, setSpend] = useState<QuickPrefill | null>(null) // "Spend from fund" (spec 12.3): the add form opens on Transactions with the fund's prefill
   const [selected, setSelected] = useState<{ wallet: Wallet; page: 'accounts' | 'categories' | 'transactions' | 'budgets' | 'recurring' | 'members' } | null>(() => { const start = quickAdd ?? openWallet; return start ? { wallet: start, page: 'transactions' } : null }) // Dashboard "+ Add transaction": straight to that wallet's Transactions
 
   const load = useCallback(
@@ -116,8 +117,8 @@ export function WalletsPage({ userId, openWallet = null, quickAdd = null, confir
     // Presentation only: exactly one section is mounted at a time, so switching tabs remounts and reloads it like before.
     const { wallet } = selected
     const section =
-      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd} confirm={confirm} onQuickAddHandled={onQuickAddHandled} onWishlistSaved={onWishlistSaved} />
-      : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} />
+      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd || !!spend} confirm={spend ?? confirm} onQuickAddHandled={() => { setSpend(null); onQuickAddHandled?.() }} onWishlistSaved={onWishlistSaved} />
+      : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} onSpend={(p) => { setSpend(p); setSelected({ wallet, page: 'transactions' }) }} />
       : selected.page === 'recurring' ? <RecurringPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />
       : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} onArchiveChanged={(archived) => { setSelected({ wallet: { ...wallet, archivedAt: archived ? new Date().toISOString() : null }, page: 'members' }); void load() }} />
