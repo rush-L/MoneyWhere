@@ -160,13 +160,12 @@ Member
 
 ## Wallet mode
 
-Every wallet is a **Shared Log**:
+A wallet is in one of two modes, stored as `wallets.mode`:
 
-- Transactions remain individual entries; there is no balancing between members.
-- Each income/expense records a payer (section 9.1).
-- The owner and members can both create transactions.
+- **Shared Log** (`shared_log`, the default): transactions remain individual entries; there is no balancing between members. Each income/expense records a payer (section 9.1). The owner and members can both create transactions.
+- **Split** (`split`): everything in Shared Log, plus each expense can be **split** between members, and the wallet shows who owes whom and lets members **settle up** (section 9.6).
 
-**Split Mode** (equal / exact amount / percentage) is **Deferred** (section 25). There is no split data model, and the wallet `mode` stays `shared_log` only.
+Only the owner changes the mode, online, and not while the wallet is archived. The change is **forward-only**: turning Split on splits no existing expense, and turning it off removes no split or settlement (section 9.6).
 
 ## Wallet lifecycle
 
@@ -184,6 +183,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
   - viewing everything, for all members
   - data export (17.1)
   - owner management of accounts, categories and budgets, and renaming
+  - recording and deleting split settlements (section 9.6); the mode itself cannot be changed while archived
   - removing a member, leaving, transferring ownership (the new owner may unarchive) and deleting the wallet
   - unarchiving
 - **No financial effect:** archiving changes no transaction, balance, budget or dashboard figure. Unarchiving restores transaction writes exactly as before.
@@ -225,6 +225,12 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet; set, change or remove its reserve schedule, reserve or skip its occurrences (section 12.3) | Yes | Yes |
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
+| Switch the wallet between Shared Log and Split (section 5) | Yes | No |
+| Set or change the split of an expense they may edit (section 9.6) | Yes | Yes (own expenses) |
+| Record a settlement they pay or receive (section 9.6) | Yes | Yes |
+| Record a settlement between two other members, including a former member | Yes | No |
+| Delete **own** settlements | Yes | Yes |
+| Delete **another member's** or an anonymized settlement | Yes | No |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -235,7 +241,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 
 Members cannot modify another member's transactions unless a future permission system grants it.
 
-While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5). Every other row of the table is unchanged.
+While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5), and the owner cannot change its mode. Settlements can still be recorded and deleted. Every other row of the table is unchanged.
 
 ## 6.2 Invitations
 
@@ -257,6 +263,7 @@ Owner creates invite → secure random token → link shared by owner
 
 - The owner may remove any other member. A member may leave. The owner cannot leave.
 - Removal or leaving ends access immediately. It does **not** change transaction history: `created_by` and `paid_by_user_id` are retained (see 6.5).
+- **Open split balance (section 9.6):** when the member's net balance in the wallet is not zero, the leave or remove confirmation shows it (*You owe ₱X* / *Bella is owed ₱X*) and still allows the action. Nothing is blocked or settled automatically; the balance stays with the former member and can be settled afterwards.
 
 ## 6.4 Ownership transfer
 
@@ -421,6 +428,7 @@ Who Paid / Received by    (income and expense only)
 created_by                (system-set audit and authorization identity)
 recurring_rule_id         (optional; set only when confirming a recurring occurrence, never changed, section 9.3)
 occurrence_date           (set together with recurring_rule_id)
+Split                     (optional; expenses only, section 9.6)
 ```
 
 **Receipts are Deferred** (section 25).
@@ -677,6 +685,67 @@ All three need a connection and are never queued. They are refused while the wal
 - **Notifications** (section 16): due and upcoming payments, in *Bills & dues*.
 
 **Not in this slice:** interest and amortization, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
+
+## 9.6 Split mode
+
+In a **Split** wallet (section 5) an expense can be divided between members, the wallet keeps a running balance of who owes whom, and members record **settlements** when they pay each other back. A split changes **only** these member balances: account balances, budgets, events, reserved funds, Reports and the Dashboard keep counting the full expense amount, exactly as in a Shared Log wallet.
+
+**What can be split**
+
+- **Expenses only.** Income and transfers are never split; changing an expense's type to income or transfer removes its split.
+- **Participants** are one or more of the wallet's **current members**, each at most once. The payer (section 9.1) may or may not be a participant (*Bella paid for Alice* is a split with Alice only).
+- **Methods**, one per expense:
+  - **Equal**: the amount divided equally among the participants.
+  - **Exact**: an amount per participant; they must add up to the expense amount exactly.
+  - **Percentage**: a percentage per participant with up to two decimals; they must add up to exactly 100%.
+- **Stored shares.** Every split is stored as one share per participant in **integer minor units**, plus its method (and the percentages for Percentage) for display and editing. Shares always add up to the expense amount and are never negative. Equal and Percentage shares are rounded down to the centavo; the **leftover centavos go to the payer's share** when the payer participates, otherwise to the first participant by display name. Nothing is ever dropped. Examples: ₱100.00 equal among 3 with Alice paying and participating → Alice ₱33.34, others ₱33.33; ₱0.01 equal among 2 → payer ₱0.01, other ₱0.00.
+- **Unsplit expenses** count fully as the payer's own spending and have no effect on balances.
+
+**Where a split is set**
+
+- The add and edit **expense form** has a *Split* section in a Split wallet: *Split equally* (default for a new expense: all current members), *Exact amounts*, *Percentages* and *Not split*. The section shows each participant's share as it will be stored, and the leftover rule.
+- Expenses created by other flows (recurring confirm, installment purchase and fee, wishlist purchase, spend from a fund, voice add) are **not split**; any of them can be split afterwards by editing the expense.
+- Editing an expense keeps its split. Changing the amount recomputes Equal and Percentage shares; for Exact the form asks for new amounts before saving. Changing the payer recomputes where leftover centavos go.
+- An edit that leaves the split unchanged is allowed even if a participant has since left (the same rule as the payer, section 9.1). Setting or changing the split requires every participant to be a current member.
+- In a Shared Log wallet the form has no *Split* section; an existing split is kept on edit unless the user removes it (after the mode was turned off).
+- Who may set or change a split is who may edit the expense (section 6.1).
+
+**Balances**
+
+Each member's **net balance** in the wallet, in integer minor units:
+
+```text
+net = (shares of split expenses they paid that belong to others)
+    − (their shares of split expenses others paid)
+    + (settlements they paid)
+    − (settlements they received)
+```
+
+A positive net means the member **is owed**; negative means they **owe**. The nets of all members, current and former, add up to zero.
+
+- **Suggested payments:** the minimal list of payments that brings every net to zero, computed by repeatedly matching the largest debtor with the largest creditor (ties broken by display name, then user id), shown as *Bella pays Alice ₱X*.
+- **Former members** keep their balance and are shown as *Former member* (numbered *Former member 1, 2…* when more than one, section 6.5). A **deleted account's** shares and settlements are anonymized (section 17.2): they are shown together as *Deleted account*, still count in the other members' nets, and appear in no suggestion because nobody can settle with them.
+- **Pending outbox items** count, as Budgets count them (section 14), with the note *Includes changes not yet synced*. BLOCKED and CONFLICT items do not count.
+
+**Settlements**
+
+- A settlement records *payer → receiver, amount, date, optional note* (amount > 0, note up to 200 characters, payer ≠ receiver, both current or former members of the wallet). It changes only the two nets; no account, balance, budget, event or report changes, because the money changed hands outside the wallet's accounts.
+- **Settle up** prefills from a suggested payment; amount and date can be changed. A settlement larger than the suggestion is allowed and turns the balance around.
+- **Who:** the payer or the receiver records it, or the owner for any two members (also when one of them has left). The recorder or the owner deletes it. There is no edit: delete and record again. Settlements need a connection and are never queued. They are allowed while the wallet is archived (section 5).
+- The server sets `created_by` and checks wallet membership, the parties and the amount.
+
+**Switching modes**
+
+- Turning Split **on** splits no existing expense; older expenses can be split by editing them.
+- Turning Split **off** stops new splits. Existing splits, balances, suggestions and settle up remain visible and usable until the wallet is deleted.
+
+**Where it is shown**
+
+- **Dashboard:** in a Split wallet, or any wallet with a split or settlement, a *Balances* card shows the user's own position (*You owe ₱X* / *You are owed ₱X* / *All settled up*) and opens the Balances view.
+- **Balances view:** every member's net, the suggested payments with *Settle up*, and the history of settlements (newest first) with delete where allowed.
+- **Transaction list and details:** a split expense is marked *Split · 3 people*; its details list each participant's share.
+
+**Not in this slice** (section 25): splitting income, splits in Reports or *My share*, settlements recorded as transfers between accounts, pairwise debts without netting, split notifications and reminders, and a split default for other flows.
 
 ---
 
@@ -1191,6 +1260,14 @@ Conflict handling must be deterministic and tested.
 
 **Reserved funds (section 12.3):** creating, editing, reserving, releasing and deleting funds, and changing a reserve schedule, reserving or skipping a scheduled reserve, need a connection and are never queued. *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions, so a queued linked expense lowers Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
 
+**Split mode (section 9.6):**
+
+- A split is part of its expense: create and edit send it inside the same outbox item and the same idempotent, versioned transaction mutation, so the expense and its shares are written together or not at all. Replaying the same item never duplicates shares.
+- Offline, the *Split* section offers the wallet's member list as last saved on this device (a per-user, per-wallet snapshot saved whenever the member list loads, removed on sign-out). Without a saved list, a new expense can only be *Not split* until the device is online.
+- The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a non-expense makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the expense again.
+- Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
+- Mode changes and settlements need a connection and are never queued.
+
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
 ---
@@ -1295,7 +1372,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense splits (method, percentages and shares) and settlements (section 9.6); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1314,6 +1391,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
+| Split shares and settlements (section 9.6) | **Retained** with the user anonymized (null) as participant, settlement party and `created_by`, so the other members' balances do not change. They show as *Deleted account*. Only the owner can delete an anonymized settlement. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1563,6 +1641,17 @@ Test:
 - Pending outbox items move Owed, Net Worth and limit status
 - RLS: the owner can set and change limit and due day, also after the account has transactions; a member, a non-member, a former member and anon cannot; an asset account rejects both; a type change to an asset type clears them; limit must be greater than zero and due day 1 to 31
 
+### Split mode
+
+- Shares: Equal with amounts that divide and that leave 1 or 2 centavos (to the payer, or the first participant by name when the payer is not in it); ₱0.01 among 2; Percentage with two decimals and leftover; Exact that adds up and that does not (refused); shares always add up to the amount
+- Nets: payer in and not in the split; several expenses and settlements; nets add up to zero; a settlement larger than the debt turns it around; former members and a deleted account keep their balance; pending outbox items count, blocked and conflicted do not
+- Suggested payments: minimal list, deterministic ties, none for a deleted account, all zero gives *All settled up*
+- Server: split only on an expense in a wallet the caller may write; participants current members on set or change, an unchanged split with a former participant is accepted on edit; shares sum to the amount and are not negative; type change removes the split; replay of the same create does not duplicate shares; a split in an archived wallet is refused like any transaction write
+- Mode: owner switches both ways; member, non-member, former member and anon cannot; refused while archived; no existing expense changes
+- RLS for splits and settlements: members read; settlement recorded by payer, receiver or owner and deleted by the recorder or owner; another member, non-member, former member, another wallet and anon are denied; settlements allowed while archived
+- Offline: split create and edit replay with the expense; a departed participant makes the item BLOCKED and nothing is dropped
+- Leave and remove show an open balance and still succeed; account deletion anonymizes shares and settlements; export includes mode, splits and settlements
+
 ---
 
 # 22. Definition of Done
@@ -1634,7 +1723,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split Mode (equal / exact / percentage) | Wallet `mode` stays `shared_log` only |
+| Split follow-ups: splitting income, splits in Reports and *My share*, settlements as transfers, pairwise debts, split notifications and reminders, a split default for recurring and other flows | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |

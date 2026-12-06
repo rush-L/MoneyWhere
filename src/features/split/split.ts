@@ -1,0 +1,206 @@
+import { netBalances, positionOf, type Minor, type Nets, type Payment, type Position, type SplitData, type SplitExpense, type SplitShare } from '../../domain/finance'
+import { pendingEffect } from '../offline/outbox/projection'
+import type { OutboxItem } from '../offline/outbox/outbox'
+import type { TransactionRow } from '../transactions/transaction'
+import type { Member } from '../wallets/membership'
+import { parseMinorStrict } from './splitForm'
+
+/** A recorded settlement (spec 9.6): `payer` paid `receiver` outside the wallet's accounts. A null party is a deleted account. */
+export interface Settlement {
+  id: string
+  payer_user_id: string | null
+  receiver_user_id: string | null
+  amount_minor: Minor
+  date: string
+  note: string | null
+  /** The recorder; null once their account was deleted (only the owner can delete such a settlement). */
+  created_by: string | null
+  created_at: string
+}
+
+export const SETTLEMENT_COLUMNS = 'id, payer_user_id, receiver_user_id, amount_minor, date, note, created_by, created_at'
+
+/** What the server has for one wallet: every split expense and every settlement. Saved with the dashboard snapshot. */
+export interface SplitBaseline {
+  expenses: SplitExpense[]
+  settlements: Settlement[]
+}
+
+export const NEEDS_CONNECTION = 'Balances need a connection'
+export const PENDING_NOTE = 'Includes changes not yet synced'
+export const SETTLE_OFFLINE = 'Recording or deleting a settlement needs an internet connection.'
+export const DELETED_ACCOUNT = 'Deleted account'
+export const FORMER_MEMBER = 'Former member'
+
+/** A split expense with its method, as the server stores it, or a pending one from the outbox. */
+export interface ProjectedSplits {
+  expenses: SplitExpense[]
+  /** True when a live outbox item (PENDING, SYNCING or FAILED) adds, changes or removes a split: the note "Includes changes not yet synced". */
+  pending: boolean
+}
+
+type Ref = { id: string } | TransactionRow
+
+/**
+ * Server splits + the outbox, through the SAME pendingEffect every other figure uses: a live item counts, a BLOCKED or CONFLICT one never does,
+ * and a pending create the server already has (`server`) is left to the server's row.
+ *   create  -> its split (if any) is added. The payer is the chosen one, else the item's owner (the database does the same).
+ *   update  -> replaces the row's split: payload.split object = that split, null = none, absent = the server's split is kept.
+ *              A type other than expense removes it.
+ *   delete  -> the split goes with the expense.
+ * `server`: ids the server already has (any list of rows with ids; the split expenses themselves are added to it here).
+ */
+export function projectSplits(expenses: readonly SplitExpense[], server: readonly Ref[], items: readonly OutboxItem[], walletId: string): ProjectedSplits {
+  const e = pendingEffect([...server, ...expenses.map((x) => ({ id: x.id }))], items, walletId)
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const baseline = new Map(expenses.map((x) => [x.id, x]))
+  let pending = false
+  const gone = new Set<string>()
+  for (const r of e.superseded) {
+    if (baseline.has(r.id)) {
+      gone.add(r.id)
+      pending = true
+    }
+  }
+  const out: SplitExpense[] = expenses.filter((x) => !gone.has(x.id))
+  for (const r of e.added) {
+    const p = byId.get(r.id)?.payload
+    if (r.type === 'expense' && p?.split) {
+      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id })
+      pending = true
+    }
+  }
+  for (const [id, r] of e.overlaid) {
+    const p = byId.get(id)?.payload
+    if (!p || r.type !== 'expense') continue
+    const stored = baseline.get(id)
+    const next: SplitData | null = p.split === undefined ? (stored ?? null) : p.split
+    if (next) {
+      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id })
+      if (!stored || p.split !== undefined) pending = true
+    }
+  }
+  return { expenses: out, pending }
+}
+
+/** Nets of one wallet: server baseline + live pending items. */
+export function projectBalances(b: SplitBaseline, server: readonly Ref[], items: readonly OutboxItem[], walletId: string): { nets: Nets; pending: boolean } {
+  const p = projectSplits(b.expenses, server, items, walletId)
+  return { nets: netBalances(p.expenses, b.settlements), pending: p.pending }
+}
+
+/** The wallet has anything to balance: a split or a settlement on the server, or live pending splits. */
+export const hasSplitData = (b: SplitBaseline | undefined, pending: boolean) => !!b && (b.expenses.length > 0 || b.settlements.length > 0 || pending)
+
+export type BalancesCard =
+  | { kind: 'hidden' }
+  | { kind: 'needs-connection' }
+  | { kind: 'position'; position: Position; pending: boolean }
+
+/**
+ * What the Dashboard's Balances card says. A baseline saved before Split mode (undefined) never reads as settled: it needs a connection.
+ * The card shows in a Split wallet, or in any wallet that has a split or settlement.
+ */
+export function balancesCard(mode: 'shared_log' | 'split', baseline: SplitBaseline | undefined, server: readonly Ref[], items: readonly OutboxItem[], walletId: string, userId: string): BalancesCard {
+  if (!baseline) return { kind: 'needs-connection' }
+  const { nets, pending } = projectBalances(baseline, server, items, walletId)
+  if (mode !== 'split' && !hasSplitData(baseline, pending)) return { kind: 'hidden' }
+  return { kind: 'position', position: positionOf(nets, userId), pending }
+}
+
+/** Short text for a position: "You owe ₱X", "You are owed ₱X", "All settled up". `fmt` formats minor units. */
+export const positionText = (p: Position, fmt: (m: Minor) => string): string => (p.state === 'settled' ? 'All settled up' : p.state === 'owes' ? `You owe ${fmt(p.amount)}` : `You are owed ${fmt(p.amount)}`)
+
+// ---------------------------------------------------------------------------------------------------------
+// Names
+// ---------------------------------------------------------------------------------------------------------
+
+/** The name used for the leftover rule and ordering: the member's display name (never "You"), else Owner / Member. */
+export const memberName = (m: Pick<Member, 'displayName' | 'role'>) => m.displayName?.trim() || (m.role === 'owner' ? 'Owner' : 'Member')
+
+export interface BalanceRow {
+  /** null = the deleted accounts, together. */
+  id: string | null
+  label: string
+  net: Minor
+  kind: 'member' | 'former' | 'deleted'
+}
+
+/**
+ * Labels for everyone who appears in a balance. `current`: userId -> label of the wallet's CURRENT members (memberLabels: self is "You"), or null
+ * when the member list is unknown (offline without a saved list): then nobody can be told from a former member, and others read "Another member".
+ * Not a current member = a former member, numbered "Former member 1, 2…" when there are several (ordered by id, so the numbers are stable).
+ * A null id is the deleted accounts: "Deleted account".
+ */
+export function partyLabeler(ids: readonly (string | null)[], current: ReadonlyMap<string, string> | null) {
+  const former = [...new Set(ids.filter((x): x is string => x !== null && current !== null && !current.has(x)))].sort()
+  return (id: string | null): string => {
+    if (id === null) return DELETED_ACCOUNT
+    if (current === null) return 'Another member'
+    const label = current.get(id)
+    if (label !== undefined) return label
+    return former.length > 1 ? `${FORMER_MEMBER} ${former.indexOf(id) + 1}` : FORMER_MEMBER
+  }
+}
+
+/**
+ * Every current member (even at zero), then former members and the deleted accounts that still have a balance. Current members:
+ * "You" first, then by name. Zero-net former members and a zero Deleted account are left out. `label`: pass the page's one labeler so a former member has the same number
+ * here as in the settlement history.
+ */
+export function balanceRows(nets: Nets, members: readonly Member[], current: ReadonlyMap<string, string>, userId: string, label: (id: string | null) => string = partyLabeler([...nets].filter(([, n]) => n !== 0).map(([id]) => id), current)): BalanceRow[] {
+  const memberIds = new Set(members.map((m) => m.userId))
+  const rows: BalanceRow[] = members.map((m) => ({ id: m.userId, label: current.get(m.userId) ?? memberName(m), net: nets.get(m.userId) ?? 0, kind: 'member' }))
+  rows.sort((a, b) => (a.id === userId ? -1 : b.id === userId ? 1 : a.label.localeCompare(b.label) || String(a.id).localeCompare(String(b.id))))
+  const former = [...nets].filter(([id, n]) => id !== null && !memberIds.has(id) && n !== 0).sort(([a], [b]) => String(a).localeCompare(String(b)))
+  for (const [id, n] of former) rows.push({ id, label: label(id), net: n, kind: 'former' })
+  const deleted = nets.get(null) ?? 0
+  if (deleted !== 0) rows.push({ id: null, label: DELETED_ACCOUNT, net: deleted, kind: 'deleted' })
+  return rows
+}
+
+/** "Bella pays Alice ₱X" for a suggested payment (self is "You pay…"). */
+export const paymentText = (p: Payment, label: (id: string) => string, userId: string, fmt: (m: Minor) => string): string =>
+  p.from === userId ? `You pay ${label(p.to)} ${fmt(p.amount)}` : `${label(p.from)} pays ${p.to === userId ? 'you' : label(p.to)} ${fmt(p.amount)}`
+
+/** Who the leave / remove confirmation warns about: the member's open balance, or null when zero or unknown. */
+export function openBalanceNote(net: Minor | undefined, name: string, isSelf: boolean, fmt: (m: Minor) => string): string | null {
+  if (!net) return null
+  if (net < 0) return isSelf ? `You owe ${fmt(-net)} in this wallet. Leaving does not settle it: the balance stays with you as a former member and can be settled afterwards.` : `${name} owes ${fmt(-net)} in this wallet. Removing them does not settle it: the balance stays with them as a former member and can be settled afterwards.`
+  return isSelf ? `You are owed ${fmt(net)} in this wallet. Leaving does not settle it: the balance stays with you as a former member and can be settled afterwards.` : `${name} is owed ${fmt(net)} in this wallet. Removing them does not settle it: the balance stays with them as a former member and can be settled afterwards.`
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Settlement form
+// ---------------------------------------------------------------------------------------------------------
+export interface SettlementInput {
+  payer: string
+  receiver: string
+  amount: string
+  date: string
+  note: string
+}
+
+export type ParsedSettlement = { ok: true; value: { payer: string; receiver: string; amount_minor: Minor; date: string; note: string | null } } | { ok: false; error: string }
+
+const isRealDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
+
+/** Mirrors the server's checks (it is the real guard): two different people, amount > 0, a real date, a note of up to 200 characters. */
+export function parseSettlement(i: SettlementInput): ParsedSettlement {
+  if (!i.payer) return { ok: false, error: 'Choose who pays.' }
+  if (!i.receiver) return { ok: false, error: 'Choose who receives the money.' }
+  if (i.payer === i.receiver) return { ok: false, error: 'Choose two different people.' }
+  const amount = parseMinorStrict(i.amount)
+  if (amount === null) return { ok: false, error: 'Enter a valid amount, e.g. 500 or 250.50.' }
+  if (amount <= 0) return { ok: false, error: 'Amount must be greater than zero.' }
+  if (!isRealDate(i.date)) return { ok: false, error: 'Choose the date.' }
+  const note = i.note.trim() || null
+  if (note && note.length > 200) return { ok: false, error: 'Note must be 200 characters or fewer.' }
+  return { ok: true, value: { payer: i.payer, receiver: i.receiver, amount_minor: amount, date: i.date, note } }
+}
+
+/** Owner or the person who recorded it (UX only; the database decides). An anonymized settlement is the owner's alone. */
+export const canDeleteSettlement = (s: Pick<Settlement, 'created_by'>, isOwner: boolean, userId: string) => isOwner || (s.created_by !== null && s.created_by === userId)
+
+/** A share row for display, labelled. */
+export const shareLine = (s: SplitShare, label: (id: string | null) => string) => ({ label: label(s.user_id), amount: s.amount_minor, bp: s.percentage_bp ?? null })

@@ -1,4 +1,4 @@
-import { assertMinor, parseMinor, type Minor, type Transaction } from '../../domain/finance'
+import { assertMinor, parseMinor, type Minor, type SplitData, type Transaction } from '../../domain/finance'
 import { kindForType, kindOf, type Category } from '../categories/category'
 
 export type TxType = 'income' | 'expense' | 'transfer'
@@ -57,6 +57,11 @@ export interface NewTransaction {
   installment_number?: number | null
   /** Spending from a reserved fund (spec 12.3): only on CREATE, never sent by an edit. Absent on older outbox items. */
   reserved_fund_id?: string | null
+  /**
+   * Split mode (spec 9.6), expenses only. On create: the split (absent/null = not split). On edit: absent keeps the stored split, null removes it,
+   * an object sets it. Rides inside the same outbox item and the same server write as the expense, so both land together or not at all.
+   */
+  split?: SplitData | null
 }
 
 /** A payload without the recurring, wishlist, installment and reserved-fund links. Edits never carry them: a link is set once, when the transaction is created. */

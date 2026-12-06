@@ -549,3 +549,26 @@ button:disabled { opacity: 0.6; cursor: default; }
   .rf-account-list, .rf-fund-list { grid-template-columns: 1fr 1fr; align-items: start; }
 }
 @media (min-width: 1024px) { .rf-fund-list { padding-bottom: 0; } }
+
+/* ---- Split mode (spec 9.6). Phone first: one column, every row wraps instead of overflowing; the amount sits beside the name from 420px. ---- */
+.split-box { box-sizing: border-box; min-width: 0; margin: 0; padding: var(--s-3); display: grid; gap: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.split-box legend { padding: 0 var(--s-1); font-weight: 600; }
+.split-choices { display: grid; gap: 0; }
+.split-people, .split-shares, .split-details ul, .balance-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.split-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); min-width: 0; }
+.split-name { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.split-input { flex: 0 1 8rem; width: 8rem; text-align: right; }
+.split-pct { display: inline-flex; align-items: center; gap: var(--s-1); }
+.split-share { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
+.split-shares li, .split-details li { display: flex; justify-content: space-between; gap: var(--s-3); min-width: 0; }
+.split-shares li span, .split-details li span { min-width: 0; overflow-wrap: anywhere; }
+.split-details { font-size: var(--t-sm); color: var(--c-muted); }
+.split-details summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; }
+.balance-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); min-height: var(--tap); min-width: 0; }
+.balance-row + .balance-row { border-top: 1px solid var(--c-border); padding-top: var(--s-2); }
+.balance-name { display: grid; gap: var(--s-1); min-width: 0; overflow-wrap: anywhere; }
+.balance-net { font-variant-numeric: tabular-nums; }
+.balance-net.owes { color: var(--c-over); }
+.balance-net.owed { color: var(--c-good); }
+.balance-row .actions { margin-left: auto; }
+@media (min-width: 420px) { .split-input { width: 9rem; } }

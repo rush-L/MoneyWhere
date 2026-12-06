@@ -19,6 +19,10 @@ describe('walletFromRow', () => {
     })
     expect(walletFromRow({ ...row, wallet_members: [{ role: 'member' }] }).role).toBe('member')
   })
+  it('reads the Split mode; anything else (or a snapshot from before Split mode) is Shared Log', () => {
+    expect(walletFromRow({ ...row, mode: 'split', wallet_members: [{ role: 'owner' }] }).mode).toBe('split')
+    expect(walletFromRow({ ...row, mode: 'weird', wallet_members: [{ role: 'owner' }] }).mode).toBe('shared_log')
+  })
   it('defaults to the least-privileged role when membership is missing', () => {
     expect(walletFromRow({ ...row, wallet_members: [] }).role).toBe('member')
   })

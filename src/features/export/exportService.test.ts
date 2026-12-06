@@ -55,6 +55,14 @@ const budgetRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ id: `b${i}`, wallet_id: 'w1', category_id: 'c1', month: '2026-10-01', amount_minor: i + 1 }))
 
 describe('loadExport', () => {
+  it('includes the wallet splits and settlements through the member-scoped reads', async () => {
+    const transaction_splits = [{ transaction_id: 't0', method: 'equal', transactions: { paid_by_user_id: ME }, shares: [{ user_id: ME, amount_minor: 1, percentage_bp: null }, { user_id: null, amount_minor: 2, percentage_bp: null }] }]
+    const split_settlements = [{ id: 's1', payer_user_id: null, receiver_user_id: ME, amount_minor: 5, date: '2026-10-01', note: null, created_by: null, created_at: 'x' }]
+    const doc = await loadExport(fakeClient(base({ transaction_splits, split_settlements })).client, ME)
+    expect(doc.counts).toMatchObject({ splits: 1, settlements: 1 })
+    expect(doc.wallets[0]!.splits[0]).toMatchObject({ transaction_id: 't0', method: 'equal', paid_by_user_id: ME, shares: [{ user_id: ME, amount_minor: 1 }, { user_id: null, label: 'Former member', amount_minor: 2 }] })
+    expect(doc.wallets[0]!.settlements[0]).toMatchObject({ id: 's1', payer_user_id: null, receiver_user_id: ME, created_by: null })
+  })
   it('includes a fund schedule, the occurrence dates of its entries and its skipped occurrences', async () => {
     const reserved_funds = [{ id: 'f1', wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: null, target_date: null, wishlist_item_id: null, event_id: null, note: null, created_by: ME, created_at: 'x', schedule_amount_minor: 50000, schedule_frequency: 'weekly', schedule_interval: 2, schedule_start_date: '2026-11-01', schedule_end_date: '2027-01-01' }]
     const reserved_fund_entries = [{ id: 'e1', fund_id: 'f1', wallet_id: 'w1', kind: 'reserve', amount_minor: 5000, entry_date: '2026-11-01', note: null, created_by: ME, created_at: 'y', occurrence_date: '2026-11-01' }]

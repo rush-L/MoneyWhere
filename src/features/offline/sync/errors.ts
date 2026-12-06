@@ -40,6 +40,20 @@ export const CATEGORY_KIND_CODE = 'MW001'
 /** SQLSTATE the database raises for a transaction write (or invitation) on an archived wallet (spec section 5). A rule violation: the outbox item becomes BLOCKED, never retried, never dropped, never rewritten. */
 export const WALLET_ARCHIVED_CODE = 'MW002'
 
+/** SQLSTATEs the database raises for a split it refuses (spec 9.6): a participant who is not a current member, shares that are not valid or do not add up, a split on something that is not an expense. Rule violations: BLOCKED, never retried, dropped or rewritten. */
+export const SPLIT_MEMBER_CODE = 'MW011'
+export const SPLIT_SHARES_CODE = 'MW012'
+export const SPLIT_TYPE_CODE = 'MW013'
+export const SPLIT_MEMBER_MESSAGE = 'The split includes someone who is no longer a member'
+export const SPLIT_SHARES_MESSAGE = "The split's shares do not add up to the amount"
+export const SPLIT_TYPE_MESSAGE = 'Only an expense can be split'
+export class SplitRefusedError extends IntegrityError {}
+/** The refusal as an error with the spec's message, or null when this is not a split refusal. */
+export function splitRefusal(e: unknown): SplitRefusedError | null {
+  const code = (e as { code?: string } | null)?.code
+  return code === SPLIT_MEMBER_CODE ? new SplitRefusedError(SPLIT_MEMBER_MESSAGE) : code === SPLIT_SHARES_CODE ? new SplitRefusedError(SPLIT_SHARES_MESSAGE) : code === SPLIT_TYPE_CODE ? new SplitRefusedError(SPLIT_TYPE_MESSAGE) : null
+}
+
 export type FailureKind = 'network' | 'transient' | 'permanent'
 
 /** Raw PostgREST error plus HTTP status; thrown by the transaction service for the sync engine to classify. */
@@ -62,7 +76,7 @@ export function classifyFailure(e: unknown): FailureKind {
   if (f.status === 0 || (!f.code && /failed to fetch|networkerror|network request failed|load failed/.test(msg))) return 'network'
   if (f.status === 401 || f.code === 'PGRST301' || f.code === 'PGRST303') return 'transient' // token expired; refresh then retry
   if ((f.status ?? 0) >= 500 || f.code?.startsWith('08')) return 'transient'
-  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
+  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
   return 'transient'
 }
 

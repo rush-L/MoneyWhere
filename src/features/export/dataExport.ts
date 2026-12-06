@@ -12,6 +12,8 @@ import type { WalletEvent } from '../events/events'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import { fundSchedule, type FundEntry, type FundSkip, type ReservedFund } from '../reserved/reserved'
+import type { Settlement } from '../split/split'
+import type { SplitExpense } from '../../domain/finance'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
@@ -40,6 +42,9 @@ export interface WalletExportInput {
   reservedFundEntries: readonly FundEntry[]
   /** The skipped scheduled reserves of this wallet's funds (spec 12.3). */
   reservedFundSkips: readonly FundSkip[]
+  /** The wallet's split expenses and settlements (spec 9.6). Optional so callers without Split mode data still build a file. */
+  splits?: readonly SplitExpense[]
+  settlements?: readonly Settlement[]
 }
 
 export interface ExportInput {
@@ -79,7 +84,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -193,6 +198,41 @@ export function buildExport(input: ExportInput) {
             }),
         }
       }),
+      // Expense splits (spec 9.6), field by field: the method, the percentages (basis points, Percentage only) and each share in minor units. A participant who is
+      // not a current member is exported as null + "Former member" (a deleted account too). Additive: schema_version stays 1.
+      splits: splits.map((x) => {
+        const payer = person(x.payer, names)
+        return {
+          transaction_id: x.id,
+          method: x.method,
+          currency: wallet.currency,
+          paid_by_user_id: payer.id,
+          paid_by_label: payer.label,
+          shares: x.shares.map((sh) => {
+            const who = person(sh.user_id, names)
+            return { user_id: who.id, label: who.label, amount_minor: sh.amount_minor, percentage_bp: sh.percentage_bp ?? null }
+          }),
+        }
+      }),
+      settlements: settlements.map((st) => {
+        const payer = person(st.payer_user_id, names)
+        const receiver = person(st.receiver_user_id, names)
+        const by = person(st.created_by, names)
+        return {
+          id: st.id,
+          payer_user_id: payer.id,
+          payer_label: payer.label,
+          receiver_user_id: receiver.id,
+          receiver_label: receiver.label,
+          amount_minor: st.amount_minor,
+          currency: wallet.currency,
+          date: st.date,
+          note: st.note,
+          created_by: by.id,
+          created_by_label: by.label,
+          created_at: st.created_at,
+        }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -245,6 +285,8 @@ export function buildExport(input: ExportInput) {
       wishlist_items: sum((w) => w.wishlist_items.length) + input.privateWishlistItems.length,
       installment_plans: sum((w) => w.installment_plans.length),
       reserved_funds: sum((w) => w.reserved_funds.length),
+      splits: sum((w) => w.splits.length),
+      settlements: sum((w) => w.settlements.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.

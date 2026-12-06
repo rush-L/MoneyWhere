@@ -72,7 +72,7 @@ Explicitly moved out of `01-APP-SPEC.md` (Phase D0). They are ideas to keep, not
 
 ## Split Mode
 
-Expenses split between wallet members using one method per transaction: equal, exact amount, or percentage. Requires a split data model, settlement/balance semantics between members, and widening the wallet `mode`. Until then every wallet is a Shared Log.
+Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Possible follow-ups, not requirements: splitting income, splits in Reports and *My share*, settlements recorded as transfers, pairwise debts, split notifications and reminders, and a split default for recurring and other flows.
 
 ## Wallet Archive
 

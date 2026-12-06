@@ -16,7 +16,11 @@ import {
 import { createMembershipService, MembershipError } from './membershipService'
 import { DeleteWalletSection } from './DeleteWalletSection'
 import { ArchiveWalletSection } from './ArchiveWalletSection'
-import { isArchived, type Wallet } from './wallet'
+import { WalletModeSection } from './WalletModeSection'
+import { formatPeso, type Nets } from '../../domain/finance'
+import { openBalanceNote, projectBalances } from '../split/split'
+import { createSplitService } from '../split/splitService'
+import { isArchived, type Wallet, type WalletMode } from './wallet'
 
 const OFFLINE = "Members aren't available offline. Connect to the internet to view or manage wallet membership."
 const FORBIDDEN = "You don't have access to this wallet's members."
@@ -25,7 +29,7 @@ const FORBIDDEN = "You don't have access to this wallet's members."
  * Members and invitations for one wallet. Online only: membership changes are never queued offline, and nothing here is cached.
  * Authorization is the database's; the owner-only controls here just mirror it.
  */
-export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted, onArchiveChanged }: { wallet: Wallet; userId: string; onLeft: () => void; onTransferred: () => void; onDeleted: () => void; onArchiveChanged: (archived: boolean) => void }) {
+export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted, onArchiveChanged, onModeChanged }: { wallet: Wallet; userId: string; onLeft: () => void; onTransferred: () => void; onDeleted: () => void; onArchiveChanged: (archived: boolean) => void; onModeChanged?: (mode: WalletMode) => void }) {
   const service = useMemo(() => (supabase ? createMembershipService(supabase) : null), [])
   const { online, items } = useOffline()
   const itemsRef = useRef(items) // the latest queue, read when Leave is confirmed
@@ -48,6 +52,18 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
   const [transferTo, setTransferTo] = useState<string | null>(null) // chosen target
   const [confirmTransfer, setConfirmTransfer] = useState(false)
   const inviteCard = useRef<HTMLDivElement>(null)
+  // Open split balance (spec 6.3): shown in the leave and remove confirmations, which still go ahead. Read when a dialog opens.
+  const [nets, setNets] = useState<Nets | null>(null)
+  const balanceNeeded = removing !== null || leaving
+  useEffect(() => {
+    if (!balanceNeeded || !online || !supabase) return
+    let live = true
+    createSplitService(supabase).baseline(wallet.id).then(
+      (b) => live && setNets(projectBalances(b, [], itemsRef.current, wallet.id).nets),
+      () => live && setNets(null), // unknown: no note, never a guess
+    )
+    return () => { live = false }
+  }, [balanceNeeded, online, wallet.id])
 
   const load = useCallback(() => {
     if (!service) return Promise.resolve()
@@ -231,6 +247,8 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
         />
       )}
 
+      {isOwner && <WalletModeSection wallet={wallet} onChanged={(mode) => onModeChanged?.(mode)} />}
+
       {isOwner && <DeleteWalletSection wallet={wallet} userId={userId} otherMembers={others.length} onDeleted={onDeleted} />}
 
       {!isOwner && (
@@ -246,6 +264,7 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
 
       <Dialog open={removing !== null} onClose={() => setRemoving(null)} title="Remove member?" dismissible={!busy}>
         <p>{removing ? labels.get(removing) : ''} will lose access to this wallet immediately. Their past transactions stay in the wallet. Transactions they recorded but haven't synced yet may not be saved.</p>
+        {removing && openBalanceNote(nets?.get(removing), labels.get(removing) ?? 'This member', false, formatPeso) && <p role="status" className="note">{openBalanceNote(nets?.get(removing), labels.get(removing) ?? 'This member', false, formatPeso)}</p>}
         <div className="actions">
           <Button variant="secondary" disabled={busy} onClick={() => setRemoving(null)}>Cancel</Button>
           <Button
@@ -287,6 +306,7 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
       </Dialog>
       <Dialog open={leaving} onClose={() => { setLeaving(false); setLeaveError(null) }} title="Leave wallet?" dismissible={!busy}>
         <p>You will lose access to “{wallet.name}”. Your past transactions stay in the wallet. You would need a new invitation to rejoin.</p>
+        {openBalanceNote(nets?.get(userId), 'You', true, formatPeso) && <p role="status" className="note">{openBalanceNote(nets?.get(userId), 'You', true, formatPeso)}</p>}
         {(leaveError || liveQueued) && <p role="alert" className="error">{leaveError ?? LEAVE_BLOCKED_MESSAGE}</p>}
         <div className="actions">
           <Button variant="secondary" disabled={busy} onClick={() => { setLeaving(false); setLeaveError(null) }}>Cancel</Button>

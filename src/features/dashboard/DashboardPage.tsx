@@ -10,12 +10,16 @@ import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
 import { UpcomingDueCard } from '../recurring/UpcomingDueCard'
 import type { DuePrefill } from '../recurring/UpcomingDueCard'
+import type { SplitBaseline } from '../split/split'
 import type { QuickPrefill } from '../wishlist/wishlist'
 import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { ALL_ARCHIVED_MESSAGE, attentionAlerts, pickWallet, type DashboardInputs } from './dashboard'
 import { createDashboardServiceFor } from './dashboardService'
 import { owedDisplay } from '../../domain/finance'
+import { BalancesCard } from '../split/BalancesCard'
+import { BalancesView } from '../split/BalancesView'
+import { balancesCard } from '../split/split'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Field } from '../../ui/Field'
@@ -55,6 +59,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
   const [budgetsOpen, setBudgetsOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState<string | null>(null)
   const [reservedOpen, setReservedOpen] = useState(initialReserved && !!initialWalletId)
+  const [balancesOpen, setBalancesOpen] = useState<{ initial?: SplitBaseline; confirmed: readonly string[] } | null>(null)
 
   const load = useCallback(
     () => {
@@ -78,6 +83,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
   if (!wallet) return <><PageHeader title="Dashboard" /><State kind="empty">No wallets yet.<br />Create a wallet to get started.</State></>
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
   if (eventOpen) return <EventPage wallet={wallet} userId={userId} eventId={eventOpen} onBack={() => setEventOpen(null)} backLabel="Dashboard" />
+  if (balancesOpen) return <BalancesView wallet={wallet} userId={userId} initial={balancesOpen.initial} confirmed={balancesOpen.confirmed} onBack={() => setBalancesOpen(null)} />
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
   if (reservedOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setReservedOpen(false)} initialView="reserved" onSpend={(p) => onQuickAdd(wallet, p)} />
 
@@ -92,13 +98,13 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onReserved, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()
@@ -135,6 +141,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onEvent, onConfi
   const over = data.totalRemaining < 0
   const owed = owedDisplay(data.owed)
   const alerts = attentionAlerts(data, items, wallet.id)
+  const balances = balancesCard(wallet.mode, snap?.splits, (snap?.confirmed ?? []).map((id) => ({ id })), items, wallet.id, userId)
   return (
     <>
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
@@ -155,6 +162,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onEvent, onConfi
             <SummaryCard label="Available to spend" tone={data.reserved.available < 0 ? 'over' : undefined} note="Total Balance minus Reserved"><Money minor={data.reserved.available} /></SummaryCard>
           </>
         )}
+        <BalancesCard card={balances} onOpen={() => onBalances(snap?.splits, snap?.confirmed ?? [])} />
         {data.hasCredit && (
           <>
             <SummaryCard label="Owed" note="Credit cards and loans">

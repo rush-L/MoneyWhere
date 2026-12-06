@@ -1,6 +1,6 @@
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import type { OutboxStatus } from './outbox/outbox'
-import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
+import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
 
 /** Shown whenever data comes from this device's snapshot instead of the server. */
 export const staleNote = (revalidating: boolean) =>
@@ -40,6 +40,9 @@ export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted:
       if (lastError?.includes(ITEM_BOUGHT_MESSAGE)) return { text: `⚠ Not synced: ${ITEM_BOUGHT_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the item as the server has it.`, tone: 'error', editable: false }
       if (lastError?.includes(PAYMENT_TAKEN_MESSAGE)) return { text: `⚠ Not synced: ${PAYMENT_TAKEN_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the payment again.`, tone: 'error', editable: false }
       if (lastError?.includes(FUND_LINK_LOCKED_MESSAGE)) return { text: `⚠ Not synced: ${FUND_LINK_LOCKED_MESSAGE} Dismiss this change to see the expense as the server has it.`, tone: 'error', editable: false }
+      for (const m of [SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE]) {
+        if (lastError?.includes(m)) return { text: `⚠ Not synced: ${m}. It exists only on this device and isn't counted by the server. Dismiss it and enter the expense again.`, tone: 'error', editable: false }
+      }
       return { text: "⚠ Not synced: the server rejected this change. It exists only on this device and isn't counted by the server.", tone: 'error', editable: false }
     case 'CONFLICT':
       return { text: "⚠ Your offline change wasn't applied: someone changed this transaction first. The server version is shown.", tone: 'error', editable: false }
