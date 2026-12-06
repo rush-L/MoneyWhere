@@ -228,6 +228,9 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet; set, change or remove its reserve schedule, reserve or skip its occurrences (section 12.3) | Yes | Yes |
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
+| Create, edit, end, delete events and create the next one (section 12.2) | Yes | No |
+| Add or exclude expenses for events (section 12.2) | Yes | Only when the owner allowed it for that member |
+| Allow or stop a member adjusting event expenses | Yes | No |
 | Switch the wallet between Shared Log and Split (section 5) | Yes | No |
 | Set or change the split of an expense they may edit (section 9.6) | Yes | Yes (own expenses) |
 | Record a settlement they pay or receive (section 9.6) | Yes | Yes |
@@ -926,7 +929,9 @@ An **event** is a budget for a set period, such as a trip or Christmas week. Eve
 - **Name**: 1 to 60 characters after trimming.
 - **Start date** and **end date**: calendar dates (YYYY-MM-DD), **both included**, end ≥ start. There is no time of day, the same as transaction dates (section 9): no timezone conversion is applied.
 - **Event budget**: one total limit, greater than zero, in the wallet's currency.
-- **Category limits** (optional): at most one per top-level **expense** category, each greater than zero. A new limit cannot use an archived category; an existing one keeps it (section 11.2). The category limits are independent of the total; when they add up to more than the total, the event shows the note *Category limits add up to more than the event budget* and nothing is refused.
+- **Covers** (optional): chosen **accounts** and/or chosen top-level **expense categories** of the wallet. An empty choice means *all*, so an event with neither covers the whole wallet, as before. A category choice includes its subcategories. A new choice cannot use an archived category; an existing one keeps it (section 11.2). Credit accounts can be chosen, like any account an expense can be paid from.
+- **Repeat** (optional): *Every year*, or *every N months* (N from 1 to 12). See *Repeating events* below.
+- **Category limits** (optional): at most one per top-level **expense** category, each greater than zero; when the event covers chosen categories, only on one of them. A new limit cannot use an archived category; an existing one keeps it (section 11.2). The category limits are independent of the total; when they add up to more than the total, the event shows the note *Category limits add up to more than the event budget* and nothing is refused.
 
 **No overlap.** Two events of the same wallet cannot share a day. The server refuses a create or an edit whose dates overlap another event in the wallet (an event ending on the day another starts overlaps), safely against concurrent requests, and the error names the other event. So a transaction counts toward at most one event. Events of different wallets are independent.
 
@@ -938,26 +943,58 @@ start ≤ today ≤ end date    Active
 today > end date            Ended
 ```
 
-**What counts (linking).** Linking is **computed, never stored**: an event's transactions are the wallet's **expenses** whose `date` is between the start and end date, both included. Nothing is written to transactions, so changing an event's dates, ending it early or deleting it changes only which transactions count, never a transaction.
+**What counts (linking).** Linking is **computed** from the dates, the event's cover and the event's **adjustments** (below); nothing is ever written to a transaction, so changing an event, its adjustments, ending it early or deleting it changes only which transactions count, never a transaction. An expense of the wallet counts toward an event when:
+
+- it was **added** to that event (whatever its date, account or category), or
+- it was added to no event, its `date` is between the start and end date (both included), its account and category are covered (a subcategory through its parent), and it was not **excluded** from that event.
+
+So an expense counts toward **at most one** event. Only expenses count: an adjustment on a transaction that is now income or a transfer is kept but ignored, and counts again if it becomes an expense again.
 
 - **Spent** = the sum of those expenses. Income and transfers never count toward it. Income received in the period is shown in the summary on its own and does not offset spending.
 - A category limit counts expenses in that category and its subcategories (the same roll-up as Budgets, section 12).
 - Progress, status thresholds (Normal < 80% ≤ Warning < 100% ≤ Exceeded) and *Over by* follow section 12, for the total and for each category limit.
-- Pending outbox transactions count exactly as Budgets count them (section 14). A transaction recorded offline keeps the date it was given on the device, so after sync it falls in the right event without any re-tagging. Editing a transaction's date or type moves it in or out of an event.
+- Pending outbox transactions count exactly as Budgets count them (section 14). A transaction recorded offline keeps the date it was given on the device, so after sync it falls in the right event without any re-tagging. Editing a transaction's date, type, account or category moves it in or out of an event, unless it was added to one.
+
+**Adjustments (add and exclude)**
+
+- **Add expense:** an expense of the wallet that does not count toward this event can be added to it, for example a flight paid months before a trip, or one outside the event's cover. If it counts toward another event (by date or added), the confirmation names that event (*This expense counts toward Christmas. Count it toward Trip instead?*); after it, it counts only toward this one.
+- **Exclude:** an expense that counts toward the event by its date can be excluded; it then counts toward no event. **Remove** undoes an add (the expense falls back to the date rule) and **Include again** undoes an exclusion.
+- An adjustment needs a transaction saved on the server: an expense with a pending outbox item is shown with *Syncing… adjust it once it is saved* and offers no action.
+- Each event keeps its adjustments as a list of (transaction, *added* or *excluded*). The server refuses an adjustment for a transaction of another wallet, an income or a transfer, a second add of an expense that is already added to this event, and an exclusion of an expense that is added to an event. Adding an expense that is already added to another event moves the add in the same call.
+- Deleting a transaction or the event removes its adjustments. Changing a transaction never removes them.
+
+**Repeating events**
+
+- An event with *Repeat* offers the owner **Create next** once it has **Ended**, until the next event of the series exists or *Repeat* is turned off. Nothing is ever created automatically.
+- *Create next* opens the event form prefilled: the same name, budget, cover, category limits and repeat, with the start date moved by one year or N months (a day that does not exist in the target month becomes that month's last day) and the same number of days. Archived categories are dropped from the prefilled cover and limits with a note. The owner can change anything before saving; overlap is checked as for any event.
+- The new event is linked to the one it was created from (its **previous** event). An event has at most one next event. Deleting either end of the link only removes the link; the series is used for the comparison below and for nothing else.
+
+**Comparison with normal spending**
+
+The summary of an Active or Ended event adds **Compared with normal**:
+
+- **Normal** is the wallet's daily average of expenses that the event covers (its accounts and categories) over the **90 days before the start**, leaving out days that belong to another event of the wallet, days before the wallet was created, and expenses that count toward any event. *Usual for N days* = normal daily average × the event's days shown (as in *By day*), rounded down to the centavo.
+- Shown for the total and for each top-level category in *By category*: event spent, usual for the same days, and the difference (*₱X more than usual* / *₱X less than usual*). With fewer than 7 baseline days left, it shows *Not enough history to compare* instead.
+- **Previous event:** when the event has a previous event in its series, the summary also shows that event's name, dates, budget and spent (total and per category) next to this one's.
+- All figures are integer minor units, computed on the device from the same rows and pending outbox items as the rest of the summary.
 
 **Who can do what**
 
-- Owners create events, edit them (name, dates, budget, category limits), end them early and delete them.
-- Members see every event of the wallet, its progress and its summary, but cannot change them. Former members and non-members see nothing.
-- In an archived wallet the owner can still manage events, like its budgets (section 5).
+- Owners create events, edit them (name, dates, budget, cover, repeat, category limits), end them early, create the next one and delete them.
+- Owners add and exclude expenses (adjustments). The owner can also **allow a member to adjust event expenses**: a per-member switch in the wallet's member list, off by default. A member with it on adds, excludes, removes and includes again for any expense of any event of the wallet, like the owner, but cannot change events otherwise. Removing or leaving ends the permission; rejoining starts with it off; an ownership transfer leaves the former owner without it until it is switched on.
+- Members see every event of the wallet, its progress, adjustments and summary, and who may adjust. Former members and non-members see nothing.
+- In an archived wallet the owner can still manage events, like its budgets (section 5), and adjustments stay allowed for the owner and permitted members.
 - **End now** (an Active event) sets the end date to today. An Upcoming event cannot be ended; it is edited or deleted. Dates of an Ended event can still be edited.
 - **Delete** asks for confirmation and removes the event and its category limits only. No transaction is ever changed or deleted.
-- Event writes need a connection, like other non-transaction data (section 14). Events are readable offline from the wallet's saved snapshot.
-- Data export and account deletion treat events and their category limits like budgets (sections 17.1, 17.2).
+- Event writes, adjustments and the member permission need a connection, like other non-transaction data (section 14). They are never queued. Events, adjustments and the comparison are readable offline from the wallet's saved snapshot.
+- Data export and account deletion treat events, their category limits, cover, repeat, previous-event link and adjustments like budgets (sections 17.1, 17.2). Adjustments and the permission carry no creator.
+- An account or category in an event's cover cannot be deleted; the error names the event (the same as a category limit).
 
 **Where it is shown**
 
-- The Budgets tab has two views: *Monthly* (sections 12 and 12.1) and *Events*. The Events view lists the wallet's events grouped Active, Upcoming, Ended (newest first), each with its dates, status and budget progress.
+- The Budgets tab has two views: *Monthly* (sections 12 and 12.1) and *Events*. The Events view lists the wallet's events grouped Active, Upcoming, Ended (newest first), each with its dates, status, budget progress, its cover (*All accounts and categories* or the chosen names), *Repeats every year* / *every N months*, and *Create next* where offered.
+- **Event page:** besides the summary, an **Expenses** list of every expense that counts (newest first, *Added* marked), the **Excluded** list, and *Add expense* (a picker of the wallet's expenses month by month, default the month before the start, with search by note and category; each one that counts toward another event names it). Exclude, Remove and Include again are on each row for those allowed to adjust.
+- **Transaction details** of an expense show *Event: Trip* (*added* when added) or nothing.
 - **Active-event indicator:** while a wallet has an Active event, the Dashboard shows a card for it with its name, *N days left* (*Last day* on the end date), and its budget progress. Tapping it opens the event.
 
 **Summary.** Each event has a summary page, titled *So far* while Active and *Summary* once Ended (an Upcoming event shows its budget only). It contains:
@@ -971,7 +1008,9 @@ today > end date            Ended
 
 The summary is computed from the same figures as the event's progress, in integer minor units with no rounding except the displayed percentage.
 
-**Not in this version** (section 25): notifications for events, manually adding or removing a single transaction, limiting an event to chosen accounts or categories, recurring events, and comparison with normal spending. Money can be set aside for an event with a linked reserved fund (section 12.3).
+**Notifications** for events are in section 16.
+
+**Not in this version** (section 25): automatic creation of the next event, overlapping events with different covers, income or transfers counting toward an event, adjustments from the transaction form, comparing with more than the previous event, and event reports across several events. Money can be set aside for an event with a linked reserved fund (section 12.3).
 
 ## 12.3 Reserved funds
 
@@ -1344,6 +1383,8 @@ Conflict handling must be deterministic and tested.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
 - Mode changes and settlements need a connection and are never queued.
 
+**Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
+
 **Income plans (section 12.4):** creating, editing and deleting plans, and applying, editing and removing allocations, need a connection and are never queued. *Plan this income* is offered only for an income saved on the server with no pending outbox item. The Plans view works from a per-user, per-wallet snapshot of the wallet's plans and allocations, saved with the dashboard snapshot and removed on sign-out like every other snapshot; Spent and Reserved this month include pending outbox items as on the Budgets view. A queued edit that changes an allocated income's amount or date is replayed like any edit and the allocation follows it; one that changes its type deletes the allocation on the server. A snapshot saved before this change has no plans: the view then says *Plans need a connection* for that wallet, never *No plans yet*.
 
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
@@ -1387,12 +1428,16 @@ Server-side authorization remains authoritative.
 | Reserved funds | *Christmas: target date in 5 days* (or *target date passed*) | the fund has a target and a target date, is not fully reserved, and the date is within the next 7 days or has passed |
 | Reserved funds | *Laptop is overspent by ₱X* | the fund's Reserved would be below zero (section 12.3) |
 | Reserved funds | *BPI is over-reserved by ₱X* | an asset account's Free is below zero (section 12.3) |
+| Events | *Trip starts in 3 days* (*starts tomorrow*) | an Upcoming event starts within the next 7 days (section 12.2) |
+| Events | *Trip reached 80% of its budget* | an **Active** event's total is Warning |
+| Events | *Trip is over budget* | an Active event's total is Exceeded |
+| Events | *Trip: Food is over its limit* | an Active event's category limit is Exceeded (80% of a category limit is not notified) |
 | Activity | *Trisha added 3 transactions in Family* | co-members added transactions since this device last looked (below) |
 
 - Everything except Activity is a **condition**: it is computed from the same domain functions and figures as the Dashboard, Budgets, the Upcoming & due card, the Reserved view and the Wishlist, so the centre never disagrees with them. It stays listed while the condition holds and disappears when it no longer does (confirmed, skipped, paid, bought, budget back under 80%, and so on). Figures include pending outbox items exactly as those pages count them.
 - One wallet's recurring occurrences follow section 9.3's rules (handled, 12-per-rule cap). Budget thresholds use the limit including carry-over.
 - Groups are shown in the order above. Within a group, overdue and over-limit items come first, then by date.
-- Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues, budgets and scheduled reserves), the wallet's Reserved view (other reserved-fund notifications), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
+- Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues, budgets and scheduled reserves), the event's page (events), the wallet's Reserved view (other reserved-fund notifications), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
 
 **Co-member activity**
 
@@ -1405,7 +1450,7 @@ Server-side authorization remains authoritative.
 
 **Read state**
 
-- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account. Amounts are never part of a key. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*). Amounts are never part of a key. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
 - **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
 - Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
 - Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
@@ -1415,6 +1460,8 @@ Server-side authorization remains authoritative.
 **States.** Loading; *You're all caught up* when nothing is listed; a note naming any wallet whose data could not be loaded or has no saved snapshot (it is left out, never treated as having nothing due); and the offline activity note above. Activity is counted from at most the latest 500 new transactions; when there were more, a note in the Activity group says *Showing the latest 500 new transactions. There may be more.*
 
 **Still required** (unchanged): in-app budget indicators (section 12), and the credit-limit status, payment-due labels and the Dashboard's *Needs attention* entries (section 7.1).
+
+Event notifications are computed from the events snapshot (section 14) with the same functions as the event page.
 
 **Deferred** (section 25): web push notifications and reminders by email, notification settings (muting a group or a wallet), a read state shared across devices, and notifications for edits or deletions by others. iOS PWA installation requirements apply when push is promoted.
 
@@ -1450,7 +1497,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense splits (method, percentages and shares) and settlements (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense splits (method, percentages and shares) and settlements (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1694,6 +1741,12 @@ Test:
 - Summary: by category, by payer (anonymized former member), by day with daily average, top five with ties, income total
 - Overlap refused on create and edit (including end = other start), also for concurrent requests; allowed across wallets; End now on Active only; deleting an event leaves every transaction unchanged
 - RLS: owner creates, edits, ends and deletes; a member can read but not write; a non-member, a former member, another wallet and anon are denied; the owner can still manage events in an archived wallet
+- Cover: chosen accounts, chosen categories (subcategories roll up), both, neither; a limit outside the chosen categories, another wallet's account or category, and a new archived category are refused; a covered account or category cannot be deleted
+- Adjustments: add from outside the dates and outside the cover counts; added to B is taken out of A; exclude takes it out of every event; remove and include again restore the date rule; an adjustment on income, a transfer or another wallet's transaction is refused; an added expense that becomes income stops counting and counts again when it is an expense again; deleting the transaction or the event removes its adjustments
+- Permission: owner adjusts; a member adjusts only while allowed; allowing, stopping, removal, leaving, rejoining and ownership transfer; a member can never change the event itself or the permission; former member, non-member, other wallet and anon denied
+- Repeat: next dates for every year and every N months, Feb 29 and day 31, same length; *Create next* only once Ended and only until a next exists; one next per event; deleting either end removes the link
+- Comparison: 90-day window, days of other events and before the wallet left out, expenses counted in any event left out, under 7 days says not enough history, rounding down, previous event figures
+- Notifications: starts within 7 days (day 8 not, day 0 Active), 79%/80%/99%/100% for an Active event only, category limit over only when Exceeded
 
 ### Reserved funds
 
@@ -1818,7 +1871,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3) |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
-| Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
+| Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, adjustments from the transaction form, multi-event reports | Events with a budget, summary, cover, adjustments, repeat with *Create next*, comparison and notifications are in section 12.2 |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
 | Report follow-ups: forecasting, ownership-percentage shares, shares in other reports | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share, CSV export and live updates are in section 13.1 |
