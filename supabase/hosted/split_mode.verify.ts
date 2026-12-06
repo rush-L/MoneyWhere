@@ -7,6 +7,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createSplitService, SplitError } from '../../src/features/split/splitService'
 import { createTransactionService } from '../../src/features/transactions/transactionService'
+import { SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, SplitRefusedError } from '../../src/features/offline/sync/errors'
 import type { NewTransaction } from '../../src/features/transactions/transaction'
 import { assertDevProject } from './guard.mjs'
 
@@ -48,7 +49,8 @@ async function account(u: U, w: string, name: string) {
   return id
 }
 const failure = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => (e instanceof SplitError || e instanceof Error ? e.message : String(e)))
-const code = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string }) => e.code ?? 'ERR')
+const code = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string; message?: string }) =>
+  e instanceof SplitRefusedError ? ({ [SPLIT_MEMBER_MESSAGE]: 'MW011', [SPLIT_SHARES_MESSAGE]: 'MW012', [SPLIT_TYPE_MESSAGE]: 'MW013' } as Record<string, string>)[e.message] ?? 'ERR' : e.code ?? 'ERR')
 
 let A: U, B: U, C: U, D: U
 let WA: string, WD: string, cash: string, food: string
@@ -76,6 +78,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const [u, w] of [[A, WA], [D, WD]] as const) if (u) await u.c.from('wallets').delete().eq('id', w)
+  // Throwaway users: no wallets left, so each account deletion confirms an empty list.
+  for (const u of [A, B, C, D]) if (u) await u.c.rpc('delete_my_account', { p_confirmed_wallet_ids: [] })
 })
 
 describe('split mode on the hosted DEV project', () => {
