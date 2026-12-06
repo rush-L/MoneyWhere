@@ -17,6 +17,7 @@ import { RolloverCheck } from './RolloverCheck'
 import { EventPage } from '../events/EventPage'
 import { EventsView } from '../events/EventsView'
 import { FundPage } from '../reserved/FundPage'
+import { PlansView } from '../incomePlans/PlansView'
 import { ReservedView } from '../reserved/ReservedView'
 import type { QuickPrefill } from '../wishlist/wishlist'
 import { Badge } from '../../ui/Badge'
@@ -34,16 +35,17 @@ import { SummaryCard } from '../../ui/SummaryCard'
 type BudgetSnapshot = { cats: Category[]; budgets: Budget[]; spend: SpendRow[]; carry?: CarryData }
 
 /**
- * The Budgets tab has three views: Monthly (spec 12), Events (spec 12.2) and Reserved (spec 12.3). `onBack` is only passed when the Dashboard opens this
+ * The Budgets tab has four views: Monthly (spec 12), Events (spec 12.2), Reserved (spec 12.3) and Plans (spec 12.4). `onBack` is only passed when the Dashboard opens this
  * page outside the wallet shell; inside the shell the tabs are the navigation. `onSpend`: "Spend from fund" opens the add-expense form.
  */
-export function BudgetsPage({ wallet, userId, onBack, initialView = 'monthly', onSpend }: { wallet: Wallet; userId: string; onBack?: () => void; initialView?: 'monthly' | 'events' | 'reserved'; onSpend?: (p: QuickPrefill) => void }) {
-  const [view, setView] = useState<'monthly' | 'events' | 'reserved'>(initialView)
+export function BudgetsPage({ wallet, userId, onBack, initialView = 'monthly', onSpend }: { wallet: Wallet; userId: string; onBack?: () => void; initialView?: 'monthly' | 'events' | 'reserved' | 'plans'; onSpend?: (p: QuickPrefill) => void }) {
+  const [view, setView] = useState<'monthly' | 'events' | 'reserved' | 'plans'>(initialView)
   const [openEvent, setOpenEvent] = useState<string | null>(null)
   const [openFund, setOpenFund] = useState<string | null>(null)
   if (openEvent) return <EventPage wallet={wallet} userId={userId} eventId={openEvent} onBack={() => setOpenEvent(null)} level={onBack ? 1 : 2} />
   if (openFund) return <FundPage wallet={wallet} userId={userId} fundId={openFund} onBack={() => setOpenFund(null)} onSpend={(p) => onSpend?.(p)} level={onBack ? 1 : 2} />
-  const viewSwitch = <Segmented label="Budget view" value={view} options={[['monthly', 'Monthly'], ['events', 'Events'], ['reserved', 'Reserved']] as const} onChange={setView} />
+  const viewSwitch = <Segmented label="Budget view" value={view} options={[['monthly', 'Monthly'], ['events', 'Events'], ['reserved', 'Reserved'], ['plans', 'Plans']] as const} onChange={setView} />
+  if (view === 'plans') return <PlansView wallet={wallet} userId={userId} viewSwitch={viewSwitch} onBack={onBack} />
   if (view === 'reserved') return <ReservedView wallet={wallet} userId={userId} onOpen={setOpenFund} viewSwitch={viewSwitch} onBack={onBack} />
   return view === 'events'
     ? <EventsView wallet={wallet} userId={userId} onOpen={setOpenEvent} viewSwitch={viewSwitch} onBack={onBack} />

@@ -5,6 +5,7 @@ import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
 import { colorOf, type Category, type CategoryColor } from '../categories/category'
 import type { SplitBaseline } from '../split/split'
+import type { IncomePlansBaseline } from '../incomePlans/incomePlans'
 import { syncCounts } from '../offline/syncLabels'
 import type { FundsBaseline, FundsFigures } from '../reserved/reserved'
 import { todayLocal } from '../transactions/transaction'
@@ -74,10 +75,12 @@ export interface DashboardInputs {
   funds?: FundsBaseline
   /** The wallet's split expenses and settlements (spec 9.6), saved with this snapshot. Optional only so snapshots cached before the feature still load: without it the Balances card says "Balances need a connection" (they revalidate). */
   splits?: SplitBaseline
+  /** The wallet's income plans and allocations (spec 12.4), saved with this snapshot so the Plans view works offline. Optional only so snapshots cached before the feature still load (they revalidate); the Plans view then says "Plans need a connection", never "No plans yet". */
+  incomePlans?: IncomePlansBaseline
 }
 
 /** Pure projection of already-loaded data; every number comes from the finance domain. `fundFigures`: the funds' figures with pending items (null/absent = unknown or none). */
-export function buildDashboard(i: Omit<DashboardInputs, 'confirmed' | 'funds' | 'splits'> & { fundFigures?: FundsFigures | null }, today: string = todayLocal()): DashboardData {
+export function buildDashboard(i: Omit<DashboardInputs, 'confirmed' | 'funds' | 'splits' | 'incomePlans'> & { fundFigures?: FundsFigures | null }, today: string = todayLocal()): DashboardData {
   // `spend` may hold expense, income and transfer rows (after the pending projection): each domain function keeps only its own type.
   // Chain rows (carry.spend) must already be inside `spend` for the carry, like pending items (see projectDashboard); the month's own figures filter by month.
   const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null

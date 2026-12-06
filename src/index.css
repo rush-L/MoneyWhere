@@ -572,3 +572,38 @@ button:disabled { opacity: 0.6; cursor: default; }
 .balance-net.owed { color: var(--c-good); }
 .balance-row .actions { margin-left: auto; }
 @media (min-width: 420px) { .split-input { width: 9rem; } }
+
+/* Income plans (spec 12.4). Phone layout first: everything stacks; two columns from 640px. */
+.ip-lines { display: grid; gap: var(--s-3); }
+.ip-line { display: grid; gap: var(--s-2); min-width: 0; margin: 0; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.ip-line legend { padding: 0 var(--s-1); font-size: var(--t-sm); font-weight: 600; color: var(--c-muted); }
+.ip-line label { min-width: 0; }
+.ip-dest, .ip-amount { display: grid; gap: var(--s-2); min-width: 0; }
+.ip-line-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.ip-preview { font-weight: 700; overflow-wrap: anywhere; }
+.ip-deleted { margin: 0; color: var(--c-muted); font-size: var(--t-sm); }
+.ip-starters { display: grid; gap: var(--s-2); }
+.ip-starter { display: grid; gap: 2px; justify-items: start; min-height: var(--tap); padding: var(--s-3) var(--s-4); text-align: left; color: inherit; background: var(--c-surface); border: 1px solid var(--c-border-strong); }
+.ip-starter small { color: var(--c-muted); }
+.ip-total { margin: 0; font-size: var(--t-sm); color: var(--c-muted); }
+.ip-income { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2); margin: 0; }
+.ip-figures { display: grid; gap: var(--s-1); margin: 0; }
+.ip-figures > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2); }
+.ip-figures dt { color: var(--c-muted); }
+.ip-figures dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ip-rows, .ip-list, .ip-plan-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.ip-plan-lines { gap: var(--s-1); }
+.ip-plan-lines li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-2); min-width: 0; overflow-wrap: anywhere; }
+.ip-plan-lines small { color: var(--c-muted); }
+.ip-row, .ip-card { display: grid; gap: var(--s-2); align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.ip-row-head, .ip-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-2); }
+.ip-row-head small { color: var(--c-muted); }
+.ip-badges { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.ip-status { margin: 0; font-weight: 600; }
+.ip-status.over { color: var(--c-over); }
+.ip-status.good { color: var(--c-good); }
+@media (min-width: 420px) { .ip-amount { grid-template-columns: 3fr 2fr; } }
+@media (min-width: 640px) {
+  .ip-rows, .ip-list { grid-template-columns: 1fr 1fr; align-items: start; }
+  .ip-dest { grid-template-columns: 1fr 2fr; }
+}

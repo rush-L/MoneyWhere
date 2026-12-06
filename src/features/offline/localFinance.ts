@@ -4,6 +4,7 @@ import { buildDashboard, type DashboardData, type DashboardInputs } from '../das
 import type { createDashboardServiceFor } from '../dashboard/dashboardService'
 import type { ReportInputs, ReportRow } from '../reports/report'
 import type { createReportsServiceFor } from '../reports/reportsService'
+import { incomePlansKey } from '../incomePlans/incomePlans'
 import { buildFunds, fundsKey } from '../reserved/reserved'
 import type { createTransactionService } from '../transactions/transactionService'
 import { readThrough, type Cache, type ReadResult } from './db/cache'
@@ -59,6 +60,8 @@ export function loadDashboard(
     cache?.put(accountsKey(userId, walletId), { accounts: d.accounts, confirmed: d.confirmed }).catch((e) => console.error('[offline] cache write failed', e))
     // the Accounts, Wishlist and Events pages read the same funds baseline (spec 12.3)
     if (d.funds) cache?.put(fundsKey(userId, walletId), d.funds).catch((e) => console.error('[offline] cache write failed', e))
+    // the Plans view and the transaction list read the same income plans baseline (spec 12.4)
+    if (d.incomePlans) cache?.put(incomePlansKey(userId, walletId), d.incomePlans).catch((e) => console.error('[offline] cache write failed', e))
     return d
   }, onSettled)
 }

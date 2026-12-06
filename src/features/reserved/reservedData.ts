@@ -67,7 +67,7 @@ export function loadFundsBaseline(cache: Cache | null, client: SupabaseClient, u
  * Loads one snapshot: the saved one first (marked stale) while the server is asked, reloaded after a sync or when the connection
  * returns. `reload()` after a change needs server data. The newest load wins.
  */
-function useSnapshot<T>(walletId: string, run: (cache: Cache | null, client: SupabaseClient, items: readonly OutboxItem[], onSettled?: (r: ReadResult<T>) => void) => Promise<ReadResult<T>>) {
+export function useSnapshot<T>(walletId: string, run: (cache: Cache | null, client: SupabaseClient, items: readonly OutboxItem[], onSettled?: (r: ReadResult<T>) => void) => Promise<ReadResult<T>>) {
   const { cache, syncedTick, online, items } = useOffline()
   useWatchWallet(walletId)
   const seq = useRef(0)
