@@ -13,6 +13,7 @@ import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import { fundSchedule, type FundEntry, type FundSkip, type ReservedFund } from '../reserved/reserved'
 import type { Settlement } from '../split/split'
+import type { Allocation, IncomePlan, PlanLine } from '../incomePlans/incomePlans'
 import type { SplitExpense } from '../../domain/finance'
 import type { TransactionRow } from '../transactions/transaction'
 import type { WishlistItem } from '../wishlist/wishlist'
@@ -45,6 +46,9 @@ export interface WalletExportInput {
   /** The wallet's split expenses and settlements (spec 9.6). Optional so callers without Split mode data still build a file. */
   splits?: readonly SplitExpense[]
   settlements?: readonly Settlement[]
+  /** The wallet's income plans and allocations with their lines (spec 12.4). Optional so callers without them still build a file. */
+  incomePlans?: readonly IncomePlan[]
+  incomeAllocations?: readonly Allocation[]
 }
 
 export interface ExportInput {
@@ -83,8 +87,10 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
   created_at: i.created_at,
 })
 
+const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
+
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [] }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -233,6 +239,16 @@ export function buildExport(input: ExportInput) {
           created_at: st.created_at,
         }
       }),
+      // Income plans (spec 12.4): allowlisted field by field. A line's amount is a percentage (basis points) or a fixed minor amount; a null category_id /
+      // fund_id on a category / fund line is a deleted destination. Line amounts are computed, never stored, so they are not exported. Additive: schema_version stays 1.
+      income_plans: incomePlans.map((p) => {
+        const by = person(p.created_by, names)
+        return { id: p.id, name: p.name, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: p.created_at, lines: p.lines.map(exportLine) }
+      }),
+      income_allocations: incomeAllocations.map((a) => {
+        const by = person(a.created_by, names)
+        return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -287,6 +303,8 @@ export function buildExport(input: ExportInput) {
       reserved_funds: sum((w) => w.reserved_funds.length),
       splits: sum((w) => w.splits.length),
       settlements: sum((w) => w.settlements.length),
+      income_plans: sum((w) => w.income_plans.length),
+      income_allocations: sum((w) => w.income_allocations.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.

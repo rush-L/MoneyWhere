@@ -96,7 +96,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2, income_plans: 0, income_allocations: 0 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -109,7 +109,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'reserved_funds', 'splits', 'settlements', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -381,5 +381,36 @@ describe('split mode (spec 9.6)', () => {
     const out = buildExport({ ...input, wallets: [{ ...wallet, splits: undefined, settlements: undefined }] })
     expect(out.wallets[0]!.splits).toEqual([])
     expect(out.wallets[0]!.settlements).toEqual([])
+  })
+})
+
+describe('income plans (spec 12.4)', () => {
+  const line = (o: Record<string, unknown> = {}) => ({ dest_kind: 'other' as const, category_id: null, fund_id: null, other_label: 'Savings', pct_bp: 2000, fixed_minor: null, ...o })
+  const incomePlans = [{ id: 'p1', wallet_id: 'w1', name: 'Normal Salary', created_by: ME, created_at: 'x', lines: [line(), line({ dest_kind: 'category', category_id: 'c1', other_label: null, pct_bp: null, fixed_minor: 300000 })] }, { id: 'p2', wallet_id: 'w1', name: 'Old', created_by: GONE, created_at: 'y', lines: [line()] }]
+  const incomeAllocations = [{ id: 'a1', wallet_id: 'w1', transaction_id: 't1', plan_id: null, plan_name: 'Old', created_by: null, created_at: 'z', lines: [line({ dest_kind: 'fund', fund_id: null, other_label: null })], income: { id: 't1', amount_minor: 100000, date: '2026-10-01', paid_by_user_id: ME } }]
+  it('exports plans and allocations with their lines, the creator only while a current member, and counts them', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, incomePlans, incomeAllocations }] })
+    const w = out.wallets[0]!
+    expect(out.counts).toMatchObject({ income_plans: 2, income_allocations: 1 })
+    expect(w.income_plans[0]).toEqual({
+      id: 'p1', name: 'Normal Salary', currency: 'PHP', created_by: ME, created_by_label: expect.any(String), created_at: 'x',
+      lines: [
+        { position: 0, dest_kind: 'other', category_id: null, fund_id: null, other_label: 'Savings', pct_bp: 2000, fixed_minor: null },
+        { position: 1, dest_kind: 'category', category_id: 'c1', fund_id: null, other_label: null, pct_bp: null, fixed_minor: 300000 },
+      ],
+    })
+    expect(w.income_plans[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
+    expect(w.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't1', plan_id: null, plan_name: 'Old', created_by: null, created_by_label: 'Former member', lines: [{ position: 0, dest_kind: 'fund', fund_id: null }] })
+    expect(JSON.stringify([w.income_plans, w.income_allocations])).not.toContain(GONE)
+  })
+  it('exports only the allowlisted fields', () => {
+    const noisy = { ...incomeAllocations[0]!, email: 'x@y.z', income: { id: 't1', amount_minor: 1, date: 'd', paid_by_user_id: ME } }
+    const out = buildExport({ ...input, wallets: [{ ...wallet, incomeAllocations: [noisy as never] }] })
+    expect(JSON.stringify(out.wallets[0]!.income_allocations)).not.toMatch(/x@y\.z|paid_by|amount_minor":1/)
+  })
+  it('a wallet without plans exports empty lists', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, incomePlans: undefined, incomeAllocations: undefined }] })
+    expect(out.wallets[0]!.income_plans).toEqual([])
+    expect(out.wallets[0]!.income_allocations).toEqual([])
   })
 })

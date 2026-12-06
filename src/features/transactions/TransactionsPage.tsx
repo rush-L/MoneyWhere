@@ -23,6 +23,7 @@ import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
 import { useWalletMembers } from '../wallets/membersSnapshot'
 import { partyLabeler, projectSplits, memberName } from '../split/split'
+import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
@@ -180,6 +181,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
   const splitById = useMemo(() => new Map(projectSplits(txSplits ?? [], txs ?? [], items, wallet.id).expenses.map((x) => [x.id, x])), [txSplits, txs, items, wallet.id])
   const splitsKnown = txSplits !== undefined
+  const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const categoryName = (id: string | null) => (id ? (categories.find((c) => c.id === id)?.name ?? 'Unknown category') : '—')
@@ -510,7 +512,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
-                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}</span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -541,6 +543,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     )}
                   </div>
                 )}
+                {planUi.actions(t) && <div className="actions">{planUi.actions(t)}</div>}
                 {!archived && online && canConvertToPlan(t, plans, accounts) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => setConvertTx(t)}>Pay in installments</Button>
@@ -551,6 +554,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
           </ul>
         </section>
       ))}
+      {planUi.dialogs}
       <ConvertToPlanDialog expense={convertTx} accounts={accounts} categories={categories} online={online} onClose={() => setConvertTx(null)} onDone={(m) => { setConvertTx(null); setNotice(m); void load() }} />
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>

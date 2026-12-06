@@ -63,6 +63,15 @@ describe('loadExport', () => {
     expect(doc.wallets[0]!.splits[0]).toMatchObject({ transaction_id: 't0', method: 'equal', paid_by_user_id: ME, shares: [{ user_id: ME, amount_minor: 1 }, { user_id: null, label: 'Former member', amount_minor: 2 }] })
     expect(doc.wallets[0]!.settlements[0]).toMatchObject({ id: 's1', payer_user_id: null, receiver_user_id: ME, created_by: null })
   })
+  it('includes the wallet income plans and allocations with their lines, through the member-scoped reads', async () => {
+    const line = { position: 0, dest_kind: 'other', category_id: null, fund_id: null, other_label: 'Savings', pct_bp: 2000, fixed_minor: null }
+    const income_plans = [{ id: 'p1', wallet_id: 'w1', name: 'Normal Salary', created_by: ME, created_at: 'x', income_plan_lines: [line] }]
+    const income_allocations = [{ id: 'a1', wallet_id: 'w1', transaction_id: 't0', plan_id: 'p1', plan_name: 'Normal Salary', created_by: ME, created_at: 'y', income_allocation_lines: [line], income: { id: 't0', amount_minor: 100000, date: '2026-10-01', paid_by_user_id: ME } }]
+    const doc = await loadExport(fakeClient(base({ income_plans, income_allocations })).client, ME)
+    expect(doc.counts).toMatchObject({ income_plans: 1, income_allocations: 1 })
+    expect(doc.wallets[0]!.income_plans[0]).toMatchObject({ id: 'p1', name: 'Normal Salary', lines: [{ position: 0, other_label: 'Savings', pct_bp: 2000 }] })
+    expect(doc.wallets[0]!.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't0', plan_id: 'p1', lines: [{ other_label: 'Savings' }] })
+  })
   it('includes a fund schedule, the occurrence dates of its entries and its skipped occurrences', async () => {
     const reserved_funds = [{ id: 'f1', wallet_id: 'w1', account_id: 'a1', name: 'Christmas', target_amount_minor: null, target_date: null, wishlist_item_id: null, event_id: null, note: null, created_by: ME, created_at: 'x', schedule_amount_minor: 50000, schedule_frequency: 'weekly', schedule_interval: 2, schedule_start_date: '2026-11-01', schedule_end_date: '2027-01-01' }]
     const reserved_fund_entries = [{ id: 'e1', fund_id: 'f1', wallet_id: 'w1', kind: 'reserve', amount_minor: 5000, entry_date: '2026-11-01', note: null, created_by: ME, created_at: 'y', occurrence_date: '2026-11-01' }]
