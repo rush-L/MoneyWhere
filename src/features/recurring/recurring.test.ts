@@ -91,6 +91,12 @@ describe('confirm', () => {
     expect(form).toMatchObject({ ok: true, value: { amount_minor: 25050, date: '2026-11-01', category_id: 'c1' } })
     expect(form.ok && withLink(form.value, { ruleId: p.ruleId, date: p.date })).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-11-01' })
   })
+  it('carries the rule\'s split template; a rule from an older snapshot (no key) carries undefined, a rule without one null', () => {
+    const t = { method: 'equal' as const, shares: [{ user_id: 'me', amount_minor: 25050 }] }
+    expect(confirmPrefill(rule({ amount_minor: 25050, split_template: t }), '2026-11-01').splitTemplate).toEqual(t)
+    expect(confirmPrefill(rule({ split_template: null }), '2026-11-01').splitTemplate).toBeNull()
+    expect(confirmPrefill(rule(), '2026-11-01').splitTemplate).toBeUndefined()
+  })
   it('a transfer pre-fills both accounts and no category', () => {
     const p = confirmPrefill(rule({ type: 'transfer', category_id: null, destination_account_id: 'a2', paid_by_user_id: null }), '2026-11-01')
     expect(p).toMatchObject({ type: 'transfer', accountId: 'a1', destinationAccountId: 'a2', categoryId: '', rulePayer: null })

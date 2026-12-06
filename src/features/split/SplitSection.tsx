@@ -1,6 +1,6 @@
 import { formatBp, formatPeso, type Minor, type Participant, type SplitData } from '../../domain/finance'
 import { partyLabeler } from './split'
-import { buildSplit, exactNeedsReentry, shareMap, type BuiltSplit, type SplitChoice, type SplitFormState } from './splitForm'
+import { buildSplit, exactNeedsReentry, shareMap, stillToAssign, type BuiltSplit, type SplitChoice, type SplitFormState } from './splitForm'
 
 export const SPLIT_NEEDS_MEMBERS = "The member list isn't saved on this device yet, so a new expense can only be Not split. Connect to the internet to split it."
 export const LEFTOVER_RULE = 'Leftover centavos go to the payer when they take part, otherwise to the first person by name.'
@@ -40,6 +40,7 @@ export function SplitSection({ state, onChange, amount, payerId, people, labels,
   const toggle = (id: string, on: boolean) => onChange({ ...state, included: on ? [...state.included, id] : state.included.filter((x) => x !== id) })
   const showPeople = (state.choice === 'equal' || state.choice === 'exact' || state.choice === 'percentage') && usable
   const reentry = exactNeedsReentry(state, amount)
+  const missing = stillToAssign(state, amount, people ?? [])
 
   return (
     <fieldset className="split-box" disabled={disabled}>
@@ -93,6 +94,7 @@ export function SplitSection({ state, onChange, amount, payerId, people, labels,
       {showPeople && <small className="field-hint">{LEFTOVER_RULE}</small>}
       {reentry && <small role="status" className="field-hint">The amount changed. Enter each person&apos;s share again.</small>}
       {showPeople && !built.ok && amount !== null && amount > 0 && !reentry && <small role="status" className="field-hint">{built.error}</small>}
+      {showPeople && !built.ok && missing && <small role="status" className="field-hint"><b>{missing}</b></small>}
     </fieldset>
   )
 }

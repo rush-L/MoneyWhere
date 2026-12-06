@@ -490,10 +490,21 @@ Interval                  every 1 to 12 weeks, months or years
 Start date                the first occurrence
 End date                  optional, on or after the start date; the last possible occurrence
 Paused                    a paused rule produces no due occurrences
+Split                     expense only; optional; the rule's split template (below)
 created_by                system-set, as for transactions
 ```
 
 Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a current member when it is set or changed (section 9.1).
+
+**Split template** (section 9.6)
+
+- An **expense** rule can carry a split template: a method (*Equal*, *Exact* or *Percentage*) and a **fixed list** of participants, stored exactly like a split of the rule's amount (one share per participant in integer minor units, plus the percentages for Percentage). The same validation as an expense split applies: shares add up to the rule's amount and are never negative, percentages add up to exactly 100%, each participant at most once, and the same leftover rule (leftover centavos to the rule's payer when that payer participates, otherwise to the first participant by display name).
+- A member who joins later is **not** added automatically; they are added only by editing the rule.
+- In a **Split** wallet the rule form has the same *Split* section as the expense form. A **new** expense rule starts as *Split equally* among all current members; it can be changed to *Exact amounts*, *Percentages* or *Not split*. Rules that existed before this feature have no template, and none is added to them.
+- Setting or changing the template requires every participant to be a current member (like the payer). An edit that leaves the template unchanged is allowed even if a participant has since left. Changing the rule's amount recomputes Equal and Percentage shares; for Exact the form asks for new amounts. Changing the rule's payer recomputes where leftover centavos go. Changing the rule's type to income or transfer removes the template.
+- Who may set, change or remove the template is who may edit the rule.
+- In a **Shared Log** wallet the template is **kept but not used**: confirming records an unsplit expense, as in any Shared Log wallet. It applies again if the owner turns Split back on. The rule form shows the kept template and can remove it (*Not split*), as the expense form does for an expense split before the mode was turned off.
+- The Recurring page marks a rule with a template *Split · 3 people*. When a participant is no longer a current member (left, removed or deleted their account) it also shows *Split needs updating*; the rule keeps working, and the fix is to edit the template.
 
 **Schedule**
 
@@ -515,6 +526,7 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 - Confirm opens the add-transaction form pre-filled from the rule, with the occurrence date as the date. The person can change the amount, date, account, category, payer and note before saving. Confirm is also allowed on an upcoming occurrence, for example to pay a bill early.
 - Saving records a **normal transaction** through the offline outbox, so it works offline (section 14). It carries two link fields: `recurring_rule_id` and `occurrence_date`. These are set when the transaction is created and can never be changed. Afterwards the transaction is edited and deleted like any other, with the same permissions (section 6.1).
 - `created_by` is whoever confirms. The payer is the one chosen in the form. It defaults to the rule's payer when that payer is still a member, otherwise to the person confirming.
+- **Split on confirm.** In a Split wallet, confirming an expense rule shows the *Split* section pre-filled from the rule's template, computed for the amount and payer in the form; a rule without a template starts as *Not split*. The person can change the split before saving, and the saved expense is split exactly like one entered by hand. A participant who is no longer a current member is **dropped** with the note *"<name> is no longer a member and was left out of this split."*: *Equal* is recomputed among the rest; for *Exact* and *Percentage* the remaining amounts or percentages are kept and the form shows what is missing (*"₱X still to assign"* / *"Y% still to assign"*), and Save waits until the person fixes it or chooses *Not split*. When no participant is left, the section starts as *Not split* with that note. The template itself is not changed by a confirmation.
 - **At most one transaction per occurrence.** The server enforces it with a unique key on (`recurring_rule_id`, `occurrence_date`). If a second confirmation reaches the server, for example from another member or a second device, it is rejected and never creates a duplicate. That outbox item becomes **BLOCKED** with *"This occurrence was already recorded."* It stays visible until the person dismisses it (section 14).
 - Deleting a confirmed transaction makes its occurrence due again. The person can confirm it again or skip it.
 
@@ -535,7 +547,7 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 **Where it appears**
 
 - **Dashboard:** an *Upcoming & due* card for the selected wallet (which also lists installment payments, section 9.5) lists due occurrences first, with an overdue marker, then upcoming ones. Each shows the rule's note or category, account, amount and date, with *Confirm* and *Skip*. An empty card is hidden; a wallet with no rules shows nothing.
-- **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount and creator (or *Former member*). It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
+- **Recurring page:** reached from the wallet, next to Accounts and Budgets. It lists the wallet's rules with frequency, next occurrence, amount, creator (or *Former member*) and, for a rule with a split template, the split marker. It is used to create, edit, pause, resume and delete rules, and lists skipped occurrences with *Unskip*.
 - Due and upcoming occurrences also appear in the in-app notification centre (section 16). Reminders by push or email stay deferred.
 
 ## 9.4 Wishlist
@@ -710,7 +722,8 @@ In a **Split** wallet (section 5) an expense can be divided between members, the
 **Where a split is set**
 
 - The add and edit **expense form** has a *Split* section in a Split wallet: *Split equally* (default for a new expense: all current members), *Exact amounts*, *Percentages* and *Not split*. The section shows each participant's share as it will be stored, and the leftover rule.
-- Expenses created by other flows (recurring confirm, installment purchase and fee, wishlist purchase, spend from a fund, voice add) are **not split**; any of them can be split afterwards by editing the expense.
+- **Recurring confirm** pre-fills the *Split* section from the rule's split template (section 9.3); a rule without one starts as *Not split*.
+- Expenses created by other flows (installment purchase and fee, wishlist purchase, spend from a fund, voice add) are **not split**; any of them can be split afterwards by editing the expense.
 - Editing an expense keeps its split. Changing the amount recomputes Equal and Percentage shares; for Exact the form asks for new amounts before saving. Changing the payer recomputes where leftover centavos go.
 - An edit that leaves the split unchanged is allowed even if a participant has since left (the same rule as the payer, section 9.1). Setting or changing the split requires every participant to be a current member.
 - In a Shared Log wallet the form has no *Split* section; an existing split is kept on edit unless the user removes it (after the mode was turned off).
@@ -753,7 +766,7 @@ A positive net means the member **is owed**; negative means they **owe**. The ne
 - **Reports:** *Spending by member* has a *Who paid / Whose share* view (section 13.1, report 12). Settlements never appear in Reports.
 - **Notifications:** a *Splits* group tells the user what they owe or are owed, about settlements others recorded with them, and reminds both sides of a balance left open for 30 days (section 16).
 
-**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, pairwise debts without netting, and a split default for other flows.
+**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, pairwise debts without netting, and a split default for flows other than recurring rules.
 
 ---
 
@@ -1346,6 +1359,7 @@ Transactions must not be silently lost.
 **Recurring transactions (section 9.3):**
 
 - *Confirm* works offline. It queues a normal transaction CREATE in the outbox with a new client UUID and the two link fields. The occurrence counts as handled on this device at once, so it cannot be confirmed twice here.
+- A rule's split template is saved in the rules snapshot. Offline, *Confirm* pre-fills the split from it against the member list last saved on this device (Split mode below); a participant missing from that list is dropped as described in section 9.3. Without a saved member list the split starts as *Not split*. A snapshot saved before this change has no templates: confirming then starts as *Not split* with the note *"This rule's split isn't saved on this device yet."*, never silently as if the rule had none. The split travels inside the transaction CREATE, so a participant who left before the item syncs makes it BLOCKED as for any split (Split mode below). Setting or changing a template is a rule change: it needs a connection and is never queued.
 - Creating, editing, pausing and deleting rules, *Skip* and *Unskip* need a connection, like other non-transaction data. They are never queued.
 - The due and upcoming lists are computed on the device from a per-user, per-wallet snapshot of the wallet's rules and skips, saved when they were last loaded, plus server transactions and outbox items. Outbox items in every status count as handling their occurrence, BLOCKED and CONFLICT included, so a rejected confirmation is resolved through its visible sync warning rather than by confirming again. Dismissing that item makes the occurrence due again unless the server has a linked transaction. The snapshot is removed on sign-out, like every other snapshot.
 - Replay is idempotent like any CREATE (same UUID). A replay that hits the (rule, occurrence) unique key from another confirmation becomes **BLOCKED** with *"This occurrence was already recorded."* It is never retried, never dropped and never turned into a different transaction. A replay for a rule that was deleted in the meantime still records the transaction, without a link to a rule. Archived-wallet and payer rejections behave as for any other transaction.
@@ -1538,7 +1552,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Owns a wallet where they are the **only** member | The wallet and its accounts, categories, budgets and transactions are deleted with the account. The confirmation names each affected wallet, and export is offered first. No other user's data is affected. |
 | Member of shared wallets | Membership ends automatically; no prior "leave" step is required. |
 | Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
-| Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. |
+| Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. In a rule's split template the user becomes an anonymous (null) participant, which confirming drops like a former member. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
@@ -1689,6 +1703,7 @@ At minimum test:
 - Skip and Unskip; skip refused when a linked transaction exists; deleting a linked transaction makes the occurrence due again; deleting a rule keeps its transactions
 - RLS: owner and member create rules; member edits/deletes own only; owner manages all including anonymized; any member confirms and skips; non-member, former member and anon denied on rules, skips and linked inserts; archived wallet refuses confirm and skip; account or category used by a rule cannot be deleted
 - Account deletion anonymizes rules; export includes rules and skips
+- Split template: only on an expense rule; participants current members on set or change, an unchanged template with a former participant accepted on edit; shares sum to the rule's amount; a type change removes it; only who may edit the rule may change it; new rule in a Split wallet defaults to Equal among all current members; confirm pre-fills the split for the form's amount and payer, drops a former or anonymized participant (Equal recomputed, Exact and Percentage show what is missing and block Save), starts *Not split* with no template, in a Shared Log wallet, without a saved member list, or from an old snapshot (with its note); the template is kept in Shared Log and unchanged by a confirmation; offline confirm with a split replays with the expense and becomes BLOCKED when a participant left; account deletion anonymizes the user in templates; export includes the template
 
 ### Archived categories and colours
 
@@ -1893,7 +1908,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, pairwise debts, a split default for recurring and other flows | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6), with *Whose share* in Reports and split notifications and reminders (sections 13.1, 16) |
+| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, pairwise debts, a split default for installments, wishlist, fund spending and voice add | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6), with *Whose share* in Reports, split notifications and reminders (sections 13.1, 16), and split templates on recurring rules (section 9.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |

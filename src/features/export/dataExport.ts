@@ -141,6 +141,16 @@ export function buildExport(input: ExportInput) {
           created_by_label: by.label,
           paid_by_user_id: paid.id,
           paid_by_label: paid.label,
+          // The split template (spec 9.3), field by field; null = none (also a rule saved before templates). A participant who is not a current member is null + "Former member".
+          split_template: r.split_template
+            ? {
+                method: r.split_template.method,
+                shares: r.split_template.shares.map((sh) => {
+                  const who = person(sh.user_id, names)
+                  return { user_id: who.id, label: who.label, amount_minor: sh.amount_minor, percentage_bp: sh.percentage_bp ?? null }
+                }),
+              }
+            : null,
         }
       }),
       recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
