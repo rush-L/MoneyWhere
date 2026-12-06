@@ -90,19 +90,35 @@ describe('loadExport', () => {
     expect(doc.wallets[0]!.reserved_funds[0]).toMatchObject({ id: 'f1', name: 'Christmas', created_by: ME, entries: [{ id: 'e1', kind: 'reserve', amount_minor: 5000 }] })
     expect(doc.wallets[0]!.transactions[0]!.reserved_fund_id).toBe('f1')
   })
-  it('includes the wallet events with their category limits', async () => {
+  it('includes the wallet events with their category limits, an event without follow-ups reading as all / no repeat / no adjustments', async () => {
     const events = [{ id: 'e1', wallet_id: 'w1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000 }]
     const event_category_limits = [{ event_id: 'e1', wallet_id: 'w1', category_id: 'c1', limit_minor: 40000 }]
     const doc = await loadExport(fakeClient(base({ events, event_category_limits })).client, ME)
     expect(doc.counts.events).toBe(1)
-    expect(doc.wallets[0]!.events).toEqual([{ id: 'e1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, currency: 'PHP', category_limits: [{ category_id: 'c1', limit_minor: 40000 }] }])
+    expect(doc.wallets[0]!.events).toEqual([{
+      id: 'e1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, currency: 'PHP', category_limits: [{ category_id: 'c1', limit_minor: 40000 }],
+      cover: { account_ids: [], category_ids: [] }, repeat: null, previous_event_id: null, adjustments: [],
+    }])
+    expect(doc.wallets[0]!.event_adjusters).toEqual([])
+    expect(doc.schema_version).toBe(1)
   })
-  it('includes the wallet events with their category limits', async () => {
-    const events = [{ id: 'e1', wallet_id: 'w1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000 }]
-    const event_category_limits = [{ event_id: 'e1', wallet_id: 'w1', category_id: 'c1', limit_minor: 40000 }]
-    const doc = await loadExport(fakeClient(base({ events, event_category_limits })).client, ME)
-    expect(doc.counts.events).toBe(1)
-    expect(doc.wallets[0]!.events).toEqual([{ id: 'e1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, currency: 'PHP', category_limits: [{ category_id: 'c1', limit_minor: 40000 }] }])
+  it('includes the cover, repeat, previous event and adjustments (transaction id and kind) of each event, and the members allowed to adjust', async () => {
+    const events = [
+      { id: 'e1', wallet_id: 'w1', name: 'Trip', start_date: '2025-10-10', end_date: '2025-10-12', limit_minor: 90000, repeat_kind: 'yearly', repeat_months: null, previous_event_id: null },
+      { id: 'e2', wallet_id: 'w1', name: 'Trip', start_date: '2026-10-10', end_date: '2026-10-12', limit_minor: 90000, repeat_kind: 'months', repeat_months: 3, previous_event_id: 'e1' },
+    ]
+    const event_cover_accounts = [{ event_id: 'e2', account_id: 'a1' }]
+    const event_cover_categories = [{ event_id: 'e2', category_id: 'c1' }]
+    const event_adjustments = [{ event_id: 'e2', transaction_id: 't9', kind: 'added' }, { event_id: 'e2', transaction_id: 't1', kind: 'excluded' }]
+    const doc = await loadExport(fakeClient(base({ events, event_cover_accounts, event_cover_categories, event_adjustments, event_adjusters: [{ user_id: ME }, { user_id: 'gone' }] })).client, ME)
+    const [e1, e2] = doc.wallets[0]!.events
+    expect(e1).toMatchObject({ repeat: { kind: 'yearly', months: null }, previous_event_id: null })
+    expect(e2).toMatchObject({
+      cover: { account_ids: ['a1'], category_ids: ['c1'] }, repeat: { kind: 'months', months: 3 }, previous_event_id: 'e1',
+      adjustments: [{ transaction_id: 't1', kind: 'excluded' }, { transaction_id: 't9', kind: 'added' }],
+    })
+    expect(Object.keys(e2!.adjustments[0]!)).toEqual(['transaction_id', 'kind']) // no creator, no timestamp
+    expect(doc.wallets[0]!.event_adjusters).toEqual([{ user_id: ME, display_name: 'Me' }]) // only a current member is exported
   })
   it('includes the wallet recurring rules, their skips and the transaction link fields', async () => {
     const rule = { id: 'r1', wallet_id: 'w1', type: 'expense', amount_minor: 150000, account_id: 'a1', destination_account_id: null, category_id: 'c1', paid_by_user_id: null, note: 'Rent', frequency: 'monthly', interval_count: 1, start_date: '2026-10-01', end_date: null, paused_at: null, created_by: ME }

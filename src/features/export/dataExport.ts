@@ -8,7 +8,7 @@ import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
 import type { InstallmentPlan } from '../installments/installments'
 import { kindOf, type Category } from '../categories/category'
-import type { WalletEvent } from '../events/events'
+import type { EventAdjustment, WalletEvent } from '../events/events'
 import type { Profile } from '../profile/profile'
 import type { RecurringRule, RecurringSkip } from '../recurring/recurring'
 import { fundSchedule, type FundEntry, type FundSkip, type ReservedFund } from '../reserved/reserved'
@@ -29,8 +29,11 @@ export interface WalletExportInput {
   accounts: readonly Account[]
   categories: readonly Category[]
   budgets: readonly Budget[]
-  /** The wallet's events with their category limits (spec 12.2). */
+  /** The wallet's events with their category limits, cover, repeat and previous event (spec 12.2). */
   events: readonly WalletEvent[]
+  /** The wallet's event adjustments and the members allowed to adjust (spec 12.2). Optional so callers without them still build a file. */
+  eventAdjustments?: readonly EventAdjustment[]
+  eventAdjusters?: readonly string[]
   transactions: readonly TransactionRow[]
   recurringRules: readonly RecurringRule[]
   recurringSkips: readonly RecurringSkip[]
@@ -90,7 +93,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [] }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -175,7 +178,14 @@ export function buildExport(input: ExportInput) {
         limit_minor: e.limitMinor,
         currency: wallet.currency,
         category_limits: e.categoryLimits.map((l) => ({ category_id: l.categoryId, limit_minor: l.limitMinor })),
+        // Follow-ups (spec 12.2), additive: [] = every account / category; repeat null = none. Adjustments carry no user reference.
+        cover: { account_ids: [...e.coverAccountIds], category_ids: [...e.coverCategoryIds] },
+        repeat: e.repeat ? (e.repeat.kind === 'yearly' ? { kind: 'yearly' as const, months: null } : { kind: 'months' as const, months: e.repeat.months }) : null,
+        previous_event_id: e.previousEventId,
+        adjustments: eventAdjustments.filter((a) => a.eventId === e.id).map((a) => ({ transaction_id: a.transactionId, kind: a.kind })).sort((a, b) => a.transaction_id.localeCompare(b.transaction_id)),
       })),
+      // Members the owner allowed to adjust event expenses: current members only (the permission ends with the membership).
+      event_adjusters: eventAdjusters.filter((id) => names.has(id)).map((id) => ({ user_id: id, display_name: names.get(id) ?? null })),
       // Reserved funds (spec 12.3) with their reserve / release entries, field by field. Additive: schema_version stays 1.
       // `schedule` is the optional reserve schedule (null = none); an entry's occurrence_date links it to a scheduled occurrence; `skipped_occurrences` are the skipped dates.
       reserved_funds: reservedFunds.map((f) => {

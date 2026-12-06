@@ -5,9 +5,9 @@ import { eventRows, type EventSnapshot } from './eventData'
 import { eventProgress, eventSummary, type WalletEvent } from './events'
 
 const cats = [{ id: 'food', parentId: null }, { id: 'groceries', parentId: 'food' }]
-const e: WalletEvent = { id: 'e1', walletId: 'w1', name: 'Trip', startDate: '2026-12-10', endDate: '2026-12-14', limitMinor: 100000, categoryLimits: [{ categoryId: 'food', limitMinor: 50000 }] }
-const server = { id: 's1', type: 'expense' as const, amount_minor: 10000, category_id: 'groceries', date: '2026-12-11', paid_by_user_id: 'B' }
-const snap = (spend = [server]): EventSnapshot => ({ events: [e], categories: [], spend, labels: null })
+const e: WalletEvent = { id: 'e1', walletId: 'w1', name: 'Trip', startDate: '2026-12-10', endDate: '2026-12-14', limitMinor: 100000, categoryLimits: [{ categoryId: 'food', limitMinor: 50000 }], coverAccountIds: [], coverCategoryIds: [], repeat: null, previousEventId: null }
+const server = { id: 's1', type: 'expense' as const, amount_minor: 10000, category_id: 'groceries', date: '2026-12-11', paid_by_user_id: 'B', account_id: 'a' }
+const snap = (spend = [server]): EventSnapshot => ({ events: [e], categories: [], accounts: [], spend, labels: null, adjustments: [], adjusters: [], comparable: true })
 const item = (id: string, payload = expense(), status: OutboxItem['status'] = 'PENDING', op: 'CREATE' | 'UPDATE' | 'DELETE' = 'CREATE', wallet_id = 'w1'): OutboxItem =>
   ({ seq: 1, id, user_id: 'A', wallet_id, created_at: '', status, attempt_count: 0, last_error: null, payload, op, expected_version: null, mutation_id: null, base: null })
 const spent = (rows: ReturnType<typeof eventRows>) => eventProgress(e, rows, cats).total.spent

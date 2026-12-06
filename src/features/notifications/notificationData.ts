@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { currentMonth } from '../budgets/budget'
 import { createDashboardServiceFor } from '../dashboard/dashboardService'
 import { readThrough, walletsKey, type Cache } from '../offline/db/cache'
+import { loadEventData } from '../events/eventData'
 import { loadDashboard } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { loadRecurringData } from '../recurring/recurringData'
@@ -30,12 +31,13 @@ export async function loadBaseline(cache: Cache | null, client: SupabaseClient, 
   const dashboards = createDashboardServiceFor(client)
   const [perWallet, wishlist] = await Promise.all([
     Promise.all(activeWallets(wallets).map(async (wallet): Promise<WalletBaseline> => {
-      const [inputs, recurring, funds] = await Promise.allSettled([
+      const [inputs, recurring, funds, events] = await Promise.allSettled([
         loadDashboard(cache, dashboards, userId, wallet.id, month, outbox),
         loadRecurringData(cache, client, userId, wallet.id),
         loadFundsBaseline(cache, client, userId, wallet.id), // same snapshot key the Dashboard, Reserved view and Accounts page use
+        loadEventData(cache, client, userId, wallet.id), // same snapshot key the Events view, an event's page and the Dashboard card use
       ])
-      return { wallet, inputs: inputs.status === 'fulfilled' ? inputs.value.data : null, recurring: recurring.status === 'fulfilled' ? recurring.value.data : null, funds: funds.status === 'fulfilled' ? funds.value.data : null }
+      return { wallet, inputs: inputs.status === 'fulfilled' ? inputs.value.data : null, recurring: recurring.status === 'fulfilled' ? recurring.value.data : null, funds: funds.status === 'fulfilled' ? funds.value.data : null, events: events.status === 'fulfilled' ? events.value.data : null }
     })),
     loadWishlistData(cache, client, userId, outbox).then((r) => r.data, () => null),
   ])

@@ -1,56 +1,52 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createCategoryService } from '../categories/categoryService'
-import type { Category } from '../categories/category'
 import { readThrough, type Cache, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
-import type { OutboxItem } from '../offline/outbox/outbox'
-import { localSpend } from '../offline/outbox/projection'
 import { memberLabels } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { supabase } from '../../lib/supabase'
+import { addDays } from '../../domain/finance'
 import { createEventService, type EventTxRow } from './eventService'
-import type { EventTx, WalletEvent } from './events'
+import { normalizeEventSnapshot, type EventSnapshot } from './eventSnapshot'
 
-/**
- * What the Events view, an event's summary and the Dashboard card read: the wallet's events, its categories, the expense and
- * income rows spanning the events (server baseline) and the member names for the payer list (null = could not be loaded).
- * Saved per user and wallet for offline reading (spec 14). Pending outbox items are NOT in it: see eventRows.
- */
-export interface EventSnapshot {
-  events: WalletEvent[]
-  categories: Category[]
-  spend: EventTxRow[]
-  /** [userId, label] pairs of the wallet's current members; null when the member list could not be loaded. */
-  labels: [string, string][] | null
-}
+export { eventLinks, eventRows, mayAdjust, normalizeEventSnapshot, pendingTransactionIds, type EventAccount, type EventSnapshot } from './eventSnapshot'
 
 export const eventsKey = (userId: string, walletId: string) => `${userId}:events:${walletId}`
 
-/**
- * Network first, else this user's snapshot. All-or-nothing, except the member names (they only label the payers), so a
- * failure there leaves the labels unknown ("Another member") instead of failing the page.
- * ponytail: one read of every row between the first start and the last end; move to a SQL aggregate if events get long.
- */
-export function loadEventData(cache: Cache | null, client: SupabaseClient, userId: string, walletId: string, onSettled?: (r: ReadResult<EventSnapshot>) => void) {
-  return readThrough<EventSnapshot>(cache, eventsKey(userId, walletId), async () => {
-    const svc = createEventService(client)
-    const [events, categories, labels] = await Promise.all([
-      svc.list(walletId),
-      createCategoryService(client).list(walletId),
-      createMembershipService(client).listMembers(walletId).then((m): [string, string][] => [...memberLabels(m, userId)], () => null),
-    ])
-    const spend = events.length ? await svc.spending(walletId, events.reduce((a, e) => (e.startDate < a ? e.startDate : a), events[0]!.startDate), events.reduce((a, e) => (e.endDate > a ? e.endDate : a), events[0]!.endDate)) : []
-    return { events, categories, spend, labels }
-  }, onSettled)
-}
+/** Days of rows read before the earliest start: the comparison with normal spending looks 90 days back (spec 12.2). */
+export const BASELINE_LOOKBACK_DAYS = 90
 
 /**
- * The server rows plus this device's pending outbox items, through the SAME projection Budgets use (BLOCKED and CONFLICT never
- * count, a synced row counts once). Pending rows are full transaction rows, so they carry the payer too.
+ * Network first, else this user's snapshot (an old one is completed by normalizeEventSnapshot). All-or-nothing, except the member
+ * names (they only label the payers), so a failure there leaves the labels unknown ("Another member") instead of failing the page.
+ * Reads the rows from 90 days before the first start to the last end, plus the expenses added to an event from outside that span.
+ * ponytail: one read of every row in that span; move to a SQL aggregate if events get long.
  */
-export const eventRows = (s: EventSnapshot, items: readonly OutboxItem[], walletId: string): EventTx[] =>
-  localSpend(s.spend, [], items, walletId) as EventTx[]
+export function loadEventData(cache: Cache | null, client: SupabaseClient, userId: string, walletId: string, onSettled?: (r: ReadResult<EventSnapshot>) => void) {
+  const norm = (r: ReadResult<EventSnapshot>): ReadResult<EventSnapshot> => ({ ...r, data: normalizeEventSnapshot(r.data) })
+  return readThrough<EventSnapshot>(cache, eventsKey(userId, walletId), async () => {
+    const svc = createEventService(client)
+    const [events, categories, accounts, adjustments, adjusters, labels] = await Promise.all([
+      svc.list(walletId),
+      createCategoryService(client).list(walletId),
+      svc.accounts(walletId),
+      svc.adjustments(walletId),
+      svc.adjusters(walletId),
+      createMembershipService(client).listMembers(walletId).then((m): [string, string][] => [...memberLabels(m, userId)], () => null),
+    ])
+    let spend: EventTxRow[] = []
+    if (events.length) {
+      const first = events.reduce((a, e) => (e.startDate < a ? e.startDate : a), events[0]!.startDate)
+      const last = events.reduce((a, e) => (e.endDate > a ? e.endDate : a), events[0]!.endDate)
+      spend = await svc.spending(walletId, addDays(first, -BASELINE_LOOKBACK_DAYS), last)
+      const have = new Set(spend.map((r) => r.id))
+      const missing = [...new Set(adjustments.filter((a) => a.kind === 'added' && !have.has(a.transactionId)).map((a) => a.transactionId))]
+      if (missing.length) spend = [...spend, ...(await svc.byIds(walletId, missing))]
+    }
+    return { events, categories, accounts, spend, labels, adjustments, adjusters, comparable: true }
+  }, onSettled ? (r) => onSettled(norm(r)) : undefined).then(norm)
+}
 
 /**
  * Loads one wallet's event data: the saved snapshot first (marked stale) while the server is asked, reloaded after a sync or

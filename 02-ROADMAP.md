@@ -167,7 +167,7 @@ Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset
 
 ## Events / Event Planning
 
-Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2). What follows here remains future work: planning ahead, recurring events, manual association and the reserved-funds side.
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, and event notifications. What follows here remains future work: automatic next events, overlapping events with different covers, and reports across several events.
 
 Treat events as **future financial commitments**, not merely calendar reminders.
 
