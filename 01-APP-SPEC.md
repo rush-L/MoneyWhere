@@ -610,6 +610,7 @@ The status is computed from the stored decision and the linked purchase:
 
 - **Mark bought** opens the add-expense form prefilled with the target amount, the item's category, the funding account (if any) and the item's name as the note, in the item's wallet. If the item has no wallet, the person first assigns one.
 - Saving records a **normal expense** through the outbox (it works offline) with the immutable `wishlist_item_id` link. It counts as spending like any other expense.
+- In a **Split** wallet the form has the *Split* section (section 9.6), starting as *Split equally* among all current members like any new expense. The split changes only member balances: Funded, Left and the Bought status use the full amount.
 - At most one purchase expense per item. The server enforces it with a unique key. A second one, for example from another member or another device, is rejected and its outbox item becomes **BLOCKED** with *"This item was already bought."*, like a duplicate recurring confirmation (section 9.3).
 - Deleting the purchase expense makes the item Planned again (or Cancelled, if that was the decision).
 
@@ -673,11 +674,18 @@ Account, principal, fee, number of payments and first payment date are **fixed**
 
 **Creating a plan**
 
-1. **Pay in installments** in the add-expense form, when the account is a Credit Card: the form adds the fee, the fee's category (default: the purchase's category), the number of payments, the first payment date and Pay from, and shows the payment amounts before saving. Saving records the purchase expense, the fee expense (if any) and the plan **in one server call**: all or nothing.
+1. **Pay in installments** in the add-expense form, when the account is a Credit Card: the form adds the fee, the fee's category (default: the purchase's category), the number of payments, the first payment date and Pay from, and shows the payment amounts before saving. Saving records the purchase expense, the fee expense (if any) and the plan **in one server call**: all or nothing. In a **Split** wallet the form also has the *Split* section for the purchase (section 9.6, starting as *Split equally* among all current members), and the fee follows it (*Split of the fee* below); the purchase, the fee, their splits and the plan are written together or not at all.
 2. **Pay in installments** on an existing expense on a Credit Card (from the transaction list): the principal is that expense's amount and the purchase date is its date. Saving records the fee expense (if any) and the plan in one server call. An expense can belong to at most one plan (unique key), and it must be a synced, non-pending transaction of the same wallet.
 3. **New loan schedule** from the Recurring page for a Loan account.
 
 All three need a connection and are never queued. They are refused while the wallet is archived, because they record transactions (section 5). The plan id and the transaction ids are generated on the device, so a retried call after a lost response finds the plan already created and never creates a second one.
+
+**Split of the fee** (path 1, Split wallet)
+
+- The fee expense uses the **purchase's participants**. *Split equally* and *Percentages* carry over as they are (the same percentages); *Exact amounts* becomes *Split equally* among the same participants, because exact peso amounts cannot be scaled to a different total. The fee's shares follow the usual rounding and leftover rule (section 9.6) for the fee amount and the same payer. A purchase that is *Not split* gives a fee that is not split.
+- The preview under the payment amounts shows the fee's split (*Fee ₱X: split equally among 3*). The fee can be split differently afterwards by editing it.
+- The server validates each split like any split (participants current members, shares add up to the amount and are never negative) and refuses the whole call if either is invalid. A retried call with the same plan id returns the plan untouched, whatever split it carries.
+- Path 2 (existing expense) keeps that expense's split as it is; its fee, if any, is recorded **not split** and can be split by editing it. Loan schedules have no purchase or fee.
 
 **Confirm**
 
@@ -723,7 +731,8 @@ In a **Split** wallet (section 5) an expense can be divided between members, the
 
 - The add and edit **expense form** has a *Split* section in a Split wallet: *Split equally* (default for a new expense: all current members), *Exact amounts*, *Percentages* and *Not split*. The section shows each participant's share as it will be stored, and the leftover rule.
 - **Recurring confirm** pre-fills the *Split* section from the rule's split template (section 9.3); a rule without one starts as *Not split*.
-- Expenses created by other flows (installment purchase and fee, wishlist purchase, spend from a fund, voice add) are **not split**; any of them can be split afterwards by editing the expense.
+- **Other flows** that record a new expense through the add-expense form show the same *Split* section in a Split wallet, starting as *Split equally* among all current members: wishlist *Mark bought* (section 9.4), *Spend from fund* (section 12.3, including a wishlist purchase from a fund), **voice add** (what was heard pre-fills the amount; the split follows the amount in the form) and *Pay in installments* on a new card purchase (section 9.5, where the fee follows the purchase's split). Each can be changed to another method or *Not split* before saving. The links, caps and checks of those flows are unchanged, and each counts the full amount wherever it did before.
+- Still **not split** when created: the fee of an existing expense converted to an installment plan, installment and loan payments (transfers), and wishlist funding and withdrawals (transfers). Any expense among them can be split afterwards by editing it.
 - Editing an expense keeps its split. Changing the amount recomputes Equal and Percentage shares; for Exact the form asks for new amounts before saving. Changing the payer recomputes where leftover centavos go.
 - An edit that leaves the split unchanged is allowed even if a participant has since left (the same rule as the payer, section 9.1). Setting or changing the split requires every participant to be a current member.
 - In a Shared Log wallet the form has no *Split* section; an existing split is kept on edit unless the user removes it (after the mode was turned off).
@@ -782,7 +791,7 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 - **Reports:** *Spending by member* has a *Who paid / Whose share* view (section 13.1, report 12). Settlements never appear in Reports.
 - **Notifications:** a *Splits* group tells the user what they owe or are owed, about settlements others recorded with them, and reminds both sides of a balance left open for 30 days (section 16).
 
-**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, and a split default for flows other than recurring rules.
+**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, and settlements recorded as transfers between accounts.
 
 ---
 
@@ -1078,6 +1087,7 @@ created_by          system-set
 
 - **Spend from fund** opens the add-expense form in the fund's wallet with the fund's account, its linked wishlist item's category (if any), the fund's name as the note and Reserved as the suggested amount. The amount cannot be more than Reserved (UI rule).
 - Saving records a **normal expense** through the outbox (it works offline) with an immutable link to the fund (`reserved_fund_id`, set at creation and never changed). It counts as spending, in Budgets and Events, like any other expense, and lowers the fund's Reserved by its amount.
+- In a **Split** wallet the form has the *Split* section (section 9.6), starting as *Split equally* among all current members like any new expense. The split changes only member balances: Reserved and the cap use the full amount.
 - The server accepts a fund link only on an **expense** whose account is the fund's account. Income and transfers are refused. A fund can have any number of linked expenses.
 - A linked expense is edited and deleted like any other expense, with the same permissions (section 6.1); Reserved follows its amount. Its **type and account cannot change**: the edit form locks them and the server refuses such an edit. A queued edit refused this way becomes **BLOCKED** with *"This expense was spent from a reserved fund, so its account and type can't change."*
 - Deleting a linked expense gives its amount back to the fund.
@@ -1421,6 +1431,7 @@ Conflict handling must be deterministic and tested.
 
 - A split is part of its expense: create and edit send it inside the same outbox item and the same idempotent, versioned transaction mutation, so the expense and its shares are written together or not at all. Replaying the same item never duplicates shares.
 - Offline, the *Split* section offers the wallet's member list as last saved on this device (a per-user, per-wallet snapshot saved whenever the member list loads, removed on sign-out). Without a saved list, a new expense can only be *Not split* until the device is online.
+- Wishlist *Mark bought*, *Spend from fund* and voice add carry their split in the same outbox CREATE as any expense, with the same offline member list and the same BLOCKED rule. *Pay in installments* stays online only; its splits go in the same server call as the plan.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a non-expense makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the expense again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
 - The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
@@ -1843,6 +1854,7 @@ Test:
 - Leave and remove show an open balance and still succeed; account deletion anonymizes shares and settlements; export includes mode, splits and settlements
 - Pairwise: pair amounts from splits paid by either side, minus settlements in both directions; the payer's own share counts in no pair; each member's pairs add up to their net; zero pairs left out; own pairs first, largest first with name ties, others collapsed; former member and deleted account labels, no *Settle up* with a deleted account; *Settle up* shown only to payer, receiver or owner and pre-filled with the pair; pending items count, blocked and conflicted do not; detail lists only that pair's expenses and settlements newest first with note, category or *Split expense*; an old snapshot without notes shows *Split expense*
 - Reports *Whose share*: shares counted per participant, payer not in the split gets nothing, unsplit to the payer, leftover centavos as stored; lines add up to Total Spent every month; former member and deleted account shares on the *Former member* line; pending items with a split count, blocked and conflicted do not; settlements change nothing; CSV follows the toggle; an old snapshot without splits names the wallet and leaves it out
+- Other flows: wishlist *Mark bought*, *Spend from fund* (also from a wishlist fund), voice add and *Pay in installments* start *Split equally* in a Split wallet and save the split with their links; *Not split* and other methods work; none of them shows the section in a Shared Log wallet; funded, reserved, cap and plan figures use the full amount; offline replay of the linked expense with its split, BLOCKED when a participant left; installment fee follows the purchase (Equal and Percentage carried, Exact to Equal, Not split to Not split) with the leftover rule for the fee amount; server: purchase and fee splits validated, an invalid one refuses the whole call and records nothing, a retry with the same ids is idempotent, a converted expense's fee is not split
 - Split notifications: owe and owed with the Balances card's figures, none when settled up; reminder at 29 and 30 days after the open-since date and again at 60, restarted by a settlement, replacing the plain line; creditor reminders one per suggested payment and none for a deleted account; settlement notice for 7 days, not for the user's own, not for settlements between two others, gone when deleted; keys without amounts; archived wallets and wallets without split data left out
 
 ### Income plans
@@ -1926,7 +1938,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, a split default for installments, wishlist, fund spending and voice add | Split mode with equal / exact / percentage splits, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Reports, split notifications and reminders (sections 13.1, 16), and split templates on recurring rules (section 9.3) |
+| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, a split default for the fee of a converted installment expense | Split mode with equal / exact / percentage splits, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Reports, split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add and installment purchases (sections 9.4, 9.5, 12.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
