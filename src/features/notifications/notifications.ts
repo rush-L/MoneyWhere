@@ -15,15 +15,17 @@ import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/re
 import type { RecurringData } from '../recurring/recurringData'
 import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type WishlistSnapshot } from '../wishlist/wishlist'
 import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
+import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapshot'
+import { eventProgress } from '../events/events'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
-export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'activity'
+export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'events' | 'activity'
 /** Groups are shown in this order (spec 16). */
-export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'activity']
-export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', activity: 'Activity' }
+export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'events', 'activity']
+export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', events: 'Events', activity: 'Activity' }
 
-/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved view, the Wishlist tab, or that wallet's Transactions. */
-export type NoticeTarget = 'dashboard' | 'reserved' | 'wishlist' | 'transactions'
+/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved view, an event's page, the Wishlist tab, or that wallet's Transactions. */
+export type NoticeTarget = 'dashboard' | 'reserved' | 'event' | 'wishlist' | 'transactions'
 
 export const WISHLIST_SCOPE = 'wishlist'
 /** Days ahead that count as "soon" for a credit due date, a recurring occurrence and a wishlist target date (spec 16). */
@@ -49,6 +51,8 @@ export interface Notice {
   /** Sort date (YYYY-MM-DD); null when the notification has none. */
   date: string | null
   target: NoticeTarget
+  /** The event a 'event' notification opens. */
+  eventId?: string
 }
 
 /** What loading one active wallet produced. `inputs` / `recurring` null = it could not be loaded (and has no saved snapshot). */
@@ -61,6 +65,11 @@ export interface WalletBaseline {
    * leaves the wallet out like the other data. Absent = no fund data was asked for (treated as no funds).
    */
   funds?: FundsBaseline | null
+  /**
+   * The wallet's events snapshot (spec 12.2). null = could not be loaded (and has no saved snapshot), which leaves the wallet out like the
+   * other data. Absent = no event data was asked for (treated as no events).
+   */
+  events?: EventSnapshot | null
 }
 
 /** Server baselines (network, else the per-user snapshot) before pending outbox items are applied. */
@@ -215,6 +224,39 @@ function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: Funds
   return out
 }
 
+/**
+ * Events (spec 12.2 and 16), from the SAME functions the event page uses: eventRows (pending items included), the links with the
+ * adjustments and eventProgress. An Upcoming event notifies within SOON_DAYS of its start; an Active one when its total is Warning (80%) or
+ * Exceeded and when a category limit is Exceeded (80% of a category limit is not notified). Keys name the event and its state, never an amount.
+ */
+export function eventNotices(snapshot: EventSnapshot, wallet: Wallet, items: readonly OutboxItem[], today: string): Notice[] {
+  if (snapshot.events.length === 0) return []
+  const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, target: 'event' as const }
+  const mine = items.filter((i) => i.wallet_id === wallet.id)
+  const rows = eventRows(snapshot, mine, wallet.id)
+  const links = eventLinks(snapshot, rows)
+  const nameOf = new Map(snapshot.categories.map((c) => [c.id, c.name]))
+  const out: Notice[] = []
+  for (const e of snapshot.events) {
+    const common = { ...base, eventId: e.id }
+    if (today < e.startDate) {
+      const n = daysBetween(today, e.startDate)
+      if (n >= 1 && n <= SOON_DAYS) {
+        out.push({ ...common, key: `${wallet.id}:event:${e.id}:starts-soon`, group: 'events', text: n === 1 ? `${e.name} starts tomorrow` : `${e.name} starts in ${n} days`, urgent: false, date: e.startDate })
+      }
+      continue
+    }
+    if (today > e.endDate) continue
+    const p = eventProgress(e, rows, snapshot.categories, links)
+    if (p.total.status === 'exceeded') out.push({ ...common, key: `${wallet.id}:event:${e.id}:exceeded`, group: 'events', text: `${e.name} is over budget`, urgent: true, date: null })
+    else if (p.total.status === 'warning') out.push({ ...common, key: `${wallet.id}:event:${e.id}:80`, group: 'events', text: `${e.name} reached 80% of its budget`, urgent: false, date: null })
+    for (const l of p.limits) {
+      if (l.status === 'exceeded') out.push({ ...common, key: `${wallet.id}:event:${e.id}:cat:${l.categoryId}:exceeded`, group: 'events', text: `${e.name}: ${nameOf.get(l.categoryId) ?? 'A category'} is over its limit`, urgent: true, date: null })
+    }
+  }
+  return out
+}
+
 /** Urgent first, then by date (none last), then a stable tiebreak (wallet name, key). */
 export function compareNotices(a: Notice, b: Notice): number {
   if (a.urgent !== b.urgent) return a.urgent ? -1 : 1
@@ -237,13 +279,14 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): 
   const scopes: string[] = []
   if (!b.walletsLoaded) return { notices, missing: ['Your wallets'], retain: { all: true, scopes } }
   for (const w of b.wallets) {
-    if (!w.inputs || !w.recurring || w.funds === null) {
+    if (!w.inputs || !w.recurring || w.funds === null || w.events === null) {
       missing.push(w.wallet.name)
       scopes.push(w.wallet.id)
       continue
     }
     notices.push(...walletNotices({ ...w, inputs: w.inputs, recurring: w.recurring }, outbox, b.today))
     if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today))
+    if (w.events) notices.push(...eventNotices(w.events, w.wallet, outbox, b.today))
   }
   if (b.wishlist) notices.push(...wishlistNotices(b.wishlist, new Map(b.wallets.map((w) => [w.wallet.id, w.wallet])), outbox, b.today))
   else {

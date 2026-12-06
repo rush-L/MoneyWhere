@@ -50,12 +50,14 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
     const out: WalletExportInput[] = []
     for (const [i, wallet] of mine.entries()) {
       onProgress({ done: i + 1, total: mine.length + 1, label: `Loading wallet ${i + 1} of ${mine.length}: ${wallet.name}…` })
-      const [m, a, c, b, ev, t, rules, skips, plans, rf, rfe, rfs, sp, se, ip, ia] = await Promise.all([
+      const [m, a, c, b, ev, eva, evu, t, rules, skips, plans, rf, rfe, rfs, sp, se, ip, ia] = await Promise.all([
         members.listMembers(wallet.id),
         accounts.list(wallet.id),
         categories.list(wallet.id),
         budgets.listAll(wallet.id),
         events.list(wallet.id),
+        events.adjustments(wallet.id),
+        events.adjusters(wallet.id),
         transactions.list(wallet.id),
         recurring.list(wallet.id),
         recurring.listSkips(wallet.id),
@@ -68,7 +70,7 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
         incomePlans.plans(wallet.id),
         incomePlans.allocations(wallet.id),
       ])
-      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe, reservedFundSkips: rfs, splits: sp, settlements: se, incomePlans: ip, incomeAllocations: ia })
+      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, eventAdjustments: eva, eventAdjusters: evu, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe, reservedFundSkips: rfs, splits: sp, settlements: se, incomePlans: ip, incomeAllocations: ia })
     }
     onProgress({ done: mine.length + 1, total: mine.length + 1, label: 'Building the file…' })
     return buildExport({ userId, exportedAt: new Date(), profile, wallets: out, privateWishlistItems: allItems.filter((i) => i.wallet_id === null), incomeDeclaration: { netMonthlyIncomeMinor: profile.netMonthlyIncomeMinor, workHoursPerWeek: profile.workHoursPerWeek } })

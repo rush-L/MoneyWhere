@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRecurringService } from '../recurring/recurringService'
+import { createEventService } from '../events/eventService'
 import { categoryFromRow, CATEGORY_COLUMNS, type Category, type CategoryColor, type CategoryKind, type CategoryRow } from './category'
 import { ARCHIVE_BLOCKED_CODE, ARCHIVE_BLOCKED_GENERIC, archiveBlockedByBudget, duplicateMessage, parseArchiveBlock } from './categoryArchive'
 
@@ -68,8 +69,8 @@ export function createCategoryService(client: SupabaseClient) {
     async remove(c: Category): Promise<void> {
       const { data, error } = await client.from('categories').delete().eq('id', c.id).select('id')
       if (error) {
-        // 23503 = foreign_key_violation: a transaction, budget or recurring rule references it (or a subcategory of it). A rule is named (spec 9.3).
-        const named = error.code === '23503' ? await createRecurringService(client).inUseMessage('category', c.id) : null
+        // 23503 = foreign_key_violation: a transaction, budget or recurring rule references it (or a subcategory of it). A rule (spec 9.3) or an event (spec 12.2) is named.
+        const named = error.code === '23503' ? ((await createRecurringService(client).inUseMessage('category', c.id)) ?? (await createEventService(client).inUseMessage('category', c.id))) : null
         const msg = named ?? (error.code === '23503'
           ? 'This category has transaction history, a budget, an event limit or a recurring rule and cannot be deleted.'
           : 'Could not delete the category. Please try again.')

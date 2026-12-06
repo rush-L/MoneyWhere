@@ -16,12 +16,17 @@ import { buildFunds } from '../reserved/reserved'
 import { useFundsBaseline } from '../reserved/reservedData'
 import { FORMER_MEMBER, participantLabel } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
-import { eventRows, useEventData } from './eventData'
+import { AddExpenseDialog } from './AddExpenseDialog'
+import { compareWithNormal, previousFigures } from './eventCompare'
+import { CompareLine, EventComparison } from './EventComparison'
+import { eventLinks, eventRows, mayAdjust, pendingTransactionIds, useEventData } from './eventData'
+import { EventExpenses } from './EventExpenses'
+import { canCreateNext, nextEventPrefill } from './eventRepeat'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
 import { NEEDS_CONNECTION, statusTone, useCanManageEvents } from './EventsView'
-import { canEndNow, daysLeftLabel, eventStatus, eventSummary, localDate, OVER_TOTAL_NOTE, STATUS_LABEL, totalLine } from './events'
+import { canEndNow, coverText, daysLeftLabel, eventExpenses, eventStatus, eventSummary, localDate, OVER_TOTAL_NOTE, repeatLabel, STATUS_LABEL, totalLine, type EventTx } from './events'
 
 const FORMER_LABEL = 'A former member'
 
@@ -33,6 +38,8 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
   const { data: fundsData } = useFundsBaseline(wallet.id, userId) // "Reserved for this event" (spec 12.3); nothing shown while unknown
   const canManage = useCanManageEvents(wallet, stale)
   const [editOpen, setEditOpen] = useState(false)
+  const [nextOpen, setNextOpen] = useState(false) // "Create next": the form prefilled from this event
+  const [addOpen, setAddOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -60,7 +67,21 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
 
   const status = eventStatus(event, now)
   const rows = eventRows(data, items, wallet.id)
-  const s = eventSummary(event, rows, data.categories, now)
+  const links = eventLinks(data, rows)
+  const s = eventSummary(event, rows, data.categories, now, links)
+  const counted = eventExpenses(rows, event, links, data.categories)
+  const rowById = new Map(rows.map((r) => [r.id, r]))
+  const excludedRows = data.adjustments
+    .filter((a) => a.eventId === event.id && a.kind === 'excluded')
+    .map((a) => rowById.get(a.transactionId))
+    .filter((t): t is EventTx => !!t && t.type === 'expense')
+  const pending = pendingTransactionIds(items, wallet.id)
+  const canAdjust = mayAdjust(wallet.role, userId, data) && online && !stale && !!service
+  const comparison = data.comparable
+    ? compareWithNormal({ event, events: data.events, rows, categories: data.categories, links, walletCreated: localDate(new Date(wallet.createdAt)), daysShown: s.byDay.length, spent: s.progress.total.spent, spentByCategory: s.progress.spentByCategory })
+    : null
+  const previous = previousFigures(event, data.events, rows, data.categories, links)
+  const repeat = repeatLabel(event.repeat)
   const total = totalLine(s.progress)
   const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id).funds.find((f) => f.fund.event_id === event.id) : undefined
   const nameOf = new Map(data.categories.map((c) => [c.id, c.name]))
@@ -99,6 +120,8 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
         <Badge tone={statusTone(status)}>{STATUS_LABEL[status]}</Badge>
         <span>{formatDate(event.startDate)} to {formatDate(event.endDate)}{status === 'active' && <> · {daysLeftLabel(event, now)}</>}</span>
       </div>
+      <p className="ev-cover-text">{coverText(event, data.accounts, data.categories)}</p>
+      {repeat && <p className="ev-cover-text">{repeat}</p>}
 
       <div className="card">
         <EventProgressLine title="Event budget" label={`${event.name} budget used`} line={total} />
@@ -111,6 +134,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
           {canManage && canEndNow(event, now) && (
             <Button variant="secondary" disabled={busy} onClick={() => void run(() => service!.endNow(event.id, localDate()).then(reload))}>End now</Button>
           )}
+          {canManage && canCreateNext(event, data.events, now) && <Button onClick={() => { setActionError(null); setNextOpen(true) }}>Create next</Button>}
           {canManage && !confirmDelete && <Button variant="ghost" className="text-danger" disabled={busy} onClick={() => { setActionError(null); setConfirmDelete(true) }}>Delete</Button>}
         </div>
       )}
@@ -143,9 +167,14 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
                   {s.byCategory.map((c) => (
                     <li key={c.categoryId}>
                       {c.line ? (
-                        <EventProgressLine title={<><Swatch color={colorOfId(c.categoryId)} />{nameOf.get(c.categoryId) ?? 'Category'}</>} label={`${nameOf.get(c.categoryId) ?? 'Category'} limit used`} line={c.line} />
+                        <EventProgressLine title={<><Swatch color={colorOfId(c.categoryId)} />{nameOf.get(c.categoryId) ?? 'Category'}</>} label={`${nameOf.get(c.categoryId) ?? 'Category'} limit used`} line={c.line}>
+                          {comparison?.kind === 'ready' && <CompareLine f={comparison.byCategory.get(c.categoryId)} />}
+                        </EventProgressLine>
                       ) : (
-                        <div className="ev-row"><span className="with-swatch"><Swatch color={colorOfId(c.categoryId)} />{nameOf.get(c.categoryId) ?? 'Category'}</span><Money minor={c.spent} /></div>
+                        <div className="ev-cat">
+                          <div className="ev-row"><span className="with-swatch"><Swatch color={colorOfId(c.categoryId)} />{nameOf.get(c.categoryId) ?? 'Category'}</span><Money minor={c.spent} /></div>
+                          {comparison?.kind === 'ready' && <CompareLine f={comparison.byCategory.get(c.categoryId)} />}
+                        </div>
                       )}
                     </li>
                   ))}
@@ -154,6 +183,8 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
               )}
             </Section>
           </div>
+
+          <EventComparison comparison={comparison} previous={previous} spent={s.progress.total.spent} spentByCategory={s.progress.spentByCategory} categoryName={(id) => nameOf.get(id) ?? 'Category'} />
 
           <div className="card">
             <Section title="By payer">
@@ -196,6 +227,48 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
         </>
       )}
 
+      <EventExpenses
+        event={event}
+        counted={counted}
+        excluded={excludedRows}
+        adjustments={data.adjustments}
+        categories={data.categories}
+        pending={pending}
+        canAdjust={canAdjust}
+        busy={busy}
+        onExclude={(t) => void run(() => service!.excludeExpense(event.id, t.id).then(reload))}
+        onRemove={(t) => void run(() => service!.removeAdjustment(event.id, t.id).then(reload))}
+        onInclude={(t) => void run(() => service!.removeAdjustment(event.id, t.id).then(reload))}
+        onAdd={() => { setActionError(null); setAddOpen(true) }}
+      />
+      {!canAdjust && mayAdjust(wallet.role, userId, data) && <p className="note info">Adding or excluding expenses needs a connection.</p>}
+      {!mayAdjust(wallet.role, userId, data) && wallet.role === 'member' && data.events.length > 0 && <p className="note info">Only the wallet owner, or a member the owner allowed, can add or exclude expenses.</p>}
+      {canAdjust && service && (
+        <AddExpenseDialog
+          open={addOpen}
+          onClose={() => setAddOpen(false)}
+          event={event}
+          events={data.events}
+          adjustments={data.adjustments}
+          categories={data.categories}
+          service={service}
+          walletId={wallet.id}
+          pending={pending}
+          onAdded={reload}
+        />
+      )}
+      {canManage && service && nextOpen && (
+        <EventFormDialog
+          open
+          onClose={() => setNextOpen(false)}
+          editing={null}
+          prefill={nextEventPrefill(event, data.categories)}
+          events={data.events}
+          categories={data.categories}
+          accounts={data.accounts}
+          save={async (v) => { await service.create(wallet.id, v, { eventId: event.id, today: localDate() }); await reload(); onBack() }}
+        />
+      )}
       {canManage && service && (
         <EventFormDialog
           open={editOpen}
@@ -203,6 +276,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
           editing={event}
           events={data.events}
           categories={data.categories}
+          accounts={data.accounts}
           save={async (v) => { await service.update(event.id, v); await reload() }}
         />
       )}

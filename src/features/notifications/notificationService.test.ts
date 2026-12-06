@@ -8,6 +8,7 @@ import { openOfflineDb } from '../offline/db/idb'
 import { dashboardKey } from '../offline/localFinance'
 import { freshStores } from '../offline/testing'
 import { recurringKey } from '../recurring/recurring'
+import { eventsKey } from '../events/eventData'
 import { fundsKey } from '../reserved/reserved'
 import type { Wallet } from '../wallets/wallet'
 import { loadBaseline } from './notificationData'
@@ -180,10 +181,11 @@ describe('loadBaseline: offline and failures', () => {
     await cache.put(dashboardKey('u1', 'w1', month), dash)
     await cache.put(recurringKey('u1', 'w1'), { rules: [], skips: [], links: [], accounts: [], categories: [] })
     await cache.put(fundsKey('u1', 'w1'), { funds: [], entries: [], linked: [] }) // a snapshot saved before scheduled reserving: no skips, no schedule fields
+    await cache.put(eventsKey('u1', 'w1'), { events: [], categories: [], spend: [], labels: null }) // a snapshot saved before the event follow-ups: read as no cover and no adjustments
     const b = await loadBaseline(cache, down, 'u1', [], NOW)
     expect(b.today).toBe('2026-12-05')
     expect(b.walletsLoaded).toBe(true)
-    expect(b.wallets.map((w) => [w.wallet.name, w.inputs !== null && w.recurring !== null && w.funds !== null])).toEqual([['Home', true], ['Family', false]]) // the archived wallet is not covered
+    expect(b.wallets.map((w) => [w.wallet.name, w.inputs !== null && w.recurring !== null && w.funds !== null && w.events !== null])).toEqual([['Home', true], ['Family', false]]) // the archived wallet is not covered
     expect(b.wishlist).toBeNull()
     const c = buildNotifications(b, [])
     expect(c.missing).toEqual(['Family', 'Wishlist'])

@@ -13,6 +13,7 @@ import {
   attemptLeave, INVITE_DAYS, inviteLink, LEAVE_BLOCKED_MESSAGE, loadFailed, loadSucceeded, MEMBERS_INITIAL, memberCountLabel, memberLabels, membersView, refreshWarning, transferConsequences, validAvatarUrl,
   type CreatedInvitation,
 } from './membership'
+import { createEventService } from '../events/eventService'
 import { createMembershipService, MembershipError } from './membershipService'
 import { DeleteWalletSection } from './DeleteWalletSection'
 import { ArchiveWalletSection } from './ArchiveWalletSection'
@@ -31,6 +32,8 @@ const FORBIDDEN = "You don't have access to this wallet's members."
  */
 export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted, onArchiveChanged, onModeChanged }: { wallet: Wallet; userId: string; onLeft: () => void; onTransferred: () => void; onDeleted: () => void; onArchiveChanged: (archived: boolean) => void; onModeChanged?: (mode: WalletMode) => void }) {
   const service = useMemo(() => (supabase ? createMembershipService(supabase) : null), [])
+  const events = useMemo(() => (supabase ? createEventService(supabase) : null), [])
+  const [adjusters, setAdjusters] = useState<string[] | null>(null) // members the owner allowed to adjust event expenses (spec 12.2); null = unknown
   const { online, items } = useOffline()
   const itemsRef = useRef(items) // the latest queue, read when Leave is confirmed
   useEffect(() => {
@@ -67,11 +70,12 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
 
   const load = useCallback(() => {
     if (!service) return Promise.resolve()
+    events?.adjusters(wallet.id).then(setAdjusters, () => setAdjusters(null)) // only labels the switch: a failure never fails the member list
     return Promise.all([service.listMembers(wallet.id), isOwner ? service.listInvitations(wallet.id) : Promise.resolve([])]).then(
       ([m, i]) => setData(loadSucceeded(m, i)),
       (e: unknown) => setData((prev) => loadFailed(prev, { kind: e instanceof MembershipError ? e.kind : 'other', message: e instanceof Error ? e.message : 'Could not load members. Please try again.' })),
     )
-  }, [service, wallet.id, isOwner])
+  }, [service, events, wallet.id, isOwner])
   useEffect(() => {
     if (online) void load() // offline there is nothing to ask: the offline state below says so at once
   }, [load, online])
@@ -153,6 +157,22 @@ export function MembersPanel({ wallet, userId, onLeft, onTransferred, onDeleted,
                       <small>Joined {formatDate(m.joinedAt)}</small>
                     </span>
                   </div>
+                  {m.role === 'member' && adjusters !== null && (isOwner ? (
+                    <label className="check member-adjust">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={adjusters.includes(m.userId)}
+                        disabled={busy || !online}
+                        aria-label={`Can adjust event expenses: ${labels.get(m.userId)}`}
+                        onChange={(e) => act(async () => {
+                          await events!.setAdjuster(wallet.id, m.userId, e.target.checked)
+                          setAdjusters(await events!.adjusters(wallet.id))
+                        })}
+                      />
+                      <span>Can adjust event expenses</span>
+                    </label>
+                  ) : adjusters.includes(m.userId) ? <small className="member-adjust">Can adjust event expenses</small> : null)}
                   {isOwner && m.role === 'member' && (
                     <Button variant="ghost" className="text-danger" disabled={busy} onClick={() => { setNotice(null); setRemoving(m.userId) }} aria-label={`Remove ${labels.get(m.userId)}`}>Remove</Button>
                   )}

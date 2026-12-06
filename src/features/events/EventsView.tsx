@@ -12,7 +12,9 @@ import { eventRows, useEventData } from './eventData'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
-import { daysLeftLabel, eventProgress, eventStatus, groupEvents, STATUS_LABEL, totalLine, type EventStatus, type WalletEvent } from './events'
+import { canCreateNext, nextEventPrefill } from './eventRepeat'
+import { eventLinks } from './eventSnapshot'
+import { coverText, daysLeftLabel, eventProgress, eventStatus, groupEvents, localDate, repeatLabel, STATUS_LABEL, totalLine, type EventStatus, type WalletEvent } from './events'
 
 export const NEEDS_CONNECTION = 'Changing events needs an internet connection.'
 
@@ -30,6 +32,7 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
   const [formOpen, setFormOpen] = useState(false)
+  const [nextFrom, setNextFrom] = useState<WalletEvent | null>(null) // "Create next": the event the form was prefilled from
   const canManage = useCanManageEvents(wallet, stale)
   const now = new Date()
 
@@ -37,9 +40,11 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
   const groups = data ? groupEvents(data.events, now) : null
   const unsynced = syncCounts(items, wallet.id).counted
 
+  const links = data ? eventLinks(data, rows) : undefined
   const card = (e: WalletEvent) => {
     const status = eventStatus(e, now)
-    const p = eventProgress(e, rows, data!.categories)
+    const p = eventProgress(e, rows, data!.categories, links)
+    const repeat = repeatLabel(e.repeat)
     return (
       <li key={e.id} className="card ev-card">
         <EventProgressLine
@@ -51,7 +56,12 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
             <Badge tone={statusTone(status)}>{STATUS_LABEL[status]}</Badge>
             <small>{formatDate(e.startDate)} to {formatDate(e.endDate)}{status === 'active' && <> · {daysLeftLabel(e, now)}</>}</small>
           </div>
-          <Button variant="secondary" onClick={() => onOpen(e.id)} aria-label={`Open ${e.name}`}>Open</Button>
+          <p className="ev-cover-text">{coverText(e, data!.accounts, data!.categories)}</p>
+          {repeat && <p className="ev-cover-text">{repeat}</p>}
+          <div className="actions ev-card-actions">
+            <Button variant="secondary" onClick={() => onOpen(e.id)} aria-label={`Open ${e.name}`}>Open</Button>
+            {canManage && canCreateNext(e, data!.events, now) && <Button onClick={() => setNextFrom(e)} aria-label={`Create next ${e.name}`}>Create next</Button>}
+          </div>
         </EventProgressLine>
       </li>
     )
@@ -97,7 +107,20 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
           editing={null}
           events={data.events}
           categories={data.categories}
+          accounts={data.accounts}
           save={async (v) => { await service.create(wallet.id, v); await reload() }}
+        />
+      )}
+      {canManage && data && service && nextFrom && (
+        <EventFormDialog
+          open
+          onClose={() => setNextFrom(null)}
+          editing={null}
+          prefill={nextEventPrefill(nextFrom, data.categories)}
+          events={data.events}
+          categories={data.categories}
+          accounts={data.accounts}
+          save={async (v) => { await service.create(wallet.id, v, { eventId: nextFrom.id, today: localDate() }); await reload() }}
         />
       )}
     </>

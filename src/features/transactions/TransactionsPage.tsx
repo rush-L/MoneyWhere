@@ -36,6 +36,8 @@ import { recentCategories } from './recentCategories'
 import { useSpeech } from './useSpeech'
 import { parseVoice } from './voiceEntry'
 import { Badge } from '../../ui/Badge'
+import { useEventData } from '../events/eventData'
+import { eventTags, type EventTx } from '../events/events'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
@@ -179,6 +181,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const { members, labels: memberLabelMap, fromSnapshot } = useWalletMembers(wallet.id, userId, syncedTick)
   const labels = fromSnapshot ? null : memberLabelMap
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
+  // Event: Trip (spec 12.2): which event each expense counts toward, from the events snapshot (nothing is written to a transaction).
+  const { data: eventData } = useEventData(wallet.id, userId)
+  const eventTagById = useMemo(
+    () => (eventData && shown && eventData.events.length > 0 ? eventTags(eventData.events, eventData.adjustments, shown as unknown as EventTx[], eventData.categories) : new Map<string, { name: string; added: boolean }>()),
+    [eventData, shown],
+  )
   const splitById = useMemo(() => new Map(projectSplits(txSplits ?? [], txs ?? [], items, wallet.id).expenses.map((x) => [x.id, x])), [txSplits, txs, items, wallet.id])
   const splitsKnown = txSplits !== undefined
   const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
@@ -512,6 +520,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
+                    {eventTagById.get(t.id) && <small className="tx-meta tx-event">Event: {eventTagById.get(t.id)!.name}{eventTagById.get(t.id)!.added ? ' (added)' : ''}</small>}
                     <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>

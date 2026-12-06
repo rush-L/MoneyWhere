@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createInstallmentService } from '../installments/installmentService'
+import { createEventService } from '../events/eventService'
 import { createRecurringService } from '../recurring/recurringService'
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { accountFromSummary, accountUpdatePatch, type Account, type AccountSummaryRow, type NewAccount } from './account'
@@ -45,8 +46,8 @@ export function createAccountService(client: SupabaseClient) {
     async remove(a: Account): Promise<void> {
       const { data, error } = await client.from('accounts').delete().eq('id', a.id).select('id')
       if (error) {
-        // 23503: a recurring rule, an installment plan or a reserved fund still uses it. Name it (spec 9.3, 9.5, 12.3); any other failure keeps the generic message.
-        const named = error.code === '23503' ? ((await createRecurringService(client).inUseMessage('account', a.id)) ?? (await createInstallmentService(client).inUseMessage(a.id)) ?? (await createReservedFundService(client).inUseMessage(a.id))) : null
+        // 23503: a recurring rule, an installment plan or a reserved fund or an event's cover still uses it. Name it (spec 9.3, 9.5, 12.2, 12.3); any other failure keeps the generic message.
+        const named = error.code === '23503' ? ((await createRecurringService(client).inUseMessage('account', a.id)) ?? (await createInstallmentService(client).inUseMessage(a.id)) ?? (await createReservedFundService(client).inUseMessage(a.id)) ?? (await createEventService(client).inUseMessage('account', a.id))) : null
         fail(named ?? 'Could not delete the account. Please try again.', error)
       }
       if (data.length === 0) fail('Could not delete the account. It may have transactions, or you are not the wallet owner.', 'no rows deleted')

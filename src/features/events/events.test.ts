@@ -7,7 +7,7 @@ import {
 const cats = [
   { id: 'food', parentId: null }, { id: 'groc', parentId: 'food' }, { id: 'fun', parentId: null }, { id: 'salary', parentId: null },
 ]
-const ev = (o: Partial<WalletEvent> = {}): WalletEvent => ({ id: 'e1', walletId: 'w', name: 'Trip', startDate: '2026-12-10', endDate: '2026-12-14', limitMinor: 100000, categoryLimits: [], ...o })
+const ev = (o: Partial<WalletEvent> = {}): WalletEvent => ({ id: 'e1', walletId: 'w', name: 'Trip', startDate: '2026-12-10', endDate: '2026-12-14', limitMinor: 100000, categoryLimits: [], coverAccountIds: [], coverCategoryIds: [], repeat: null, previousEventId: null, ...o })
 let n = 0
 const tx = (o: Partial<EventTx> & { date: string; amount_minor: number }): EventTx => ({ id: `t${++n}`, type: 'expense', category_id: 'food', paid_by_user_id: 'u1', ...o })
 const local = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min, 0)
@@ -225,7 +225,7 @@ describe('parseEvent', () => {
   const top = ['food', 'fun']
   it('parses a valid event into integer minor units and trims the name', () => {
     const r = parseEvent({ ...ok, limit: '10000.50', categoryLimits: [{ categoryId: 'food', amount: '250' }, { categoryId: '', amount: '' }] }, top)
-    expect(r).toEqual({ ok: true, value: { name: 'Christmas', start_date: '2026-12-20', end_date: '2026-12-26', limit_minor: 1000050, category_limits: [{ category_id: 'food', limit_minor: 25000 }] } })
+    expect(r).toEqual({ ok: true, value: { name: 'Christmas', start_date: '2026-12-20', end_date: '2026-12-26', limit_minor: 1000050, category_limits: [{ category_id: 'food', limit_minor: 25000 }], cover_accounts: [], cover_categories: [], repeat: null } })
   })
   it('refuses a bad name, dates and budget', () => {
     expect(parseEvent({ ...ok, name: '   ' }, top)).toMatchObject({ ok: false })

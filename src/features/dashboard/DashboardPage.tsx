@@ -50,14 +50,14 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialEventId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [walletId, setWalletId] = useState<string | null>(() => initialWalletId ?? saved())
   const [error, setError] = useState(false)
   const [budgetsOpen, setBudgetsOpen] = useState(false)
-  const [eventOpen, setEventOpen] = useState<string | null>(null)
+  const [eventOpen, setEventOpen] = useState<string | null>(initialEventId && initialWalletId ? initialEventId : null)
   const [reservedOpen, setReservedOpen] = useState(initialReserved && !!initialWalletId)
   const [balancesOpen, setBalancesOpen] = useState<{ initial?: SplitBaseline; confirmed: readonly string[] } | null>(null)
 

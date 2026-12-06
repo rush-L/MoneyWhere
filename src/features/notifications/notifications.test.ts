@@ -389,7 +389,7 @@ describe('reserved funds (spec 12.3 and 16)', () => {
     expect(groups.lastIndexOf('wishlist')).toBeLessThan(groups.indexOf('reserved'))
     const reserved = build(b).notices.filter((x) => x.group === 'reserved')
     expect(reserved.map((x) => x.urgent)).toEqual([true, false]) // the overdue scheduled reserve before "fully reserved"
-    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'activity'])
+    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'activity'])
     expect(GROUP_TITLE.reserved).toBe('Reserved funds')
   })
 })
