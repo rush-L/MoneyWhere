@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Split mode: expense splits, balances and settlements (2026-12-06)
 
-Implements spec sections 5 and 9.6 and the Split rows of 6.1, 6.3, 14, 17.1, 17.2 and 21 (spec commit 43cb3f1). **State: implemented locally on branch `batch/11`, uncommitted; the migration `20261113000000_split_mode.sql` is not yet applied to DEV or production.** No new dependency.
+Implements spec sections 5 and 9.6 and the Split rows of 6.1, 6.3, 14, 17.1, 17.2 and 21 (spec commit 43cb3f1). **State: committed on branch `batch/11`; migration `20261113000000_split_mode.sql` applied to DEV 2026-12-06 (hosted `split_mode.verify.ts` 8/8) and browser-checked on DEV at 320–1440 px; not yet pushed or applied to production.** No new dependency.
 
 - **Migration `20261113000000_split_mode.sql` (forward-only):**
   - `wallets.mode` widened to `shared_log` / `split`; `set_wallet_mode(wallet, mode)` (owner only, `MW002` while archived, nothing but the wallet row changes) is the only way to change it.
