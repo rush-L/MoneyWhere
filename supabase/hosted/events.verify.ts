@@ -40,7 +40,7 @@ async function join(owner: U, w: string, u: U) {
   const r = await u.c.rpc('accept_wallet_invitation', { p_token: (data as { token: string }).token })
   if (r.error) throw r.error
 }
-const ev = (start: string, end: string, over: Partial<ParsedEvent> = {}): ParsedEvent => ({ name: `${tag} trip`, start_date: start, end_date: end, limit_minor: 500_000, category_limits: [], ...over })
+const ev = (start: string, end: string, over: Partial<ParsedEvent> = {}): ParsedEvent => ({ name: `${tag} trip`, start_date: start, end_date: end, limit_minor: 500_000, category_limits: [], cover_accounts: [], cover_categories: [], repeat: null, ...over })
 const failure = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => (e instanceof EventError ? e.message : String(e)))
 
 let A: U, B: U, C: U, D: U
