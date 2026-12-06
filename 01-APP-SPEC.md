@@ -746,6 +746,22 @@ A positive net means the member **is owed**; negative means they **owe**. The ne
 - **Former members** keep their balance and are shown as *Former member* (numbered *Former member 1, 2…* when more than one, section 6.5). A **deleted account's** shares and settlements are anonymized (section 17.2): they are shown together as *Deleted account*, still count in the other members' nets, and appear in no suggestion because nobody can settle with them.
 - **Pending outbox items** count, as Budgets count them (section 14), with the note *Includes changes not yet synced*. BLOCKED and CONFLICT items do not count.
 
+**Between two members (pairwise)**
+
+Next to the netted figures, the Balances view shows what is open **between each two people**, before netting across the wallet:
+
+```text
+pair(X, Y) = (Y's shares of split expenses X paid) − (X's shares of split expenses Y paid)
+           + (settlements X paid Y) − (settlements Y paid X)
+```
+
+A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Everything is in integer minor units, from the same projected splits and settlements as the nets (pending outbox items count, BLOCKED and CONFLICT do not). For every member, the sum of their pairs equals their net. A share where the payer is the participant counts in no pair.
+
+- **Listing.** *Between you and…* lists the user's own open pairs (*You owe Bella ₱X* / *Bella owes you ₱X*), largest first, ties by display name. *Between others* is a collapsed section with the remaining open pairs (*Carl owes Bella ₱X*). Pairs that are zero are left out; a section with none says *Nothing open*. Members can already read every split and settlement (section 6.1), so no new data is shown.
+- **Former members and deleted accounts** appear in pairs with the same labels as in the net list. A pair with *Deleted account* is shown but has no *Settle up*, because nobody can settle with it.
+- **Settle up per pair.** Each open pair has *Settle up*, pre-filled with payer, receiver and the pair amount, for the people who may record that settlement (payer, receiver or owner). It uses the same dialog and rules as other settlements: it needs a connection, it is never queued, and the amount can be changed. The suggested payments stay as they are; settling a pair can leave a different suggested list.
+- **Detail.** Opening a pair lists what makes up its amount, newest first: each split expense between the two (date, its note, else its category, else *Split expense*, and the share that counts for this pair, with the direction) and each settlement between them (date, *paid*, amount). Expenses and settlements involving other people are not listed there.
+
 **Settlements**
 
 - A settlement records *payer → receiver, amount, date, optional note* (amount > 0, note up to 200 characters, payer ≠ receiver, both current or former members of the wallet). It changes only the two nets; no account, balance, budget, event or report changes, because the money changed hands outside the wallet's accounts.
@@ -761,12 +777,12 @@ A positive net means the member **is owed**; negative means they **owe**. The ne
 **Where it is shown**
 
 - **Dashboard:** in a Split wallet, or any wallet with a split or settlement, a *Balances* card shows the user's own position (*You owe ₱X* / *You are owed ₱X* / *All settled up*) and opens the Balances view.
-- **Balances view:** every member's net, the suggested payments with *Settle up*, and the history of settlements (newest first) with delete where allowed.
+- **Balances view:** every member's net, the suggested payments with *Settle up*, what is open between two members (*Between you and…*, *Between others*) with *Settle up* and a detail per pair, and the history of settlements (newest first) with delete where allowed.
 - **Transaction list and details:** a split expense is marked *Split · 3 people*; its details list each participant's share.
 - **Reports:** *Spending by member* has a *Who paid / Whose share* view (section 13.1, report 12). Settlements never appear in Reports.
 - **Notifications:** a *Splits* group tells the user what they owe or are owed, about settlements others recorded with them, and reminds both sides of a balance left open for 30 days (section 16).
 
-**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, pairwise debts without netting, and a split default for flows other than recurring rules.
+**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, and a split default for flows other than recurring rules.
 
 ---
 
@@ -1407,6 +1423,7 @@ Conflict handling must be deterministic and tested.
 - Offline, the *Split* section offers the wallet's member list as last saved on this device (a per-user, per-wallet snapshot saved whenever the member list loads, removed on sign-out). Without a saved list, a new expense can only be *Not split* until the device is online.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a non-expense makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the expense again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
+- The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
 - Mode changes and settlements need a connection and are never queued.
 - Reports' *Whose share* view and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
@@ -1824,6 +1841,7 @@ Test:
 - RLS for splits and settlements: members read; settlement recorded by payer, receiver or owner and deleted by the recorder or owner; another member, non-member, former member, another wallet and anon are denied; settlements allowed while archived
 - Offline: split create and edit replay with the expense; a departed participant makes the item BLOCKED and nothing is dropped
 - Leave and remove show an open balance and still succeed; account deletion anonymizes shares and settlements; export includes mode, splits and settlements
+- Pairwise: pair amounts from splits paid by either side, minus settlements in both directions; the payer's own share counts in no pair; each member's pairs add up to their net; zero pairs left out; own pairs first, largest first with name ties, others collapsed; former member and deleted account labels, no *Settle up* with a deleted account; *Settle up* shown only to payer, receiver or owner and pre-filled with the pair; pending items count, blocked and conflicted do not; detail lists only that pair's expenses and settlements newest first with note, category or *Split expense*; an old snapshot without notes shows *Split expense*
 - Reports *Whose share*: shares counted per participant, payer not in the split gets nothing, unsplit to the payer, leftover centavos as stored; lines add up to Total Spent every month; former member and deleted account shares on the *Former member* line; pending items with a split count, blocked and conflicted do not; settlements change nothing; CSV follows the toggle; an old snapshot without splits names the wallet and leaves it out
 - Split notifications: owe and owed with the Balances card's figures, none when settled up; reminder at 29 and 30 days after the open-since date and again at 60, restarted by a settlement, replacing the plain line; creditor reminders one per suggested payment and none for a deleted account; settlement notice for 7 days, not for the user's own, not for settlements between two others, gone when deleted; keys without amounts; archived wallets and wallets without split data left out
 
@@ -1908,7 +1926,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, pairwise debts, a split default for installments, wishlist, fund spending and voice add | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6), with *Whose share* in Reports, split notifications and reminders (sections 13.1, 16), and split templates on recurring rules (section 9.3) |
+| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, a split default for installments, wishlist, fund spending and voice add | Split mode with equal / exact / percentage splits, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Reports, split notifications and reminders (sections 13.1, 16), and split templates on recurring rules (section 9.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
