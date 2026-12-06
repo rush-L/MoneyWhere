@@ -4,7 +4,7 @@ import { Section } from '../../ui/Section'
 import { formatDate } from '../../ui/formatDate'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import type { Wallet } from '../wallets/wallet'
-import { eventRows, useEventData } from './eventData'
+import { eventLinks, eventRows, useEventData } from './eventData'
 import { EventProgressLine } from './EventProgressLine'
 import { daysLeftLabel, eventProgress, eventStatus, totalLine } from './events'
 
@@ -20,7 +20,8 @@ export function ActiveEventCard({ wallet, userId, onOpen }: { wallet: Wallet; us
   const now = new Date()
   const event = data.events.find((e) => eventStatus(e, now) === 'active')
   if (!event) return null
-  const p = eventProgress(event, eventRows(data, items, wallet.id), data.categories)
+  const rows = eventRows(data, items, wallet.id)
+  const p = eventProgress(event, rows, data.categories, eventLinks(data, rows)) // adjustments and cover count, as on the event page
   return (
     <div className="card ev-active">
       <Section title="Active event">
