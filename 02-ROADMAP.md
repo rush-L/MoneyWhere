@@ -224,6 +224,8 @@ The goal is to allow users to learn from previous events and improve future plan
 
 # Income Planning
 
+Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, and a monthly planned-vs-actual view. Applying a plan moves no money and writes no budget or reserve entry. What follows here remains future work: plans that reserve or budget when applied, income frequency support, wishlist/event/debt destinations, and adaptive suggestions.
+
 ## Income Budgeting Plans
 
 Allow users to turn incoming income into an intentional financial plan.

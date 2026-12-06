@@ -75,6 +75,8 @@ Laptop Purchase = ₱5,000 reserved
 
 Money that can reasonably be spent without violating the user's financial plan: **Available to spend** = Total Balance − Reserved (section 12.3).
 
+An **income plan** (section 12.4) says how an income should be split between categories, funds and other purposes. It is advisory: it changes none of the four figures above.
+
 The UI should make these concepts understandable without requiring accounting knowledge.
 
 ---
@@ -184,6 +186,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
   - data export (17.1)
   - owner management of accounts, categories and budgets, and renaming
   - recording and deleting split settlements (section 9.6); the mode itself cannot be changed while archived
+  - managing income plans and allocations (section 12.4)
   - removing a member, leaving, transferring ownership (the new owner may unarchive) and deleting the wallet
   - unarchiving
 - **No financial effect:** archiving changes no transaction, balance, budget or dashboard figure. Unarchiving restores transaction writes exactly as before.
@@ -1075,7 +1078,80 @@ End date        optional, on or after the start date; the last possible occurren
 
 The notification centre (section 16) has a **Reserved funds** group for the wallet's funds: scheduled reserves due or upcoming, *Fully reserved*, a target date within 7 days or passed while not fully reserved, an overspent fund, and an over-reserved account.
 
-**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds.
+**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and reserving automatically from income (income plans are advisory, section 12.4).
+
+## 12.4 Income plans
+
+An **income plan** says how an income should be used, such as *Normal Salary: Food 25%, Transport ₱3,000, Emergency fund 10%, Investments 10%*. Applying a plan to an income saves an **allocation** for that income, and the Budgets tab compares what was planned with what actually happened that month.
+
+**Income plans are advisory.** Saving or applying a plan **never** writes a transaction, a reserve entry or a budget, and never moves money. Balances, Total Balance, Reserved, Available to spend, Budgets, Events and Reports are unchanged by plans and allocations. A person who wants to act on a plan reserves money (section 12.3), sets a budget (section 12) or records a transfer themselves.
+
+**Plans**
+
+```text
+Wallet        exactly one; never changes
+Name          1 to 60 characters after trimming
+Lines         1 to 20, in the order the user sets
+created_by    system-set
+```
+
+Each **line** has a destination and an amount:
+
+```text
+Destination   one of:
+                Category   a top-level expense category of the wallet
+                Fund       a reserved fund of the wallet (section 12.3)
+                Other      a label, 1 to 40 characters after trimming (for example Investments, Savings)
+Amount        one of:
+                Percentage of the income, 0.01% to 100%, in steps of 0.01% (stored in basis points, 1 to 10000)
+                Fixed amount, greater than zero, integer minor units, in the wallet's currency
+```
+
+- The server validates every field. The category and the fund must belong to the plan's wallet; a subcategory or an income category is refused.
+- A category or a fund appears **at most once** in a plan, and an Other label at most once (ignoring case and surrounding spaces).
+- The percentage lines of a plan add up to **at most 100%**; the server refuses more. Fixed amounts are not limited by the plan, because the plan does not know the income yet; they are checked when the plan is applied.
+- A new line cannot use an archived category; an existing line keeps it and shows *Archived* (section 11.2).
+- **Starters.** *New plan* offers starters that only prefill the form, then save as an ordinary plan the user can change: **50/30/20** (Other lines *Needs* 50%, *Wants* 30%, *Savings* 20%), **Pay yourself first** (Other line *Savings* 20%; the rest stays Unallocated), **Zero-based** (no lines, with the hint *Give every peso a job until Unallocated is ₱0*) and **Blank**. Starter lines can be changed to a category or a fund.
+
+**Applying a plan to an income (allocation)**
+
+- **Plan this income** is offered on an income in the transaction list when it is saved on the server and has no pending outbox item, and the device is online. It opens a preview: pick a plan (or start blank), see each line's amount for this income and the **Unallocated** rest, change, add or remove lines for this income only, then **Apply**.
+- An income has **at most one allocation**, enforced on the server. A second one is refused with *"This income already has a plan."*
+- The allocation **copies** the lines (destination, percentage or fixed amount) and keeps the plan's name for display. Editing or deleting the plan later never changes an allocation; a deleted plan's allocations show *From a deleted plan*.
+- **Line amount:** a fixed line is its amount. A percentage line is `floor(income amount × basis points ÷ 10000)`, computed exactly in integers (no floating point, no overflow at the largest amount). The centavos left by rounding down stay **Unallocated**.
+- **Unallocated** = income amount − the sum of the line amounts.
+- **Apply is refused when the lines add up to more than the income** (the Apply button is disabled with *Over by ₱X*, and the server refuses it with *"The plan adds up to more than this income."*). The same check applies when an allocation is edited.
+- Line amounts are **computed from the income's current amount, never stored**. When the income's amount is edited later, percentage lines follow it. If the lines then add up to more than the income, the allocation shows *Over-allocated by ₱X*; nothing is refused or changed.
+- Deleting the income, or changing its type to expense or transfer, **deletes its allocation** on the server. Editing its date moves the allocation to the new month.
+- An allocation's destination that is later deleted stays as a line marked *Deleted category* or *Deleted fund*. Archiving a category or a fund's account changes nothing.
+
+**Who can do what**
+
+- Every current member of the wallet sees all its plans and allocations.
+- The owner and members create plans and edit any plan of the wallet. Only the plan's creator (while still a member) or the owner deletes a plan; the owner deletes an anonymized creator's plans.
+- The owner and members apply a plan to **any** income of the wallet, whoever received it. Only the allocation's creator (while still a member) or the owner edits or removes it; the owner manages an anonymized creator's allocations.
+- Former members and non-members see nothing. A former member's plans and allocations stay in the wallet and show *Former member*.
+- In an archived wallet plans and allocations can be created, edited and deleted like budgets (section 5); they write no transaction.
+- Plan and allocation writes need a connection and are never queued (section 14).
+
+**Monthly view (planned vs actual)**
+
+For a wallet and a calendar month, the view combines the allocations of every income **dated in that month**:
+
+- **Income** = the month's Monthly Income (section 13), **Planned** = the sum of their allocations' line amounts, **Unallocated** = the sum of their allocations' Unallocated, and a note *N incomes without a plan (₱X)* when some income of the month has no allocation.
+- One row per destination, adding up its line amounts across the month's allocations:
+  - **Category:** *Planned* vs **Spent** = the month's expenses in that category and its subcategories, counted exactly as Budgets count them (section 12, pending outbox items included). It shows *Left ₱X* or *Over by ₱X*, and the month's budget for that category when one exists (*Budget ₱Y*), for reference only.
+  - **Fund:** *Planned* vs **Reserved this month** = the fund's reserve entries minus its release entries dated in the month (it can be negative). It shows *Left to reserve ₱X* while below the planned amount, or *Reserved as planned*.
+  - **Other:** *Planned* only, grouped by label (ignoring case); there is no actual.
+- Rows are ordered Categories, Funds, Other, each by planned amount, highest first. All figures are integer minor units, computed on the device and never stored.
+
+**Where it is shown**
+
+- The Budgets tab gets a fourth view, **Plans** (Monthly, Events, Reserved, Plans). It shows the monthly view for the chosen month (with the same month picker as *Monthly*), the month's allocations (income date, amount, payer, plan name, creator, with *Edit* and *Remove* when allowed), and the wallet's saved plans with *New plan*, *Edit* and *Delete*. Each plan shows its name, lines, the sum of its percentages and of its fixed amounts, and its creator.
+- In the transaction list an income with an allocation is marked **Plan · *name*** (or *Plan* when started blank), with *Edit plan* and *Remove plan* when allowed. An income without one shows *Plan this income* when allowed and online.
+- Nothing is added to the Dashboard or the notification centre in this version.
+
+**Not in this version** (section 25): plans that write reserve entries, budgets or transfers when applied; wishlist items, events and debts as direct destinations (they are reached through a linked reserved fund); plans per income frequency or applied automatically to recurring income; plans across wallets; plan suggestions from the user's own spending; and income plans in Reports.
 
 ---
 
@@ -1268,6 +1344,8 @@ Conflict handling must be deterministic and tested.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
 - Mode changes and settlements need a connection and are never queued.
 
+**Income plans (section 12.4):** creating, editing and deleting plans, and applying, editing and removing allocations, need a connection and are never queued. *Plan this income* is offered only for an income saved on the server with no pending outbox item. The Plans view works from a per-user, per-wallet snapshot of the wallet's plans and allocations, saved with the dashboard snapshot and removed on sign-out like every other snapshot; Spent and Reserved this month include pending outbox items as on the Budgets view. A queued edit that changes an allocated income's amount or date is replayed like any edit and the allocation follows it; one that changes its type deletes the allocation on the server. A snapshot saved before this change has no plans: the view then says *Plans need a connection* for that wallet, never *No plans yet*.
+
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
 ---
@@ -1372,7 +1450,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense splits (method, percentages and shares) and settlements (section 9.6); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense splits (method, percentages and shares) and settlements (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1392,6 +1470,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Split shares and settlements (section 9.6) | **Retained** with the user anonymized (null) as participant, settlement party and `created_by`, so the other members' balances do not change. They show as *Deleted account*. Only the owner can delete an anonymized settlement. |
+| Income plans and allocations (section 12.4) | **Retained** with `created_by` anonymized. Only the owner can manage an anonymized plan or allocation. Those of a wallet deleted with the account go with it. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1652,6 +1731,16 @@ Test:
 - Offline: split create and edit replay with the expense; a departed participant makes the item BLOCKED and nothing is dropped
 - Leave and remove show an open balance and still succeed; account deletion anonymizes shares and settlements; export includes mode, splits and settlements
 
+### Income plans
+
+- Line amounts: percentage rounding down with the leftover centavos Unallocated; 100% exactly; 0.01% of ₱0.01; the largest amount with 100% without overflow or floating point; fixed lines; Unallocated at 0, positive, and *Over-allocated by* after the income is lowered
+- Apply refused when the lines exceed the income (UI and server), allowed at exactly the income; percentages over 100% in a plan refused; duplicate category, fund or Other label refused; subcategory, income category, archived category on a new line, and another wallet's category or fund refused
+- One allocation per income: a second refused; only an income can be allocated; deleting the income or changing its type deletes the allocation; editing its amount re-computes percentage lines; editing its date moves it to the new month; deleting the plan, a category or a fund keeps the allocation and its lines
+- Monthly view: planned per destination across several incomes; Spent matches Budgets including pending outbox expenses and subcategories; fund Reserved this month = reserve − release in the month, negative allowed; Other grouped ignoring case; incomes without a plan counted
+- Plans and allocations never change balances, Reserved, Available to spend, Budgets, Events or Reports
+- RLS: owner and member create and edit plans and apply allocations to any income of the wallet; member deletes own plan and edits or removes own allocation only; owner manages any including anonymized; non-member, former member, another wallet and anon are denied on plans, lines, allocations and allocation lines; archived wallet allows them
+- Account deletion anonymizes plans and allocations; export includes them
+
 ---
 
 # 22. Definition of Done
@@ -1711,7 +1800,7 @@ What am I preparing for?
 Am I going to exceed my plan?
 ```
 
-Today the application answers how much there is, what is reserved and what can safely be spent (balances, reserved funds, Available to spend), and whether a plan is exceeded (budgets, events). Commitments and income planning remain Deferred (section 25).
+Today the application answers how much there is, what is reserved and what can safely be spent (balances, reserved funds, Available to spend), whether a plan is exceeded (budgets, events), and how an income was meant to be used compared with what happened (income plans). Commitments and adaptive income planning remain Deferred (section 25).
 
 The application should guide users toward financial awareness without shaming them or unnecessarily blocking legitimate decisions.
 
@@ -1731,6 +1820,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Event follow-ups: notifications, manual add/remove of transactions, chosen accounts or categories, recurring events, comparison with normal spending | Events with a budget and summary are built (section 12.2) |
 | Offline writes for non-transaction data | Offline writes are transactions only |
+| Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
 | Report follow-ups: forecasting, ownership-percentage shares, shares in other reports | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share, CSV export and live updates are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |
