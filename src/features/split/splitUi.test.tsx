@@ -23,6 +23,8 @@ vi.mock('../wallets/membersSnapshot', () => ({
   useWalletMembers: () => ({ members: members.current, labels: members.current ? new Map(members.current.map((m) => [m.userId, m.userId === 'me' ? 'You' : (m.displayName ?? 'Member')])) : null, fromSnapshot: false, loaded: true }),
 }))
 const service = { baseline: vi.fn(), record: vi.fn(), remove: vi.fn() }
+const catNames: { current: Map<string, string> | null } = { current: null }
+vi.mock('./useCategoryNames', () => ({ useCategoryNames: () => catNames.current }))
 vi.mock('./splitService', async (orig) => ({ ...(await orig<typeof import('./splitService')>()), createSplitService: () => service }))
 
 afterEach(cleanup)
@@ -170,6 +172,7 @@ describe('Balances view', () => {
     offline.online = true
     offline.items = []
     members.current = [member('me', 'Alice', 'owner'), member('b', 'Bella'), member('c', 'Charlie')]
+    catNames.current = null
     service.baseline.mockReset().mockResolvedValue(baseline)
     service.record.mockReset().mockResolvedValue(undefined)
     service.remove.mockReset().mockResolvedValue(undefined)
@@ -184,7 +187,7 @@ describe('Balances view', () => {
     expect(screen.getByText('Charlie').parentElement!.textContent).toMatch(/owes\s*₱15\.00/)
     expect(screen.getByText('Bella').parentElement!.textContent).toMatch(/is owed\s*₱50\.00/)
     expect(screen.getAllByRole('button', { name: 'Settle up' }).length).toBeGreaterThan(0)
-    expect(screen.getByText(/Charlie paid you/)).toBeTruthy()
+    expect(screen.getAllByText(/Charlie paid you/).length).toBeGreaterThan(0)
     expect(screen.getByText(/lunch/)).toBeTruthy()
   })
   it('Settle up opens the dialog prefilled and records through the service', async () => {
@@ -205,7 +208,7 @@ describe('Balances view', () => {
     open(wallet({ role: 'member' }))
     await screen.findByText('Bella')
     expect(screen.queryByRole('button', { name: /Delete the settlement/ })).toBeNull()
-    for (const b of screen.getAllByRole('button', { name: 'Settle up' })) expect(b.closest('li')!.textContent).toMatch(/You pay|pays you/)
+    for (const b of within(screen.getByRole('region', { name: 'Suggested payments' })).getAllByRole('button', { name: 'Settle up' })) expect(b.closest('li')!.textContent).toMatch(/You pay|pays you/)
   })
   it('says All settled up when every net is zero, and the pending note when outbox items count', async () => {
     service.baseline.mockResolvedValue({ expenses: [], settlements: [] })
@@ -248,6 +251,101 @@ describe('Balances view', () => {
     open()
     expect(await screen.findByText('Could not load balances. Please try again.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  })
+})
+
+describe('Balances view: pairwise debts', () => {
+  const baseline: SplitBaseline = {
+    expenses: [
+      { id: 't1', method: 'exact', payer: 'b', date: '2026-11-05', note: 'Groceries', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] },
+      { id: 't2', method: 'exact', payer: 'me', date: '2026-11-02', category_id: 'cat1', shares: [{ user_id: 'c', amount_minor: 2000 }] },
+      { id: 't3', method: 'exact', payer: 'me', date: '2026-11-01', shares: [{ user_id: 'b', amount_minor: 1000 }] },
+      { id: 't4', method: 'exact', payer: 'b', date: '2026-11-06', note: 'Taxi', shares: [{ user_id: 'c', amount_minor: 700 }] },
+      { id: 't5', method: 'exact', payer: 'c', date: '2026-11-07', note: 'Snacks', shares: [{ user_id: 'b', amount_minor: 300 }] },
+    ],
+    settlements: [{ id: 's1', payer_user_id: 'c', receiver_user_id: 'me', amount_minor: 500, date: '2026-11-03', note: null, created_by: 'c', created_at: 'x' }],
+  }
+  beforeEach(() => {
+    offline.online = true
+    offline.items = []
+    members.current = [member('me', 'Alice', 'owner'), member('b', 'Bella'), member('c', 'Charlie')]
+    catNames.current = new Map([['cat1', 'Food']])
+    service.baseline.mockReset().mockResolvedValue(baseline)
+    service.record.mockReset().mockResolvedValue(undefined)
+  })
+  const open = (w = wallet(), b: SplitBaseline = baseline) => {
+    service.baseline.mockResolvedValue(b)
+    return render(<BalancesView wallet={w} userId="me" confirmed={[]} onBack={() => {}} />)
+  }
+  const mineList = () => within(screen.getByRole('region', { name: 'Between you and…' }))
+  const rowOf = (text: string) => screen.getByText(text).closest('li')!
+
+  it('lists your own pairs first, largest first, and the others in a collapsed section', async () => {
+    open()
+    expect(await screen.findByText('You owe Bella ₱40.00')).toBeTruthy()
+    expect(mineList().getAllByRole('listitem', { name: '' }).filter((li) => li.classList.contains('pair-row')).map((li) => li.querySelector('summary')!.textContent)).toEqual(['You owe Bella ₱40.00', 'Charlie owes you ₱15.00'])
+    const others = screen.getByText('Between others').closest('details')!
+    expect(others.open).toBe(false)
+    expect(within(others).getByText('Charlie owes Bella ₱4.00')).toBeTruthy()
+    expect(mineList().queryByText('Charlie owes Bella ₱4.00')).toBeNull()
+  })
+  it('says Nothing open when a section has no pairs', async () => {
+    open(wallet(), { expenses: [], settlements: [] })
+    expect(await screen.findByText('All settled up')).toBeTruthy()
+    expect(screen.getAllByText('Nothing open')).toHaveLength(2)
+  })
+  it('Settle up shows to the owner on every pair, to a member only on their own, and never with a deleted account', async () => {
+    const view = open()
+    await screen.findByText('You owe Bella ₱40.00')
+    for (const t of ['You owe Bella ₱40.00', 'Charlie owes you ₱15.00', 'Charlie owes Bella ₱4.00']) expect(within(rowOf(t)).getByRole('button', { name: 'Settle up' })).toBeTruthy()
+    view.unmount()
+    open(wallet({ role: 'member' }))
+    await screen.findByText('You owe Bella ₱40.00')
+    expect(within(rowOf('You owe Bella ₱40.00')).getByRole('button', { name: 'Settle up' })).toBeTruthy()
+    expect(within(rowOf('Charlie owes you ₱15.00')).getByRole('button', { name: 'Settle up' })).toBeTruthy()
+    expect(within(rowOf('Charlie owes Bella ₱4.00')).queryByRole('button', { name: 'Settle up' })).toBeNull()
+    cleanup()
+    open(wallet(), { expenses: [{ id: 'd1', method: 'exact', payer: 'me', shares: [{ user_id: null, amount_minor: 1000 }] }], settlements: [] })
+    expect(await screen.findByText('Deleted account owes you ₱10.00')).toBeTruthy()
+    expect(within(rowOf('Deleted account owes you ₱10.00')).queryByRole('button', { name: 'Settle up' })).toBeNull()
+  })
+  it('labels a former member in a pair like the net list', async () => {
+    open(wallet(), { expenses: [{ id: 'g1', method: 'exact', payer: 'gone', shares: [{ user_id: 'me', amount_minor: 1200 }] }], settlements: [] })
+    expect(await screen.findByText('You owe Former member ₱12.00')).toBeTruthy()
+  })
+  it('Settle up opens the dialog with the debtor paying the creditor the pair amount, and records it', async () => {
+    open()
+    await screen.findByText('Charlie owes you ₱15.00')
+    await userEvent.click(within(rowOf('Charlie owes you ₱15.00')).getByRole('button', { name: 'Settle up' }))
+    expect((screen.getByLabelText('Who pays') as HTMLSelectElement).value).toBe('c')
+    expect((screen.getByLabelText('Who receives') as HTMLSelectElement).value).toBe('me')
+    expect((screen.getByLabelText('Amount (₱)') as HTMLInputElement).value).toBe('15.00')
+    await userEvent.click(screen.getByRole('button', { name: 'Record settlement' }))
+    expect(service.record).toHaveBeenCalledWith('w1', expect.objectContaining({ payer: 'c', receiver: 'me', amount_minor: 1500 }))
+  })
+  it('Settle up is disabled offline, like the suggested payments', async () => {
+    offline.online = false
+    service.baseline.mockResolvedValue(baseline)
+    render(<BalancesView wallet={wallet()} userId="me" initial={baseline} confirmed={[]} onBack={() => {}} />)
+    await screen.findByText('You owe Bella ₱40.00')
+    expect((within(rowOf('You owe Bella ₱40.00')).getByRole('button', { name: 'Settle up' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+  it('the detail lists only that pair\'s expenses and settlements, newest first, with note, category or Split expense', async () => {
+    open()
+    await screen.findByText('Charlie owes you ₱15.00')
+    const charlie = rowOf('Charlie owes you ₱15.00')
+    const lines = within(charlie).getAllByRole('listitem').map((li) => li.textContent)
+    expect(lines).toEqual(['Charlie paid you ₱5.003 Nov 2026', "2 Nov 2026 · FoodCharlie's share · Charlie owes you ₱20.00"])
+    expect(within(charlie).queryByText(/Taxi|Snacks|Groceries/)).toBeNull()
+    const bella = within(rowOf('You owe Bella ₱40.00')).getAllByRole('listitem').map((li) => li.textContent)
+    expect(bella).toEqual(["5 Nov 2026 · GroceriesYour share · You owe Bella ₱50.00", "1 Nov 2026 · Split expenseBella's share · Bella owes you ₱10.00"])
+  })
+  it('without category names (or an old snapshot without notes) the detail says Split expense', async () => {
+    catNames.current = null
+    const old: SplitBaseline = { expenses: [{ id: 't2', method: 'exact', payer: 'me', shares: [{ user_id: 'c', amount_minor: 2000 }] }], settlements: [] }
+    open(wallet(), old)
+    await screen.findByText('Charlie owes you ₱20.00')
+    expect(within(rowOf('Charlie owes you ₱20.00')).getByText('Split expense')).toBeTruthy()
   })
 })
 

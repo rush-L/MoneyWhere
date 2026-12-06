@@ -13,10 +13,17 @@ function fail(message: string, err: unknown): never {
 const PAGE = 1000 // PostgREST's default row cap; a silent cut-off would corrupt balances
 const LOAD = 'Could not load balances. Please try again.'
 
+interface TxPart {
+  paid_by_user_id: string | null
+  date?: string
+  note?: string | null
+  category_id?: string | null
+}
+
 interface SplitRow {
   transaction_id: string
   method: SplitMethod
-  transactions: { paid_by_user_id: string | null; date?: string } | { paid_by_user_id: string | null; date?: string }[] | null
+  transactions: TxPart | TxPart[] | null
   shares: { user_id: string | null; amount_minor: number; percentage_bp: number | null }[]
 }
 
@@ -38,12 +45,14 @@ export function createSplitService(client: SupabaseClient) {
     /** Every split expense of the wallet (RLS limits rows to current members), with its payer and shares. */
     async expenses(walletId: string): Promise<SplitExpense[]> {
       const rows = await pageAll<SplitRow>((a, b) =>
-        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id, date), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
+        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id, date, note, category_id), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
       return rows.map((r) => ({
         id: r.transaction_id,
         method: r.method,
         payer: payerOf(r.transactions),
         ...(txOf(r.transactions)?.date ? { date: txOf(r.transactions)!.date } : {}), // the expense's date: the split notifications' open-since date (spec 16)
+        ...(txOf(r.transactions)?.note ? { note: txOf(r.transactions)!.note } : {}), // the pairwise detail (spec 9.6)
+        ...(txOf(r.transactions)?.category_id ? { category_id: txOf(r.transactions)!.category_id } : {}),
         shares: r.shares.map((s): SplitShare => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(r.method === 'percentage' ? { percentage_bp: s.percentage_bp } : {}) })),
       }))
     },

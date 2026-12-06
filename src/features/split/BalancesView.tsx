@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { formatPeso, suggestPayments } from '../../domain/finance'
+import { formatPeso, pairBalances, suggestPayments } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -14,12 +14,14 @@ import { staleNote } from '../offline/syncLabels'
 import { createTransactionService } from '../transactions/transactionService'
 import { useWalletMembers } from '../wallets/membersSnapshot'
 import type { Wallet } from '../wallets/wallet'
+import { PairsCard } from './PairsCard'
 import { SettleDialog, type SettlePrefill } from './SettleDialog'
 import { balanceRows, canDeleteSettlement, memberName, NEEDS_CONNECTION, paymentText, partyLabeler, PENDING_NOTE, projectBalances, SETTLE_OFFLINE, type SplitBaseline } from './split'
 import { createSplitService, SplitError } from './splitService'
+import { useCategoryNames } from './useCategoryNames'
 
 /**
- * The Balances view (spec 9.6): every member's net, the suggested payments with Settle up, and the settlement history (newest first).
+ * The Balances view (spec 9.6): every member's net, the suggested payments with Settle up, what is open between each two people, and the settlement history (newest first).
  * Balances are server splits + settlements + live outbox items (the note says so). Offline it shows the saved baseline read-only: settlements
  * are never queued. `initial`: the Dashboard snapshot's baseline, so the view opens at once.
  */
@@ -42,6 +44,7 @@ export function BalancesView({ wallet, userId, initial, confirmed, onBack }: { w
     itemsRef.current = items
   }, [items])
   const isOwner = wallet.role === 'owner'
+  const categoryNames = useCategoryNames(userId, wallet.id)
 
   const load = useCallback(async () => {
     if (!service || !supabase) return
@@ -62,6 +65,7 @@ export function BalancesView({ wallet, userId, initial, confirmed, onBack }: { w
   }, [load, online, syncedTick])
 
   const view = useMemo(() => (baseline ? projectBalances(baseline, serverIds.map((id) => ({ id })), items, wallet.id) : null), [baseline, serverIds, items, wallet.id])
+  const pairs = useMemo(() => (view ? pairBalances(view.expenses, baseline!.settlements) : []), [view, baseline])
   const canWrite = online && !stale
   const act = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -126,6 +130,7 @@ export function BalancesView({ wallet, userId, initial, confirmed, onBack }: { w
           )}
         </Section>
       </div>
+      {members && <PairsCard pairs={pairs} expenses={view.expenses} settlements={baseline.settlements} userId={userId} isOwner={isOwner} canWrite={canWrite} busy={busy} label={label} categoryNames={categoryNames} onSettle={setSettle} />}
       <div className="card">
         <Section title="Settlements">
           {baseline.settlements.length === 0 ? <State kind="empty">No settlements yet.</State> : (

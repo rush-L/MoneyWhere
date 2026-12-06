@@ -85,3 +85,21 @@ describe('writes', () => {
     await expect(createSplitService(fakeClient(() => ({ data: null, error: { code: 'x' } })).client).remove('s1')).rejects.toBeInstanceOf(SplitError)
   })
 })
+describe('pairwise detail columns', () => {
+  it('selects and keeps the note and category of each split expense, omitting them when empty', async () => {
+    const { client, calls } = fakeClient((t) => ({
+      data: t === 'transaction_splits'
+        ? [
+            { transaction_id: 't1', method: 'equal', transactions: { paid_by_user_id: 'a', date: '2026-11-03', note: 'Dinner', category_id: 'c1' }, shares: [] },
+            { transaction_id: 't2', method: 'equal', transactions: [{ paid_by_user_id: 'a', note: null, category_id: null }], shares: [] },
+          ]
+        : [],
+      error: null,
+    }))
+    const rows = await createSplitService(client).expenses('w1')
+    expect(calls).toContainEqual(['select', expect.stringContaining('transactions(paid_by_user_id, date, note, category_id)')])
+    expect(rows[0]).toMatchObject({ note: 'Dinner', category_id: 'c1' })
+    expect(Object.keys(rows[1] ?? {})).not.toContain('note')
+    expect(Object.keys(rows[1] ?? {})).not.toContain('category_id')
+  })
+})

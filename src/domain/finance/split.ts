@@ -23,6 +23,9 @@ export interface SplitExpense extends SplitData {
   payer: string | null
   /** The expense's own date (YYYY-MM-DD): only the split notifications' open-since date reads it. Absent in a snapshot saved before it was kept. */
   date?: string
+  /** The expense's note and category, kept for the pairwise detail (spec 9.6). Absent in a snapshot saved before they were kept. */
+  note?: string | null
+  category_id?: string | null
 }
 
 export interface SettlementAmounts {
@@ -194,3 +197,74 @@ export function positionOf(nets: Nets, userId: string): Position {
 
 /** True when every net is zero: "All settled up". */
 export const allSettled = (nets: Nets): boolean => [...nets.values()].every((n) => n === 0)
+
+// ---------------------------------------------------------------------------------------------------------
+// Pairwise debts (spec 9.6): what is open between each two people, before netting across the wallet
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * One pair, in a deterministic order (`a` sorts before `b`; a null party, the deleted accounts, sorts first).
+ * `amount` > 0: b owes a. < 0: a owes b. pairBalances never returns a zero pair.
+ */
+export interface PairBalance {
+  a: string | null
+  b: string | null
+  amount: Minor
+}
+
+const partyCmp = (x: string | null, y: string | null) => (x === y ? 0 : x === null ? -1 : y === null ? 1 : x < y ? -1 : 1)
+const pairKey = (a: string | null, b: string | null) => `${a ?? ''}|${b ?? ''}`
+
+/**
+ * pair(X, Y) = Y's shares of split expenses X paid - X's shares of split expenses Y paid + settlements X paid Y - settlements Y paid X.
+ * Same inputs and same skips as netBalances (a payer's own share and zero shares count nowhere), so each person's pairs add up to their net.
+ */
+export function pairBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'shares'>[], settlements: readonly SettlementAmounts[]): PairBalance[] {
+  const pairs = new Map<string, PairBalance>()
+  /** y owes x `by` more. */
+  const owe = (x: string | null, y: string | null, by: Minor) => {
+    const flip = partyCmp(x, y) > 0
+    const a = flip ? y : x
+    const b = flip ? x : y
+    const p = pairs.get(pairKey(a, b)) ?? { a, b, amount: 0 }
+    p.amount = assertMinor(p.amount + (flip ? -by : by))
+    pairs.set(pairKey(a, b), p)
+  }
+  for (const e of expenses) {
+    for (const s of e.shares) {
+      if (s.user_id === e.payer || s.amount_minor === 0) continue
+      owe(e.payer, s.user_id, s.amount_minor)
+    }
+  }
+  for (const s of settlements) {
+    if (s.payer_user_id === s.receiver_user_id) continue
+    owe(s.payer_user_id, s.receiver_user_id, s.amount_minor)
+  }
+  return [...pairs.values()].filter((p) => p.amount !== 0).sort((p, q) => partyCmp(p.a, q.a) || partyCmp(p.b, q.b))
+}
+
+/** One line of a pair's detail. `creditor` is owed `amount`, `debtor` owes it. */
+export type PairDetailItem =
+  | { kind: 'expense'; id: string; date: string | null; note: string | null; category_id: string | null; creditor: string | null; debtor: string | null; amount: Minor }
+  | { kind: 'settlement'; id: string; date: string | null; payer: string | null; receiver: string | null; amount: Minor }
+
+/**
+ * What makes up the pair (a, b), newest first (by date; no date last; ties by id): each split expense between the two with the share that
+ * counts (several shares of the same person in one expense add up), and each settlement between them. Anything involving other people is left out.
+ */
+export function pairDetail(expenses: readonly SplitExpense[], settlements: readonly (SettlementAmounts & { id: string; date?: string | null })[], a: string | null, b: string | null): PairDetailItem[] {
+  const out: PairDetailItem[] = []
+  for (const e of expenses) {
+    const other = e.payer === a ? b : e.payer === b ? a : undefined
+    if (other === undefined || e.payer === other) continue
+    const amount = e.shares.reduce((t, s) => (s.user_id === other && s.user_id !== e.payer ? t + s.amount_minor : t), 0)
+    if (amount === 0) continue
+    out.push({ kind: 'expense', id: e.id, date: e.date ?? null, note: e.note ?? null, category_id: e.category_id ?? null, creditor: e.payer, debtor: other, amount: assertMinor(amount) })
+  }
+  for (const s of settlements) {
+    const between = (s.payer_user_id === a && s.receiver_user_id === b) || (s.payer_user_id === b && s.receiver_user_id === a)
+    if (!between || s.payer_user_id === s.receiver_user_id) continue
+    out.push({ kind: 'settlement', id: s.id, date: s.date ?? null, payer: s.payer_user_id, receiver: s.receiver_user_id, amount: s.amount_minor })
+  }
+  return out.sort((x, y) => (x.date === y.date ? 0 : x.date === null ? 1 : y.date === null ? -1 : x.date < y.date ? 1 : -1) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+}

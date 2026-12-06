@@ -3,7 +3,8 @@ import { formatPeso, suggestPayments, type SplitExpense } from '../../domain/fin
 import type { OutboxItem, OutboxStatus } from '../offline/outbox/outbox'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
 import type { Member } from '../wallets/membership'
-import { balanceRows, balancesCard, canDeleteSettlement, openBalanceNote, parseSettlement, partyLabeler, paymentText, positionText, projectBalances, projectSplits, type Settlement, type SplitBaseline } from './split'
+import { pairBalances } from '../../domain/finance'
+import { asDebt, balanceRows, balancesCard, canDeleteSettlement, canSettlePair, openPairs, pairText, splitExpenseTitle, openBalanceNote, parseSettlement, partyLabeler, paymentText, positionText, projectBalances, projectSplits, type Settlement, type SplitBaseline } from './split'
 
 const W = 'w1'
 const exp = (id: string, payer: string | null, ...s: [string | null, number][]): SplitExpense => ({ id, method: 'exact', payer, shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
@@ -171,5 +172,56 @@ describe('parseSettlement', () => {
     expect(canDeleteSettlement({ created_by: 'b' }, true, 'a')).toBe(true)
     expect(canDeleteSettlement({ created_by: null }, false, 'b')).toBe(false)
     expect(canDeleteSettlement({ created_by: null }, true, 'a')).toBe(true)
+  })
+})
+describe('pairwise debts on the projected splits (spec 9.6)', () => {
+  const server: SplitBaseline = { expenses: [exp('t1', 'a', ['a', 1000], ['b', 2000])], settlements: [settlement({ id: 's1', payer_user_id: 'b', receiver_user_id: 'a', amount_minor: 500 })] }
+  const pairsOf = (items: OutboxItem[], b = server) => {
+    const r = projectBalances(b, [], items, W)
+    return pairBalances(r.expenses, b.settlements)
+  }
+  it('uses the same projected expenses as the nets: server split minus the settlement', () => {
+    expect(pairsOf([])).toEqual([{ a: 'a', b: 'b', amount: 1500 }])
+  })
+  it('a pending create with a split counts', () => {
+    expect(pairsOf([item('n1', 'CREATE', payload({ paid_by_user_id: 'b', split: split(['a', 400], ['b', 200]) }))])).toEqual([{ a: 'a', b: 'b', amount: 1100 }])
+  })
+  it('BLOCKED and CONFLICT items do not count; FAILED and SYNCING do', () => {
+    for (const status of ['BLOCKED', 'CONFLICT'] as OutboxStatus[]) expect(pairsOf([item('n1', 'CREATE', payload({ split: split(['b', 3000]) }), { status })])).toEqual([{ a: 'a', b: 'b', amount: 1500 }])
+    for (const status of ['FAILED', 'SYNCING'] as OutboxStatus[]) expect(pairsOf([item('n1', 'CREATE', payload({ split: split(['b', 3000]) }), { status })])).toEqual([{ a: 'a', b: 'b', amount: 4500 }])
+  })
+  it('a pending create carries its note and category to the detail; an update keeps the stored split with the new note', () => {
+    const r = projectSplits([], [], [item('n1', 'CREATE', payload({ note: 'Taxi', category_id: 'cat9', split: split(['b', 300]) }))], W)
+    expect(r.expenses[0]).toMatchObject({ id: 'n1', note: 'Taxi', category_id: 'cat9' })
+    const u = projectSplits(server.expenses, [], [item('t1', 'UPDATE', payload({ note: 'Dinner', category_id: 'cat1' }))], W)
+    expect(u.expenses[0]).toMatchObject({ id: 't1', note: 'Dinner', category_id: 'cat1' })
+  })
+  const label = (id: string | null) => ({ a: 'Alice', b: 'Bella', c: 'Carl', d: 'Dana' }[id ?? ''] ?? 'Deleted account')
+  it('your pairs come first, largest first, ties by name; the rest are others', () => {
+    const expenses: SplitExpense[] = [
+      { id: '1', method: 'exact', payer: 'a', shares: [{ user_id: 'b', amount_minor: 500 }, { user_id: 'c', amount_minor: 500 }, { user_id: 'd', amount_minor: 900 }] },
+      { id: '2', method: 'exact', payer: 'c', shares: [{ user_id: 'b', amount_minor: 700 }, { user_id: 'd', amount_minor: 700 }] },
+      { id: '3', method: 'exact', payer: 'b', shares: [{ user_id: 'd', amount_minor: 10 }] },
+    ]
+    const pairs = pairBalances(expenses, [])
+    const { mine, others } = openPairs(pairs, 'a', label)
+    expect(mine.map((p) => pairText(p, label, 'a', formatPeso))).toEqual(['Dana owes you ₱9.00', 'Bella owes you ₱5.00', 'Carl owes you ₱5.00'])
+    expect(others.map((p) => pairText(p, label, 'a', formatPeso))).toEqual(['Bella owes Carl ₱7.00', 'Dana owes Carl ₱7.00', 'Dana owes Bella ₱0.10'])
+    expect(pairText({ debtor: 'a', creditor: 'b', amount: 250 }, label, 'a', formatPeso)).toBe('You owe Bella ₱2.50')
+    expect(asDebt({ a: 'a', b: 'b', amount: -5 })).toEqual({ debtor: 'a', creditor: 'b', amount: 5 })
+  })
+  it('Settle up: payer, receiver or owner, never with a deleted account', () => {
+    const p = { debtor: 'b', creditor: 'c', amount: 100 }
+    expect([canSettlePair(p, 'b', false), canSettlePair(p, 'c', false), canSettlePair(p, 'a', false), canSettlePair(p, 'a', true)]).toEqual([true, true, false, true])
+    expect(canSettlePair({ debtor: null, creditor: 'c', amount: 1 }, 'c', true)).toBe(false)
+    expect(canSettlePair({ debtor: 'b', creditor: null, amount: 1 }, 'b', false)).toBe(false)
+  })
+  it('the detail title is the note, else the category name, else Split expense', () => {
+    const names = new Map([['cat1', 'Food']])
+    expect(splitExpenseTitle({ note: 'Dinner', category_id: 'cat1' }, names)).toBe('Dinner')
+    expect(splitExpenseTitle({ note: ' ', category_id: 'cat1' }, names)).toBe('Food')
+    expect(splitExpenseTitle({ note: null, category_id: 'zzz' }, names)).toBe('Split expense')
+    expect(splitExpenseTitle({ note: null, category_id: 'cat1' }, null)).toBe('Split expense')
+    expect(splitExpenseTitle({ note: null, category_id: null }, names)).toBe('Split expense')
   })
 })

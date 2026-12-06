@@ -1,4 +1,4 @@
-import { netBalances, positionOf, type Minor, type Nets, type Payment, type Position, type SplitData, type SplitExpense, type SplitShare } from '../../domain/finance'
+import { netBalances, positionOf, type Minor, type PairBalance, type Nets, type Payment, type Position, type SplitData, type SplitExpense, type SplitShare } from '../../domain/finance'
 import { pendingEffect } from '../offline/outbox/projection'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import type { TransactionRow } from '../transactions/transaction'
@@ -66,7 +66,7 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
   for (const r of e.added) {
     const p = byId.get(r.id)?.payload
     if (r.type === 'expense' && p?.split) {
-      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id, date: r.date })
+      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
       pending = true
     }
   }
@@ -76,18 +76,68 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
     const stored = baseline.get(id)
     const next: SplitData | null = p.split === undefined ? (stored ?? null) : p.split
     if (next) {
-      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id, date: r.date })
+      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
       if (!stored || p.split !== undefined) pending = true
     }
   }
   return { expenses: out, pending }
 }
 
-/** Nets of one wallet: server baseline + live pending items. */
-export function projectBalances(b: SplitBaseline, server: readonly Ref[], items: readonly OutboxItem[], walletId: string): { nets: Nets; pending: boolean } {
+/** Nets of one wallet: server baseline + live pending items. `expenses` are the projected split expenses (the pairwise view reads the same ones). */
+export function projectBalances(b: SplitBaseline, server: readonly Ref[], items: readonly OutboxItem[], walletId: string): { nets: Nets; pending: boolean; expenses: SplitExpense[] } {
   const p = projectSplits(b.expenses, server, items, walletId)
-  return { nets: netBalances(p.expenses, b.settlements), pending: p.pending }
+  return { nets: netBalances(p.expenses, b.settlements), pending: p.pending, expenses: p.expenses }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Pairwise debts (spec 9.6)
+// ---------------------------------------------------------------------------------------------------------
+
+/** An open pair read as a debt: `debtor` owes `creditor` `amount` (> 0). A null party is a deleted account. */
+export interface OpenPair {
+  debtor: string | null
+  creditor: string | null
+  amount: Minor
+}
+
+export const asDebt = (p: PairBalance): OpenPair => (p.amount > 0 ? { debtor: p.b, creditor: p.a, amount: p.amount } : { debtor: p.a, creditor: p.b, amount: -p.amount })
+
+/**
+ * The open pairs split for the Balances view: `mine` involve the user, `others` do not. Each is largest first; ties by display name (of the other
+ * person, or of debtor then creditor), then id. `label`: the page's one labeler.
+ */
+export function openPairs(pairs: readonly PairBalance[], userId: string, label: (id: string | null) => string): { mine: OpenPair[]; others: OpenPair[] } {
+  const id = (x: string | null) => x ?? ''
+  const cmp = (key: (p: OpenPair) => (string | null)[]) => (p: OpenPair, q: OpenPair) => {
+    if (q.amount !== p.amount) return q.amount - p.amount
+    const kp = key(p)
+    const kq = key(q)
+    for (const [i, x] of kp.entries()) {
+      const n = label(x).localeCompare(label(kq[i]!))
+      if (n) return n
+    }
+    for (const [i, x] of kp.entries()) {
+      const n = id(x).localeCompare(id(kq[i]!))
+      if (n) return n
+    }
+    return 0
+  }
+  const all = pairs.map(asDebt)
+  const mine = all.filter((p) => p.debtor === userId || p.creditor === userId)
+  const others = all.filter((p) => p.debtor !== userId && p.creditor !== userId)
+  return { mine: mine.sort(cmp((p) => [p.debtor === userId ? p.creditor : p.debtor])), others: others.sort(cmp((p) => [p.debtor, p.creditor])) }
+}
+
+/** "You owe Bella ₱X", "Bella owes you ₱X", "Carl owes Bella ₱X". */
+export const pairText = (p: OpenPair, label: (id: string | null) => string, userId: string, fmt: (m: Minor) => string): string =>
+  p.debtor === userId ? `You owe ${label(p.creditor)} ${fmt(p.amount)}` : `${label(p.debtor)} owes ${p.creditor === userId ? 'you' : label(p.creditor)} ${fmt(p.amount)}`
+
+/** Settle up on a pair: the payer, the receiver or the wallet owner, and never with a deleted account (nobody can settle with it). UX only; the database decides. */
+export const canSettlePair = (p: OpenPair, userId: string, isOwner: boolean): boolean => p.debtor !== null && p.creditor !== null && (isOwner || p.debtor === userId || p.creditor === userId)
+
+/** The title of a split expense in a pair's detail: its note, else its category name when known, else "Split expense" (also for a snapshot saved before notes were kept). */
+export const splitExpenseTitle = (e: { note: string | null; category_id: string | null }, categoryNames: ReadonlyMap<string, string> | null): string =>
+  e.note?.trim() || (e.category_id ? categoryNames?.get(e.category_id) : undefined) || 'Split expense'
 
 /** The wallet has anything to balance: a split or a settlement on the server, or live pending splits. */
 export const hasSplitData = (b: SplitBaseline | undefined, pending: boolean) => !!b && (b.expenses.length > 0 || b.settlements.length > 0 || pending)
