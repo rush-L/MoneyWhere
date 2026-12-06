@@ -1,6 +1,6 @@
 import {
   formatPeso, isCalendarDate, occurrenceKey, nextOccurrenceOnOrAfter, RECURRING_MAX_INTERVAL,
-  type Minor, type RecurringFrequency, type RecurringRuleRef,
+  type Minor, type RecurringFrequency, type RecurringRuleRef, type SplitData,
 } from '../../domain/finance'
 import type { InstallmentPlan, PaymentLink } from '../installments/installments'
 import type { OutboxItem } from '../offline/outbox/outbox'
@@ -23,9 +23,14 @@ export interface RecurringRule {
   end_date: string | null
   paused_at: string | null
   created_by: string | null // null once the creator deleted their account (Former member; only the wallet owner manages the rule)
+  /**
+   * The split a confirmation starts from (spec 9.3, expense only). null = no template. ABSENT in a snapshot saved before templates existed:
+   * that means "not known on this device yet", never "no template".
+   */
+  split_template?: SplitData | null
 }
 
-export const RULE_COLUMNS = 'id, wallet_id, type, amount_minor, account_id, destination_account_id, category_id, paid_by_user_id, note, frequency, interval_count, start_date, end_date, paused_at, created_by'
+export const RULE_COLUMNS = 'id, wallet_id, type, amount_minor, account_id, destination_account_id, category_id, paid_by_user_id, note, frequency, interval_count, start_date, end_date, paused_at, created_by, split_template'
 
 export interface RecurringSkip {
   rule_id: string
@@ -164,6 +169,8 @@ export interface NewRule {
   interval_count: number
   start_date: string
   end_date: string | null
+  /** Set by the rule form: the template for an expense, null to remove it (also what a type change away from expense sends). Absent = leave as it is. */
+  split_template?: SplitData | null
 }
 
 /** Mirrors the DB CHECKs, reusing the transaction rules (type, accounts, category, amount, note). The server enforces all of it again. */
@@ -205,11 +212,13 @@ export interface ConfirmPrefill {
   note: string
   /** The rule's payer; used only while that person is still a member, else the person confirming. */
   rulePayer: string | null
+  /** The rule's split template. undefined = the rule came from a snapshot saved before templates existed (unknown, not "none"). */
+  splitTemplate?: SplitData | null
 }
 
 export const confirmPrefill = (r: RecurringRule, date: string): ConfirmPrefill => {
   const f = ruleToInput(r)
-  return { ruleId: r.id, date, type: r.type, accountId: f.accountId, destinationAccountId: f.destinationAccountId, categoryId: f.categoryId, amount: f.amount, note: f.note, rulePayer: r.paid_by_user_id }
+  return { ruleId: r.id, date, type: r.type, accountId: f.accountId, destinationAccountId: f.destinationAccountId, categoryId: f.categoryId, amount: f.amount, note: f.note, rulePayer: r.paid_by_user_id, splitTemplate: r.split_template }
 }
 
 /** The transaction a confirmation records: the parsed form plus the link (set at creation only). */

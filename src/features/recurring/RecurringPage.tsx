@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import type { Participant } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { CategoryPicker } from '../categories/CategoryPicker'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
@@ -9,6 +10,9 @@ import { ARCHIVED_MESSAGE, isArchived, type Wallet } from '../wallets/wallet'
 import { categoryAfterTypeChange, categoryKindError, formatDay, todayLocal } from '../transactions/transaction'
 import { TYPE_LABEL } from '../transactions/transactionFilter'
 import { InstallmentsSection } from '../installments/InstallmentsSection'
+import { memberName } from '../split/split'
+import { SplitSection } from '../split/SplitSection'
+import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -17,6 +21,7 @@ import { Money } from '../../ui/Money'
 import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 import { frequencyText, FREQUENCY_LABEL, NEEDS_CONNECTION, nextOccurrence, parseRule, ruleName, ruleToInput, type RecurringRule, type RuleInput } from './recurring'
+import { templateNeedsUpdate } from './recurringSplit'
 import { createRecurringService } from './recurringService'
 import { useRecurringData } from './useRecurringData'
 
@@ -39,15 +44,17 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
 
   const memberService = useMemo(() => (supabase ? createMembershipService(supabase) : null), [])
   const [labels, setLabels] = useState<Map<string, string> | null>(null)
+  const [people, setPeople] = useState<Participant[] | null>(null) // the current members for the Split section; null until the list loads (rule writes need a connection anyway)
   useEffect(() => {
     let live = true
-    memberService?.listMembers(wallet.id).then((m) => live && setLabels(memberLabels(m, userId)), () => {}) // offline: unknown people are "Another member"
+    memberService?.listMembers(wallet.id).then((m) => { if (live) { setLabels(memberLabels(m, userId)); setPeople(m.map((x) => ({ id: x.userId, name: memberName(x) }))) } }, () => {}) // offline: unknown people are "Another member"
     return () => { live = false }
   }, [memberService, wallet.id, userId, online])
 
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<RecurringRule | null>(null)
   const [form, setForm] = useState<RuleInput>(blank)
+  const [splitState, setSplitState] = useState<SplitFormState | null>(null) // null = untouched: the section shows its starting state, derived from the member list as it loads
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -67,10 +74,18 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
   const accountOptions = (exclude: string) => accounts.filter((a) => !transfer || a.id !== exclude).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)
   const canEditNow = online && !stale // never change anything from an unconfirmed snapshot
 
+  // Split template (spec 9.3): the Split section of the expense form. Shown for an expense in a Split wallet, or when the rule already has a template
+  // (kept but unused in a Shared Log wallet, where it can be removed with Not split). A new rule starts equal among all current members; editing never adds one.
+  const existingTemplate = editing?.split_template ?? null
+  const splitVisible = form.type === 'expense' && (wallet.mode === 'split' || !!existingTemplate)
+  const splitEffective = splitState ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !editing, existing: existingTemplate, people })
+  const memberIdSet = useMemo(() => (labels ? new Set(labels.keys()) : null), [labels])
+
   function openNew() {
     setEditing(null)
     setForm({ ...blank(), accountId: accounts.length === 1 ? (accounts[0]?.id ?? '') : '' })
     setFormError(null)
+    setSplitState(null)
     setFormOpen(true)
   }
   function openEdit(r: RecurringRule) {
@@ -79,6 +94,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
     const f = ruleToInput(r)
     setForm({ ...f, paidByUserId: labels?.has(f.paidByUserId) ? f.paidByUserId : '' })
     setFormError(null)
+    setSplitState(null)
     setFormOpen(true)
   }
   const closeForm = () => { setFormOpen(false); setEditing(null) }
@@ -101,11 +117,18 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
     if (kindError) return setFormError(kindError)
+    let value = parsed.value
+    if (value.type !== 'expense') value = { ...value, split_template: null } // a type change away from expense removes the template
+    else if (splitVisible) {
+      const b = buildSplit(splitEffective, value.amount_minor, value.paid_by_user_id, people ?? [], existingTemplate)
+      if (!b.ok) return setFormError(b.error)
+      value = { ...value, split_template: b.split } // null = Not split
+    }
     setBusy(true)
     setFormError(null)
     try {
-      if (editing) await service!.update(editing.id, parsed.value)
-      else await service!.create(parsed.value)
+      if (editing) await service!.update(editing.id, value)
+      else await service!.create(value)
       setNotice(editing ? 'Rule saved. Occurrences already recorded or skipped are unchanged.' : 'Rule created.')
       closeForm()
       await reload()
@@ -150,6 +173,8 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
                     <span className="rec-badges">
                       <Badge tone={r.type === 'income' ? 'good' : r.type === 'transfer' ? 'info' : 'neutral'}>{TYPE_LABEL[r.type]}</Badge>
                       {r.paused_at && <Badge tone="caution">Paused</Badge>}
+                      {r.split_template && <Badge>Split · {r.split_template.shares.length} {r.split_template.shares.length === 1 ? 'person' : 'people'}</Badge>}
+                      {templateNeedsUpdate(r.split_template, memberIdSet) && <Badge tone="caution">Split needs updating</Badge>}
                       {!r.paused_at && ended(r) && <Badge>Ended</Badge>}
                     </span>
                   </div>
@@ -250,6 +275,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
               </select>
             </Field>
           )}
+          {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={parseMinorStrict(form.amount)} payerId={form.paidByUserId || null} people={people} labels={labels} existing={existingTemplate} disabled={busy} />}
           {formError && <p role="alert" className="error">{formError}</p>}
           <div className="sheet-actions">
             <Button type="submit" disabled={busy || !online}>{busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Rule'}</Button>

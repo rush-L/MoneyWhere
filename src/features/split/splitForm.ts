@@ -1,4 +1,4 @@
-import { assertMinor, computeEqual, computeExact, computePercentage, formatBp, formatMinor, parseMinor, parsePercentBp, type Minor, type Participant, type SplitData, type SplitShare } from '../../domain/finance'
+import { assertMinor, computeEqual, computeExact, computePercentage, formatBp, formatMinor, formatPeso, parseMinor, parsePercentBp, type Minor, type Participant, type SplitData, type SplitShare } from '../../domain/finance'
 
 /** "100.50" -> 10050; null when it is not a valid amount. */
 export function parseMinorStrict(s: string): Minor | null {
@@ -93,6 +93,26 @@ export function buildSplit(s: SplitFormState, amount: Minor | null, payerId: str
   }
   const r = computePercentage(amount, entries, payerId)
   return r.ok ? { ok: true, split: r.split, leftover: r.leftover } : r
+}
+
+/**
+ * What is missing from an Exact or Percentage split whose typed values are all valid but do not add up: "₱50.00 still to assign" / "25% still to assign"
+ * (or how much is over). null when nothing is missing, a value is not valid yet, or the amount is not known.
+ */
+export function stillToAssign(s: SplitFormState, amount: Minor | null, people: readonly Participant[]): string | null {
+  if (amount === null || amount <= 0 || (s.choice !== 'exact' && s.choice !== 'percentage') || exactNeedsReentry(s, amount)) return null
+  const chosen = people.filter((p) => s.included.includes(p.id))
+  if (chosen.length === 0) return null
+  if (s.choice === 'exact') {
+    const values = chosen.map((p) => parseMinorStrict(s.exact[p.id] ?? ''))
+    if (values.some((v) => v === null)) return null
+    const diff = amount - values.reduce<number>((t, v) => t + (v as number), 0)
+    return diff > 0 ? `${formatPeso(diff)} still to assign` : diff < 0 ? `${formatPeso(-diff)} over the amount` : null
+  }
+  const values = chosen.map((p) => parsePercentBp(s.percent[p.id] ?? ''))
+  if (values.some((v) => v === null)) return null
+  const diff = 10000 - values.reduce<number>((t, v) => t + (v as number), 0)
+  return diff > 0 ? `${formatBp(diff)}% still to assign` : diff < 0 ? `${formatBp(-diff)}% over 100%` : null
 }
 
 /** Shares keyed by participant, for showing each person's stored share. */

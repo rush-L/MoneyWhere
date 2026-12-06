@@ -62,7 +62,7 @@ const wallet: WalletExportInput = {
     tx({ id: 't10', type: 'transfer', category_id: null, destination_account_id: 'a2', paid_by_user_id: null, installment_plan_id: null, installment_number: 1 }),
   ],
   recurringRules: [
-    rule({ id: 'r1', paid_by_user_id: BELLA }),
+    rule({ id: 'r1', paid_by_user_id: BELLA, split_template: { method: 'percentage', shares: [{ user_id: ME, amount_minor: 90000, percentage_bp: 6000 }, { user_id: BELLA, amount_minor: 40000, percentage_bp: 3000 }, { user_id: GONE, amount_minor: 20000, percentage_bp: 1000 }] } }),
     rule({ id: 'r2', type: 'transfer', category_id: null, destination_account_id: 'a2', created_by: null, paused_at: '2026-10-05T00:00:00Z', frequency: 'weekly', interval_count: 2, end_date: '2027-01-01' }),
     rule({ id: 'r3', created_by: GONE, paid_by_user_id: GONE }),
   ],
@@ -194,7 +194,7 @@ describe('recurring rules and skips (spec 9.3)', () => {
   it('rules: exact allowlisted keys, integer amounts and the currency', () => {
     expect(Object.keys(r('r1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'frequency', 'interval', 'start_date', 'end_date',
-      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label',
+      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'split_template',
     ])
     expect(r('r1')).toMatchObject({ amount_minor: 150000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-10-01', end_date: null, paused: false, note: 'Rent', created_by: ME, paid_by_user_id: BELLA, paid_by_label: 'Bella' })
     expect(r('r2')).toMatchObject({ type: 'transfer', destination_account_id: 'a2', paused: true, frequency: 'weekly', interval: 2, end_date: '2027-01-01', paid_by_user_id: null, paid_by_label: null })
@@ -204,6 +204,18 @@ describe('recurring rules and skips (spec 9.3)', () => {
     expect(r('r3')).toMatchObject({ created_by: null, created_by_label: 'Former member', paid_by_user_id: null, paid_by_label: 'Former member' })
     expect(JSON.stringify(doc)).not.toContain(GONE)
     expect(r('r1').paid_by_label).toBe('Bella')
+  })
+  it('the split template is exported field by field; a participant who is not a current member is null + "Former member"; no template is null', () => {
+    expect(r('r1').split_template).toEqual({
+      method: 'percentage',
+      shares: [
+        { user_id: ME, label: 'Me Myself', amount_minor: 90000, percentage_bp: 6000 },
+        { user_id: BELLA, label: 'Bella', amount_minor: 40000, percentage_bp: 3000 },
+        { user_id: null, label: 'Former member', amount_minor: 20000, percentage_bp: 1000 },
+      ],
+    })
+    expect(r('r2').split_template).toBeNull()
+    expect(r('r3').split_template).toBeNull() // also the rule of an older snapshot, where the key is absent
   })
   it('skips carry the rule and the date only', () => {
     expect(w.recurring_skips).toEqual([{ rule_id: 'r1', occurrence_date: '2026-11-01' }])

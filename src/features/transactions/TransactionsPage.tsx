@@ -12,6 +12,7 @@ import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { countedPending, localBalances, mergeLocal, reconcile, type LocalTransaction } from '../offline/outbox/projection'
 import { describeSync, staleNote } from '../offline/syncLabels'
 import { confirmPayer, recurringMarker, withLink } from '../recurring/recurring'
+import { templateSplitState } from '../recurring/recurringSplit'
 import { ConvertToPlanDialog } from '../installments/ConvertToPlanDialog'
 import { InstallmentFields } from '../installments/InstallmentFields'
 import { createInstallmentService } from '../installments/installmentService'
@@ -282,10 +283,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const instPlan = instTx?.ok ? planFor(instTx.value.amount_minor, instTx.value.note, instTx.value.paid_by_user_id ?? null) : null
   const instPreview = instTx?.ok && instPlan?.ok ? previewText(instTx.value.amount_minor, instPlan.value.fee, instPlan.value.count, formatPeso) : null
 
-  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split; never for a linked entry (recurring, wishlist, fund, installments).
+  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split. Of the linked entries only a recurring confirmation (spec 9.3) is split; wishlist, fund and installment entries are not.
   const existingSplit = editing ? (splitById.get(editing.id) ?? null) : null
-  const splitVisible = form.type === 'expense' && !link && !instOn && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
-  const splitEffective = splitState ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !heard && !editing, existing: existingSplit, people })
+  const splitVisible = form.type === 'expense' && (!link || isRecurringPrefill(link)) && !instOn && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
+  // Confirming a rule: the split starts from the rule's template against the current members (a participant who left is dropped, with a note).
+  const templateStart = !editing && link && isRecurringPrefill(link) ? templateSplitState(link.splitTemplate, people) : null
+  const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !heard && !editing && !link, existing: existingSplit, people })
   const amountMinor = parseMinorStrict(form.amount)
   const payerForSplit = payerId || null
 
@@ -349,7 +352,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setSplitState(null)
@@ -589,6 +592,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
             {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            {splitVisible && templateStart?.notes.map((n) => <p key={n} role="status" className="note">{n}</p>)}
             <fieldset className="segmented" disabled={busy || !!link || fundLocked}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
