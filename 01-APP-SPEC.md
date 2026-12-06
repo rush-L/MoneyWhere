@@ -750,8 +750,10 @@ A positive net means the member **is owed**; negative means they **owe**. The ne
 - **Dashboard:** in a Split wallet, or any wallet with a split or settlement, a *Balances* card shows the user's own position (*You owe ₱X* / *You are owed ₱X* / *All settled up*) and opens the Balances view.
 - **Balances view:** every member's net, the suggested payments with *Settle up*, and the history of settlements (newest first) with delete where allowed.
 - **Transaction list and details:** a split expense is marked *Split · 3 people*; its details list each participant's share.
+- **Reports:** *Spending by member* has a *Who paid / Whose share* view (section 13.1, report 12). Settlements never appear in Reports.
+- **Notifications:** a *Splits* group tells the user what they owe or are owed, about settlements others recorded with them, and reminds both sides of a balance left open for 30 days (section 16).
 
-**Not in this slice** (section 25): splitting income, splits in Reports or *My share*, settlements recorded as transfers between accounts, pairwise debts without netting, split notifications and reminders, and a split default for other flows.
+**Not in this slice** (section 25): splitting income, a share view in other reports or in *My share* of Net Worth, settlements recorded as transfers between accounts, pairwise debts without netting, and a split default for other flows.
 
 ---
 
@@ -1269,7 +1271,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - Membership history is not stored, so **every month uses today's members**. A note says so (*Shares use today's members for every month*).
    - The detail list shows each wallet's whole figure, its member count and the user's share. Money stays integer minor units; the share is a display figure, never stored.
    - Offline, N comes from the reports snapshot's member list. A snapshot without one names the wallet and leaves it out of *My share*.
-   - The toggle is remembered with the period on this device. Other reports have no share view; spending and income by member stay as they are.
+   - The toggle is remembered with the period on this device. Other reports have no *My share* view; spending and income by member stay as they are (Spending by member's *Whose share* view follows the stored split shares instead, report 12).
 10. **CSV export.** Files are built on the device from the data Reports already shows and downloaded by the browser; nothing is uploaded.
    - **Report CSVs:** each report has a **Download CSV** button that saves exactly its table for the selected wallets and period: one row per month and, for the breakdown reports, one row per category, member or account and month. Columns are the labels on screen plus *wallet* where rows are per wallet. Net Worth follows the *Whole wallets / My share* toggle.
    - **Transactions CSV:** a **Download transactions** button saves every transaction of the selected wallets dated in the period, oldest first, with exactly these columns: `date, wallet, account, destination_account, type, category, amount, currency, paid_or_received_by, note, status`. *paid_or_received_by* is *You*, a display name of a member the user still shares the wallet with, or *Former member* (section 6.5); it is empty for a transfer. *status* is *synced* or *pending*. No ids, no *recorded by*, no email and no avatar.
@@ -1278,6 +1280,16 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - **Format:** UTF-8 with a byte-order mark, comma-separated, a header row, quotes per RFC 4180. Amounts are pesos with exactly two decimals and a dot (`1234.50`) computed from minor units without floating point, negative with a leading minus, plus a `currency` column (PHP). Dates are YYYY-MM-DD. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'` so spreadsheets never run it as a formula.
    - **File names:** `moneywhere-<report>-<from>-to-<to>.csv` and `moneywhere-transactions-<from>-to-<to>.csv`, months as YYYY-MM. Wallet names are not in the file name.
 11. **Live updates.** While Reports is open and online, it listens on the existing Realtime channel of each selected wallet (section 15), which signals that a transaction of that wallet changed. Figures never change by themselves: Reports shows a banner *New changes from your wallets — Refresh*, and only tapping **Refresh** reloads, keeping the period, detail month, toggle and scroll position. The user's own changes refresh as they do today. Changes that are not broadcast (budgets, accounts, categories) show on the next open or Refresh. The subscriptions end when Reports closes or the wallet selection changes. Offline or without Realtime, Reports works as before.
+
+**Split follow-ups** (added to the reports above)
+
+12. **Whose share** (Spending by member only). A **Who paid / Whose share** toggle on the Spending by member report. *Who paid* is the report as above.
+   - *Whose share* counts a split expense (section 9.6) under each participant by their **stored share** (integer minor units, never recomputed), and an unsplit expense fully under its payer. A payer who is not a participant gets nothing from that expense. Each share keeps the expense's date and category, so the lines still add up to Total Spent for every month.
+   - A share whose person left or was anonymized counts under the single **Former member** line, as in report 7.
+   - Income by member, every other report and the Dashboard are unchanged. **Settlements are never counted or listed** in Reports: they are repayments, not spending or income.
+   - Pending, syncing and failed outbox items count with their split (as the Balances view counts them, section 9.6); blocked and conflicted items do not.
+   - The report CSV of Spending by member follows the toggle; the transactions CSV is unchanged. The toggle is remembered with the period on this device.
+   - The reports data and its device snapshot now also keep each wallet's split shares (expense id, method, participant and share), which every member of the wallet can already read. A snapshot saved before this change has no splits: offline, *Whose share* names that wallet and leaves it out, never counting its split expenses as unsplit.
 
 The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
@@ -1301,7 +1313,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 - Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
 - When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
 
-**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split (for example ownership percentages), a share for reports other than Net Worth, and membership history for past months.
+**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split (for example ownership percentages), an equal *My share* for reports other than Net Worth, and membership history for past months.
 
 ---
 
@@ -1382,6 +1394,7 @@ Conflict handling must be deterministic and tested.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a non-expense makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the expense again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*.
 - Mode changes and settlements need a connection and are never queued.
+- Reports' *Whose share* view and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
 **Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
 
@@ -1432,12 +1445,25 @@ Server-side authorization remains authoritative.
 | Events | *Trip reached 80% of its budget* | an **Active** event's total is Warning |
 | Events | *Trip is over budget* | an Active event's total is Exceeded |
 | Events | *Trip: Food is over its limit* | an Active event's category limit is Exceeded (80% of a category limit is not notified) |
+| Splits | *You owe ₱1,250 in Family* | the user's net balance in the wallet is negative (section 9.6) |
+| Splits | *You are owed ₱1,250 in Family* | the user's net balance in the wallet is positive |
+| Splits | *You still owe ₱1,250 in Family* (instead of *You owe*) | the user owes and the balance has been open for 30 days or more (below) |
+| Splits | *Bella still owes you ₱800* (instead of *You are owed*, one per suggested payment to the user) | the user is owed and the balance has been open for 30 days or more |
+| Splits | *Settlement: Bella paid you ₱500* / *You paid Bella ₱500* (*· recorded by Carlo* when a third person recorded it) | a settlement in which the user is payer or receiver was recorded by **someone else** in the last 7 days |
 | Activity | *Trisha added 3 transactions in Family* | co-members added transactions since this device last looked (below) |
 
 - Everything except Activity is a **condition**: it is computed from the same domain functions and figures as the Dashboard, Budgets, the Upcoming & due card, the Reserved view and the Wishlist, so the centre never disagrees with them. It stays listed while the condition holds and disappears when it no longer does (confirmed, skipped, paid, bought, budget back under 80%, and so on). Figures include pending outbox items exactly as those pages count them.
 - One wallet's recurring occurrences follow section 9.3's rules (handled, 12-per-rule cap). Budget thresholds use the limit including carry-over.
 - Groups are shown in the order above. Within a group, overdue and over-limit items come first, then by date.
 - Tapping a notification opens the place where it is handled: the Dashboard with that wallet selected (bills, dues, budgets and scheduled reserves), the event's page (events), the wallet's Reserved view (other reserved-fund notifications), the Wishlist tab (wishlist) or that wallet's transactions (activity). Opening it changes no data.
+
+**Split notifications**
+
+- Covered wallets are those where the Dashboard shows the *Balances* card (a Split wallet, or any wallet with a split or settlement, section 9.6). Nets and suggested payments come from the same functions and data as that card and the Balances view, including pending outbox items, from the dashboard snapshot. A wallet whose saved data has no splits (a snapshot from before Split mode) gets no split notification and is named in the *could not be loaded* note when it is a Split wallet; it is never treated as settled up.
+- **Open for 30 days.** For the user in one wallet, the balance is open since the **earliest date of a split expense involving the user** (as payer of a split that has other participants' shares, or as a participant in an expense someone else paid) **dated on or after the user's latest settlement** in that wallet; with no such expense, since that latest settlement's date. Dates are the stored `date` of expenses and settlements. When the net is not zero and today is 30 days or more after that date, the reminder replaces the *You owe* / *You are owed* line and comes back as a new unread notification every further 30 days. A new settlement involving the user restarts the count.
+- The creditor's reminders name the payer of each suggested payment to the user (*Former member* when they left); a deleted account is in no suggestion (section 9.6) and so in no reminder.
+- *Settlement* notices are listed for 7 days from the settlement's server `created_at` (local date), never for settlements the user recorded themselves. A deleted settlement disappears. Names are *You*, the display name of a current member, *Former member* or *Deleted account*.
+- Tapping a split notification opens that wallet's Balances view.
 
 **Co-member activity**
 
@@ -1450,7 +1476,7 @@ Server-side authorization remains authoritative.
 
 **Read state**
 
-- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*). Amounts are never part of a key. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*), or for splits the wallet and *owe* or *owed*, the reminder's open-since date and 30-day period (plus the payer for a creditor's reminder), or the settlement id. Amounts are never part of a key, so a balance that grows stays read until its state changes or the next reminder. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
 - **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
 - Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
 - Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
@@ -1783,6 +1809,8 @@ Test:
 - RLS for splits and settlements: members read; settlement recorded by payer, receiver or owner and deleted by the recorder or owner; another member, non-member, former member, another wallet and anon are denied; settlements allowed while archived
 - Offline: split create and edit replay with the expense; a departed participant makes the item BLOCKED and nothing is dropped
 - Leave and remove show an open balance and still succeed; account deletion anonymizes shares and settlements; export includes mode, splits and settlements
+- Reports *Whose share*: shares counted per participant, payer not in the split gets nothing, unsplit to the payer, leftover centavos as stored; lines add up to Total Spent every month; former member and deleted account shares on the *Former member* line; pending items with a split count, blocked and conflicted do not; settlements change nothing; CSV follows the toggle; an old snapshot without splits names the wallet and leaves it out
+- Split notifications: owe and owed with the Balances card's figures, none when settled up; reminder at 29 and 30 days after the open-since date and again at 60, restarted by a settlement, replacing the plain line; creditor reminders one per suggested payment and none for a deleted account; settlement notice for 7 days, not for the user's own, not for settlements between two others, gone when deleted; keys without amounts; archived wallets and wallets without split data left out
 
 ### Income plans
 
@@ -1865,7 +1893,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: splitting income, splits in Reports and *My share*, settlements as transfers, pairwise debts, split notifications and reminders, a split default for recurring and other flows | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6) |
+| Split follow-ups: splitting income, a share view in other reports and *My share* of Net Worth, settlements as transfers, pairwise debts, a split default for recurring and other flows | Split mode with equal / exact / percentage splits, balances and settlements is built (section 9.6), with *Whose share* in Reports and split notifications and reminders (sections 13.1, 16) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |

@@ -72,7 +72,7 @@ Explicitly moved out of `01-APP-SPEC.md` (Phase D0). They are ideas to keep, not
 
 ## Split Mode
 
-Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Possible follow-ups, not requirements: splitting income, splits in Reports and *My share*, settlements recorded as transfers, pairwise debts, split notifications and reminders, and a split default for recurring and other flows.
+Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Also promoted (sections 13.1 and 16): a *Whose share* view of Spending by member, and split notifications (owe / owed, settlements recorded by others, 30-day reminders). Possible follow-ups, not requirements: splitting income, a share view in other reports and *My share* of Net Worth, settlements recorded as transfers, pairwise debts, and a split default for recurring and other flows.
 
 ## Wallet Archive
 
