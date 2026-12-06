@@ -50,7 +50,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialEventId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -60,6 +60,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
   const [eventOpen, setEventOpen] = useState<string | null>(initialEventId && initialWalletId ? initialEventId : null)
   const [reservedOpen, setReservedOpen] = useState(initialReserved && !!initialWalletId)
   const [balancesOpen, setBalancesOpen] = useState<{ initial?: SplitBaseline; confirmed: readonly string[] } | null>(null)
+  const [autoBalances, setAutoBalances] = useState(initialBalances && !!initialWalletId) // opens the Balances view once, from the saved or loaded snapshot; going back must not reopen it
 
   const load = useCallback(
     () => {
@@ -98,13 +99,13 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, syncedTick, cache, online } = useOffline()
@@ -133,6 +134,11 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, onEv
   }, [load, syncedTick]) // syncedTick: a queued transaction just synced, so the server is the baseline now
   // Server baseline + pending outbox items; recomputed live, no refetch when the queue changes.
   const data = useMemo(() => (snap ? projectDashboard(snap, items, wallet.id) : null), [snap, items, wallet.id])
+  useEffect(() => {
+    if (!autoBalances || !snap) return
+    onAutoBalances()
+    onBalances(snap.splits, snap.confirmed) // a tapped split notification (spec 16): the same view the Balances card opens
+  }, [autoBalances, snap, onAutoBalances, onBalances])
   const retry = () => { setSnap(null); setError(null); void load() }
 
   if (error) return <State kind="error" action={<Button onClick={retry}>Retry</Button>}>{online ? error : NOT_OFFLINE}</State>

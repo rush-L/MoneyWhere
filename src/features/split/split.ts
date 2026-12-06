@@ -66,7 +66,7 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
   for (const r of e.added) {
     const p = byId.get(r.id)?.payload
     if (r.type === 'expense' && p?.split) {
-      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id })
+      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id, date: r.date })
       pending = true
     }
   }
@@ -76,7 +76,7 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
     const stored = baseline.get(id)
     const next: SplitData | null = p.split === undefined ? (stored ?? null) : p.split
     if (next) {
-      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id })
+      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id, date: r.date })
       if (!stored || p.split !== undefined) pending = true
     }
   }

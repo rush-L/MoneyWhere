@@ -78,6 +78,20 @@ describe('reports service', () => {
     await expect(createReportsService(d).load('w1')).rejects.toThrow(ReportsError)
     spy.mockRestore()
   })
+  it('keeps each wallet split as id, method and its shares (participant, amount, percentage) only: no payer or creator', async () => {
+    const d = { ...deps(), splits: { expenses: vi.fn(async () => [{ id: 't1', method: 'percentage', payer: 'u1', created_by: 'u9', shares: [{ user_id: 'u1', amount_minor: 600, percentage_bp: 6000 }, { user_id: null, amount_minor: 400, percentage_bp: 4000 }] }] as never[]) } }
+    const r = await createReportsService(d).load('w1')
+    expect(r.splits).toEqual([{ id: 't1', method: 'percentage', shares: [{ user_id: 'u1', amount_minor: 600, percentage_bp: 6000 }, { user_id: null, amount_minor: 400, percentage_bp: 4000 }] }])
+    expect(JSON.stringify(r.splits)).not.toMatch(/payer|created_by|u9/)
+    expect(d.splits.expenses).toHaveBeenCalledWith('w1')
+    const none = await createReportsService({ ...deps(), splits: { expenses: async () => [] } }).load('w1')
+    expect(none.splits).toEqual([]) // an empty list is a real value (no splits), not "unknown"
+  })
+  it('a failing split read fails the whole load (the saved snapshot, with its splits, is used instead)', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(createReportsService({ ...deps(), splits: { expenses: async () => { throw new Error('rls') } } }).load('w1')).rejects.toThrow(ReportsError)
+    spy.mockRestore()
+  })
   it('wraps any failure in a user-safe ReportsError (all-or-nothing)', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const svc = createReportsService(deps({ list: async () => { throw new Error('secret db detail') } }))

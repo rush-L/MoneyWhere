@@ -16,11 +16,12 @@ const LOAD = 'Could not load balances. Please try again.'
 interface SplitRow {
   transaction_id: string
   method: SplitMethod
-  transactions: { paid_by_user_id: string | null } | { paid_by_user_id: string | null }[] | null
+  transactions: { paid_by_user_id: string | null; date?: string } | { paid_by_user_id: string | null; date?: string }[] | null
   shares: { user_id: string | null; amount_minor: number; percentage_bp: number | null }[]
 }
 
-const payerOf = (t: SplitRow['transactions']) => (Array.isArray(t) ? t[0] : t)?.paid_by_user_id ?? null
+const txOf = (t: SplitRow['transactions']) => (Array.isArray(t) ? t[0] : t)
+const payerOf = (t: SplitRow['transactions']) => txOf(t)?.paid_by_user_id ?? null
 
 /** Settlements and the split expenses behind balances. Writes need a connection (spec 14): nothing here is queued. */
 export function createSplitService(client: SupabaseClient) {
@@ -37,11 +38,12 @@ export function createSplitService(client: SupabaseClient) {
     /** Every split expense of the wallet (RLS limits rows to current members), with its payer and shares. */
     async expenses(walletId: string): Promise<SplitExpense[]> {
       const rows = await pageAll<SplitRow>((a, b) =>
-        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
+        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id, date), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
       return rows.map((r) => ({
         id: r.transaction_id,
         method: r.method,
         payer: payerOf(r.transactions),
+        ...(txOf(r.transactions)?.date ? { date: txOf(r.transactions)!.date } : {}), // the expense's date: the split notifications' open-since date (spec 16)
         shares: r.shares.map((s): SplitShare => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(r.method === 'percentage' ? { percentage_bp: s.percentage_bp } : {}) })),
       }))
     },

@@ -5,7 +5,7 @@
  * the Upcoming & due card and the Wishlist use (projectDashboard, classifyOccurrences + handledKeys, itemStatus +
  * itemFigures + linkedView), so the centre can never disagree with them. Pending outbox items count exactly as there.
  */
-import { addDays, classifyOccurrences, daysBetween, formatPeso, overReservedAccounts, shortDay } from '../../domain/finance'
+import { addDays, classifyOccurrences, daysBetween, formatPeso, overReservedAccounts, shortDay, suggestPayments } from '../../domain/finance'
 import type { DashboardData, DashboardInputs } from '../dashboard/dashboard'
 import { isCreditType } from '../accounts/account'
 import { projectAccounts, projectDashboard } from '../offline/localFinance'
@@ -17,15 +17,18 @@ import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type Wis
 import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
 import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapshot'
 import { eventProgress } from '../events/events'
+import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits } from '../split/split'
+import { todayLocal } from '../transactions/transaction'
+import type { Member } from '../wallets/membership'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
-export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'events' | 'activity'
+export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'events' | 'splits' | 'activity'
 /** Groups are shown in this order (spec 16). */
-export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'events', 'activity']
-export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', events: 'Events', activity: 'Activity' }
+export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'activity']
+export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', events: 'Events', splits: 'Splits', activity: 'Activity' }
 
-/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved view, an event's page, the Wishlist tab, or that wallet's Transactions. */
-export type NoticeTarget = 'dashboard' | 'reserved' | 'event' | 'wishlist' | 'transactions'
+/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved or Balances view, an event's page, the Wishlist tab, or that wallet's Transactions. */
+export type NoticeTarget = 'dashboard' | 'reserved' | 'balances' | 'event' | 'wishlist' | 'transactions'
 
 export const WISHLIST_SCOPE = 'wishlist'
 /** Days ahead that count as "soon" for a credit due date, a recurring occurrence and a wishlist target date (spec 16). */
@@ -70,10 +73,17 @@ export interface WalletBaseline {
    * other data. Absent = no event data was asked for (treated as no events).
    */
   events?: EventSnapshot | null
+  /**
+   * The wallet's CURRENT members (network, else this device's members snapshot), for naming people in split notices. null / absent = unknown: others are then
+   * "Another member", never a guess. Only loaded for wallets with split data.
+   */
+  members?: Member[] | null
 }
 
 /** Server baselines (network, else the per-user snapshot) before pending outbox items are applied. */
 export interface Baseline {
+  /** The signed-in user: the split notices are about their own balance. */
+  userId: string
   /** The device's local date when it was loaded. */
   today: string
   /** False when the wallet list itself could not be loaded: nothing is known, so nothing may be pruned. */
@@ -257,6 +267,75 @@ export function eventNotices(snapshot: EventSnapshot, wallet: Wallet, items: rea
   return out
 }
 
+/** Days a balance may stay open before the reminder, and days a settlement recorded by someone else stays listed (spec 16). */
+export const SPLIT_REMINDER_DAYS = 30
+export const SETTLEMENT_NOTICE_DAYS = 7
+
+/** True when this wallet has no split data in its dashboard snapshot but is a Split wallet: it is named in the could-not-be-loaded note, never read as settled. */
+export const splitDataMissing = (w: WalletBaseline & { inputs: DashboardInputs }): boolean => w.wallet.mode === 'split' && !w.inputs.splits
+
+/**
+ * Splits (spec 9.6 and 16) for one covered wallet: the Dashboard's Balances card decides coverage and the user's position (balancesCard), the nets and suggested
+ * payments come from projectBalances / suggestPayments (pending outbox items included) - no second net formula. Keys name the wallet and the state (owe / owed,
+ * the reminder's open-since date and 30-day period, the payer, the settlement id), never an amount.
+ */
+export function splitNotices(w: WalletBaseline & { inputs: DashboardInputs }, items: readonly OutboxItem[], today: string, userId: string): Notice[] {
+  const { wallet } = w
+  const b = w.inputs.splits
+  if (!b) return [] // a shared-log wallet without split data is not covered; a Split wallet is reported by splitDataMissing
+  const server = w.inputs.confirmed.map((id) => ({ id }))
+  const card = balancesCard(wallet.mode, b, server, items, wallet.id, userId)
+  if (card.kind !== 'position') return []
+  const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, urgent: false, target: 'balances' as const, group: 'splits' as const }
+  const out: Notice[] = []
+  const { nets } = projectBalances(b, server, items, wallet.id)
+  const current = w.members ? new Map(w.members.map((m) => [m.userId, memberName(m)])) : null // unknown list: others are "Another member"
+  const label = partyLabeler([...nets.keys(), ...b.settlements.flatMap((s) => [s.payer_user_id, s.receiver_user_id, s.created_by])], current)
+  const nameOf = (id: string) => (current?.get(id) ?? label(id))
+
+  // Open since: the earliest date of a split expense involving the user on or after their latest settlement; else that settlement's date.
+  const position = card.position
+  if (position.state !== 'settled') {
+    const mine = b.settlements.filter((s) => s.payer_user_id === userId || s.receiver_user_id === userId)
+    const latest = mine.reduce<string | null>((max, s) => (max === null || s.date > max ? s.date : max), null)
+    const involving = projectSplits(b.expenses, server, items, wallet.id).expenses.filter((e) =>
+      e.payer === userId ? e.shares.some((s) => s.user_id !== userId && s.amount_minor !== 0) : e.shares.some((s) => s.user_id === userId))
+    const dated = involving.every((e) => e.date !== undefined) // a snapshot saved before expense dates were kept cannot say: no reminder until the next load
+    const since = !dated ? null : (involving.flatMap((e) => (e.date !== undefined && (latest === null || e.date >= latest) ? [e.date] : [])).sort()[0] ?? latest)
+    const days = since === null ? 0 : daysBetween(since, today)
+    const n = Math.floor(days / SPLIT_REMINDER_DAYS)
+    const reminders: Notice[] = []
+    if (since !== null && n >= 1) {
+      if (position.state === 'owes') {
+        reminders.push({ ...base, key: `${wallet.id}:split:still-owe:${since}:${n}`, text: `You still owe ${formatPeso(position.amount)} in ${wallet.name}`, date: null })
+      } else {
+        for (const p of suggestPayments(nets, nameOf)) {
+          if (p.to === userId) reminders.push({ ...base, key: `${wallet.id}:split:still-owed:${p.from}:${since}:${n}`, text: `${nameOf(p.from)} still owes you ${formatPeso(p.amount)}`, date: null })
+        }
+      }
+    }
+    // A reminder replaces the plain line; when there is none (e.g. only a deleted account owes the user, which is in no suggestion), the plain line stays.
+    if (reminders.length > 0) out.push(...reminders)
+    else if (position.state === 'owes') {
+      out.push({ ...base, key: `${wallet.id}:split:owe`, text: `You owe ${formatPeso(position.amount)} in ${wallet.name}`, date: null })
+    } else {
+      out.push({ ...base, key: `${wallet.id}:split:owed`, text: `You are owed ${formatPeso(position.amount)} in ${wallet.name}`, date: null })
+    }
+  }
+
+  // Settlements someone else recorded with the user, for 7 days from the server's created_at (local date).
+  for (const s of b.settlements) {
+    if ((s.payer_user_id !== userId && s.receiver_user_id !== userId) || s.created_by === userId) continue
+    const created = new Date(s.created_at)
+    if (Number.isNaN(created.getTime()) || daysBetween(todayLocal(created), today) > SETTLEMENT_NOTICE_DAYS) continue
+    const by = s.created_by === null || (s.created_by !== s.payer_user_id && s.created_by !== s.receiver_user_id) ? ` · recorded by ${s.created_by === null ? label(null) : nameOf(s.created_by)}` : ''
+    const payer = s.payer_user_id === userId ? 'You' : label(s.payer_user_id)
+    const receiver = s.receiver_user_id === userId ? 'you' : label(s.receiver_user_id)
+    out.push({ ...base, key: `${wallet.id}:split:settlement:${s.id}`, text: `Settlement: ${payer} paid ${receiver} ${formatPeso(s.amount_minor)}${by}`, date: s.date })
+  }
+  return out
+}
+
 /** Urgent first, then by date (none last), then a stable tiebreak (wallet name, key). */
 export function compareNotices(a: Notice, b: Notice): number {
   if (a.urgent !== b.urgent) return a.urgent ? -1 : 1
@@ -285,6 +364,10 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): 
       continue
     }
     notices.push(...walletNotices({ ...w, inputs: w.inputs, recurring: w.recurring }, outbox, b.today))
+    if (splitDataMissing({ ...w, inputs: w.inputs })) {
+      missing.push(w.wallet.name) // a Split wallet saved before Split mode: never read as settled up
+      scopes.push(w.wallet.id)
+    } else notices.push(...splitNotices({ ...w, inputs: w.inputs }, outbox, b.today, b.userId))
     if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today))
     if (w.events) notices.push(...eventNotices(w.events, w.wallet, outbox, b.today))
   }

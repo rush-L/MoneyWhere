@@ -89,14 +89,14 @@ export interface ReportFiles {
   accountAnalysis: CsvFile
 }
 
-/** Every report's file. `share` is the My share view of Net Worth, or null for whole wallets. */
-export function reportFiles(r: CombinedReport, share: ShareReport | null): ReportFiles {
+/** Every report's file. `share` is the My share view of Net Worth, or null for whole wallets. `whoseShare`: Spending by member follows its Whose share toggle. */
+export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseShare = false): ReportFiles {
   const months = r.months.map((m) => m.month)
   return {
     incomeVsSpending: incomeVsSpending(r),
     spendingByCategory: categoryFile('spending-by-category', r.expense, months),
     incomeByCategory: categoryFile('income-by-category', r.income, months),
-    spendingByMember: memberFile('spending-by-member', r.members.expense, months),
+    spendingByMember: whoseShare ? memberFile('spending-by-member-whose-share', r.members.expenseByShare, months) : memberFile('spending-by-member', r.members.expense, months),
     incomeByMember: memberFile('income-by-member', r.members.income, months),
     budgetPerformance: budgetFile(r),
     netWorth: netWorthFile(r, share),

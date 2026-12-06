@@ -8,6 +8,8 @@ import type { OutboxItem } from '../offline/outbox/outbox'
 import { loadRecurringData } from '../recurring/recurringData'
 import { loadFundsBaseline } from '../reserved/reservedData'
 import { todayLocal } from '../transactions/transaction'
+import { loadMembersSnapshot } from '../wallets/membersSnapshot'
+import { createMembershipService } from '../wallets/membershipService'
 import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { loadWishlistData } from '../wishlist/wishlistData'
@@ -26,7 +28,7 @@ export async function loadBaseline(cache: Cache | null, client: SupabaseClient, 
   try {
     wallets = (await readThrough(cache, walletsKey(userId), () => createWalletService(client).list(userId))).data
   } catch {
-    return { today, walletsLoaded: false, wallets: [], wishlist: null }
+    return { userId, today, walletsLoaded: false, wallets: [], wishlist: null }
   }
   const dashboards = createDashboardServiceFor(client)
   const [perWallet, wishlist] = await Promise.all([
@@ -37,9 +39,13 @@ export async function loadBaseline(cache: Cache | null, client: SupabaseClient, 
         loadFundsBaseline(cache, client, userId, wallet.id), // same snapshot key the Dashboard, Reserved view and Accounts page use
         loadEventData(cache, client, userId, wallet.id), // same snapshot key the Events view, an event's page and the Dashboard card use
       ])
-      return { wallet, inputs: inputs.status === 'fulfilled' ? inputs.value.data : null, recurring: recurring.status === 'fulfilled' ? recurring.value.data : null, funds: funds.status === 'fulfilled' ? funds.value.data : null, events: events.status === 'fulfilled' ? events.value.data : null }
+      const data = inputs.status === 'fulfilled' ? inputs.value.data : null
+      // Member names for the split notices (spec 16), only for wallets with split data: network first, else this device's members snapshot. Never fails the wallet.
+      const withSplits = wallet.mode === 'split' || (!!data?.splits && (data.splits.expenses.length > 0 || data.splits.settlements.length > 0)) || outbox.some((i) => i.wallet_id === wallet.id && !!i.payload?.split)
+      const members = withSplits ? (await loadMembersSnapshot(cache, createMembershipService(client), userId, wallet.id))?.members ?? null : undefined
+      return { wallet, inputs: data, recurring: recurring.status === 'fulfilled' ? recurring.value.data : null, funds: funds.status === 'fulfilled' ? funds.value.data : null, events: events.status === 'fulfilled' ? events.value.data : null, ...(members !== undefined ? { members } : {}) }
     })),
     loadWishlistData(cache, client, userId, outbox).then((r) => r.data, () => null),
   ])
-  return { today, walletsLoaded: true, wallets: perWallet, wishlist }
+  return { userId, today, walletsLoaded: true, wallets: perWallet, wishlist }
 }
