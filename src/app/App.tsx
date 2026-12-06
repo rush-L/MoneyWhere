@@ -50,6 +50,11 @@ function Shell() {
     prevAuth.current = state
     if (departed) clearLastAccounts(defaultStorage(), departed) // remembered accounts are per user: drop them with the snapshots
     if (departed) purgeUserSnapshots(departed).catch((e) => console.error('[offline] cache purge on sign-out', e))
+    if (departed) {
+      // A tapped notification's target belongs to the user who tapped it: never reopen it (Reserved, Balances, an event) for the next user.
+      setDashTarget(null)
+      setWalletView(null)
+    }
   }, [state])
   // Invitation link (#/join/<token>). Kept in memory and the URL fragment only; cleared once handled.
   const [inviteToken, setInviteToken] = useState(() => parseInviteHash(window.location.hash))
