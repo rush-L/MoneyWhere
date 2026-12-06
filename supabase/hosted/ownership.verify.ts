@@ -1,7 +1,7 @@
 // Hosted verification for Phase D6 (ownership transfer). NOT part of `npm test` (touches the real dev project).
 // Run: npx vitest run --config supabase/hosted/vitest.hosted.config.ts supabase/hosted/ownership
 // Users are real anon-key clients; membership is built through the real invitation RPCs. The Management API is used
-// only to inspect state and to clean up.
+// only to inspect state (read-only); cleanup goes through the app paths (owner delete + delete_my_account).
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,7 +19,7 @@ const dir = mkdtempSync(join(tmpdir(), 'mwverify-'))
 function sql<T = Record<string, unknown>>(q: string): T[] {
   const f = join(dir, 'q.sql')
   writeFileSync(f, q)
-  const out = execFileSync('npx', ['supabase', 'db', 'query', '--linked', '-f', f], { encoding: 'utf8', shell: true })
+  const out = execFileSync('npx', ['supabase', 'db', 'query', '--linked', '--yes', '-f', f], { encoding: 'utf8', shell: true })
   return JSON.parse(out.slice(out.indexOf('{'))).rows
 }
 
@@ -29,7 +29,7 @@ const anon = () => createClient(env.VITE_SUPABASE_URL!, env.VITE_SUPABASE_ANON_K
 type U = { c: SupabaseClient; id: string }
 async function user(n: string): Promise<U> {
   const c = anon()
-  const { data, error } = await c.auth.signUp({ email: `reambillo.russel+${tag}${n}@gmail.com`, password: PW })
+  const { data, error } = await c.auth.signUp({ email: `moneywhere.test+${tag}${n}@example.com`, password: PW })
   if (error || !data.session) throw new Error(`signup ${n}: ${error?.message ?? 'no session'}`)
   return { c, id: data.user!.id }
 }
@@ -62,18 +62,19 @@ beforeAll(async () => {
   // history: one account/category/budget/transaction each from A and B
   const acct = crypto.randomUUID()
   expect((await A.c.from('accounts').insert({ id: acct, wallet_id: WA, name: 'Cash', type: 'cash', opening_balance_minor: 0 })).error).toBeNull()
-  const cat = (await A.c.from('categories').select('id').eq('wallet_id', WA).limit(1).single()).data!.id as string
+  const cat = (await A.c.from('categories').select('id').eq('wallet_id', WA).eq('name', 'Food').single()).data!.id as string // top-level expense (budgets require it)
   expect((await A.c.from('budgets').insert({ id: crypto.randomUUID(), wallet_id: WA, category_id: cat, month: '2026-10-01', amount_minor: 5000 })).error).toBeNull()
   for (const u of [A, B]) expect((await u.c.from('transactions').insert({ id: crypto.randomUUID(), account_id: acct, category_id: cat, type: 'expense', amount_minor: 100, date: '2026-10-05' })).error).toBeNull()
   expect((await A.c.rpc('remove_wallet_member', { p_wallet_id: WA, p_user_id: F.id })).error).toBeNull() // F -> former member
 }, 180_000)
 
-afterAll(() => {
-  const ids = created.map((i) => `'${i}'`).join(',')
-  const uids = [A, B, C, D, F, G].filter(Boolean).map((u) => `'${u.id}'`).join(',')
-  if (ids) sql(`delete from public.wallets where id in (${ids})`)
-  if (uids) sql(`delete from auth.users where id in (${uids})`)
-  console.log('CLEANUP leftover', sql(`select (select count(*) from public.wallets where name like '${tag}%')::int w, (select count(*) from auth.users where email like '%${tag}%')::int u`)[0], 'tag', tag)
+afterAll(async () => {
+  // Ownership of WA moves during the tests, so every user tries the owner delete on every wallet (RLS lets only the
+  // current owner succeed; errors are ignored), then each user deletes their own account.
+  const users = [A, B, C, D, F, G].filter(Boolean)
+  for (const u of users) for (const w of created) await u.c.from('wallets').delete().eq('id', w)
+  for (const u of users) await u.c.rpc('delete_my_account', { p_confirmed_wallet_ids: [] })
+  console.log('CLEANUP done, tag', tag)
 }, 120_000)
 
 const history = () =>
