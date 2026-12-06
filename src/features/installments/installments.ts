@@ -3,7 +3,7 @@
  * Payments are computed here from the plan row and are never stored. A plan only DESCRIBES monthly payments into a Credit
  * Card or Loan account; a person confirms each one, which records a normal transfer carrying the plan link.
  */
-import { addDays, assertMinor, classifyOccurrences, formatMinor, isCalendarDate, occurrenceAt, occurrenceKey, dayInMonthOf, parseMinor, type Minor, type RecurringRuleRef } from '../../domain/finance'
+import { addDays, assertMinor, classifyOccurrences, formatMinor, isCalendarDate, occurrenceAt, occurrenceKey, dayInMonthOf, parseMinor, type Minor, type RecurringRuleRef, type SplitData } from '../../domain/finance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import type { NewTransaction } from '../transactions/transaction'
 
@@ -283,6 +283,9 @@ export interface NewPlan {
   newPurchase: { id: string; categoryId: string; date: string; note: string | null; paidBy: string | null } | null
   feeTransactionId: string | null
   feeCategoryId: string | null
+  /** Splits of the new purchase and of the fee (spec 9.5), null = not split. Only a new card purchase (path a) carries them; the fee split needs a fee. */
+  purchaseSplit: SplitData | null
+  feeSplit: SplitData | null
 }
 
 export const emptyPlanForm = (): PlanFormInput => ({ fee: '', feeCategoryId: '', count: '3', firstDate: '', payFromId: '', note: '' })
@@ -312,7 +315,7 @@ export function parsePlanForm(
     ok: true,
     value: {
       planId: ctx.planId, accountId: ctx.accountId, payFromId: i.payFromId || null, principal: ctx.existingPurchaseId ? null : ctx.principal, fee, count: Number(i.count), firstDate: i.firstDate, note,
-      existingPurchaseId: ctx.existingPurchaseId, newPurchase: ctx.newPurchase, feeTransactionId: fee > 0 ? ctx.feeId : null, feeCategoryId: fee > 0 ? i.feeCategoryId : null,
+      existingPurchaseId: ctx.existingPurchaseId, newPurchase: ctx.newPurchase, feeTransactionId: fee > 0 ? ctx.feeId : null, feeCategoryId: fee > 0 ? i.feeCategoryId : null, purchaseSplit: null, feeSplit: null,
     },
   }
 }

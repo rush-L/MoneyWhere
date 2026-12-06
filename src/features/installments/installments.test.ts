@@ -241,7 +241,7 @@ describe('plan form parsing', () => {
   const form = { fee: '300', feeCategoryId: 'c2', count: '3', firstDate: '2026-11-15', payFromId: 'cash', note: ' Laptop ' }
   it('builds the call arguments with the ids, trimmed note and the fee in minor units', () => {
     const r = parsePlanForm(form, ctx)
-    expect(r).toEqual({ ok: true, value: { planId: 'plan-1', accountId: 'visa', payFromId: 'cash', principal: 1000000, fee: 30000, count: 3, firstDate: '2026-11-15', note: 'Laptop', existingPurchaseId: null, newPurchase: ctx.newPurchase, feeTransactionId: 'fee-1', feeCategoryId: 'c2' } })
+    expect(r).toEqual({ ok: true, value: { planId: 'plan-1', accountId: 'visa', payFromId: 'cash', principal: 1000000, fee: 30000, count: 3, firstDate: '2026-11-15', note: 'Laptop', existingPurchaseId: null, newPurchase: ctx.newPurchase, feeTransactionId: 'fee-1', feeCategoryId: 'c2', purchaseSplit: null, feeSplit: null } })
   })
   it('no fee: no fee expense id or category; an empty fee is zero', () => {
     const r = parsePlanForm({ ...form, fee: '', feeCategoryId: '' }, ctx)
@@ -268,7 +268,7 @@ describe('plan form parsing', () => {
     const l = { accountId: 'car', principal: '50000', count: '12', firstDate: '2026-12-01', payFromId: '', note: '' }
     expect(parseLoanForm(l, 'plan-2')).toEqual({
       ok: true,
-      value: { planId: 'plan-2', accountId: 'car', payFromId: null, principal: 5000000, fee: 0, count: 12, firstDate: '2026-12-01', note: null, existingPurchaseId: null, newPurchase: null, feeTransactionId: null, feeCategoryId: null },
+      value: { planId: 'plan-2', accountId: 'car', payFromId: null, principal: 5000000, fee: 0, count: 12, firstDate: '2026-12-01', note: null, existingPurchaseId: null, newPurchase: null, feeTransactionId: null, feeCategoryId: null, purchaseSplit: null, feeSplit: null },
     })
     expect(parseLoanForm({ ...l, accountId: '' }, 'p')).toMatchObject({ ok: false })
     expect(parseLoanForm({ ...l, principal: '0' }, 'p')).toMatchObject({ ok: false })

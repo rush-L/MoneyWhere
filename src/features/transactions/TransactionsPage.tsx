@@ -15,6 +15,7 @@ import { confirmPayer, recurringMarker, withLink } from '../recurring/recurring'
 import { templateSplitState } from '../recurring/recurringSplit'
 import { ConvertToPlanDialog } from '../installments/ConvertToPlanDialog'
 import { InstallmentFields } from '../installments/InstallmentFields'
+import { feeSplitPreview, feeSplitState } from '../installments/installmentSplit'
 import { createInstallmentService } from '../installments/installmentService'
 import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
 import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
@@ -283,12 +284,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const instPlan = instTx?.ok ? planFor(instTx.value.amount_minor, instTx.value.note, instTx.value.paid_by_user_id ?? null) : null
   const instPreview = instTx?.ok && instPlan?.ok ? previewText(instTx.value.amount_minor, instPlan.value.fee, instPlan.value.count, formatPeso) : null
 
-  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split. Of the linked entries only a recurring confirmation (spec 9.3) is split; wishlist, fund and installment entries are not.
+  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split. Of the linked entries a recurring confirmation (spec 9.3), Mark bought and Spend from fund show it (wishlist funding and installment payments are transfers); a new card purchase paid in installments shows it too (its fee follows the purchase).
   const existingSplit = editing ? (splitById.get(editing.id) ?? null) : null
-  const splitVisible = form.type === 'expense' && (!link || isRecurringPrefill(link)) && !instOn && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
+  const splitVisible = form.type === 'expense' && (!link || isRecurringPrefill(link) || isWishlistPrefill(link) || isFundPrefill(link)) && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
   // Confirming a rule: the split starts from the rule's template against the current members (a participant who left is dropped, with a note).
   const templateStart = !editing && link && isRecurringPrefill(link) ? templateSplitState(link.splitTemplate, people) : null
-  const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !heard && !editing && !link, existing: existingSplit, people })
+  const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !editing && !(link && isRecurringPrefill(link)), existing: existingSplit, people })
   const amountMinor = parseMinorStrict(form.amount)
   const payerForSplit = payerId || null
 
@@ -302,11 +303,20 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       if (!online || !supabase) return setFormError(INSTALLMENTS_NEED_CONNECTION)
       const p = planFor(parsed.value.amount_minor, parsed.value.note, parsed.value.paid_by_user_id ?? null)
       if (!p.ok) return setFormError(p.error)
+      let plan = p.value
+      if (splitVisible) {
+        // The purchase's split, and the fee's, which follows it (spec 9.5): both are checked here, and the server validates each again.
+        const bp = buildSplit(splitEffective, parsed.value.amount_minor, payerForSplit, people ?? [], null)
+        if (!bp.ok) return setFormError(bp.error)
+        const bf = plan.fee > 0 ? buildSplit(feeSplitState(splitEffective), plan.fee, payerForSplit, people ?? [], null) : null
+        if (bf && !bf.ok) return setFormError(bf.error)
+        plan = { ...plan, purchaseSplit: bp.split, feeSplit: bf?.ok ? bf.split : null }
+      }
       setBusy(true)
       setFormError(null)
       setNotice(null)
       try {
-        await createInstallmentService(supabase).create(p.value) // purchase, fee and plan: all or nothing
+        await createInstallmentService(supabase).create(plan) // purchase, fee and plan: all or nothing
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         lastType.current = parsed.value.type
         setForm(blank(parsed.value.type, parsed.value.account_id))
@@ -352,7 +362,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setSplitState(null)
@@ -650,7 +660,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 </label>
                 {!online && <small className="field-hint">{INSTALLMENTS_NEED_CONNECTION}</small>}
                 {instOn && (
-                  <InstallmentFields value={instEffective} onChange={(p) => setInstRaw({ ...instRaw, ...p })} accounts={accounts} categories={categories} preview={instPreview} firstDateValid={instPlan?.ok ? instPlan.value.firstDate : null} disabled={busy} />
+                  <InstallmentFields value={instEffective} onChange={(p) => setInstRaw({ ...instRaw, ...p })} accounts={accounts} categories={categories} preview={instPreview} feeSplitNote={splitVisible && instPlan?.ok ? feeSplitPreview(splitEffective, instPlan.value.fee) : null} firstDateValid={instPlan?.ok ? instPlan.value.firstDate : null} disabled={busy} />
                 )}
               </fieldset>
             )}
