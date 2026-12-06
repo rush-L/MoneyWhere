@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, FUND_LINK_LOCKED_CODE, FUND_LINK_LOCKED_MESSAGE, FundLinkLockedError, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, FUND_LINK_LOCKED_CODE, FUND_LINK_LOCKED_MESSAGE, FundLinkLockedError, IntegrityError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, SplitRefusedError, splitRefusal, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { TRANSACTION_COLUMNS, withoutLink, type NewTransaction, type TransactionRow } from './transaction'
 
@@ -57,8 +57,12 @@ export function createTransactionService(client: SupabaseClient) {
      * so a same-id replay is never mistaken for it.
      */
     async send(id: string, userId: string, t: NewTransaction): Promise<void> {
-      const { error, status } = await client.from('transactions').insert({ id, ...t })
+      // The split rides in the same INSERT as `split_input`: the database turns it into rows in the same statement, so the expense and its shares are atomic and a replay (same id) writes nothing twice.
+      const { split, ...row } = t
+      const { error, status } = await client.from('transactions').insert({ id, ...row, ...(split ? { split_input: split } : {}) })
       if (!error) return
+      const refused = splitRefusal(error)
+      if (refused) throw refused
       if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(OCCURRENCE_KEY)) throw new OccurrenceTakenError()
       if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(WISHLIST_PURCHASE_KEY)) throw new ItemBoughtError()
       if (error.code === '23505' && `${error.message} ${error.details ?? ''}`.includes(PAYMENT_KEY)) throw new PaymentTakenError()
@@ -90,13 +94,15 @@ export function createTransactionService(client: SupabaseClient) {
         p_mutation_id: m.mutationId, p_op: m.op, p_transaction_id: m.id, p_expected_version: m.expectedVersion, p_payload: m.payload && withoutLink(m.payload), p_own_only: m.ownOnly,
       })
       if (error?.code === FUND_LINK_LOCKED_CODE) throw new FundLinkLockedError()
+      const refused = error && splitRefusal(error)
+      if (refused) throw refused
       if (error) throw { code: error.code, message: error.message, status } satisfies SendFailure
       return data as MutationOutcome
     },
     /** `expectedVersion` is the version of the row the user saw; if someone changed it since, nothing is overwritten. */
     async update(id: string, expectedVersion: number | undefined, t: NewTransaction, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'UPDATE', id, expectedVersion: expectedVersion ?? null, payload: t, ownOnly: false })
-        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : e instanceof FundLinkLockedError ? FUND_LINK_LOCKED_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
+        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : e instanceof SplitRefusedError ? e.message : e instanceof FundLinkLockedError ? FUND_LINK_LOCKED_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction. Your edit was not saved; the latest version is shown.')
       fail('Could not save the transaction. You can only edit transactions you created.', r)

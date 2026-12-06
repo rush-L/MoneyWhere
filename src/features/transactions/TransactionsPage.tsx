@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { formatMinor, formatPeso } from '../../domain/finance'
+import { formatMinor, formatPeso, type Participant, type SplitExpense } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
 import { isCreditType, type Account } from '../accounts/account'
 import { createAccountService } from '../accounts/accountService'
@@ -20,8 +20,12 @@ import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote
 import { createWishlistService } from '../wishlist/wishlistService'
 import { capMessage, fundMarker, fundPrefillNote, fundSpendError, isFundLocked, isFundPrefill, withFundLink } from '../reserved/reserved'
 import { createReservedFundService } from '../reserved/reservedFundService'
-import { memberLabels, participantLabel } from '../wallets/membership'
-import { createMembershipService } from '../wallets/membershipService'
+import { participantLabel } from '../wallets/membership'
+import { useWalletMembers } from '../wallets/membersSnapshot'
+import { partyLabeler, projectSplits, memberName } from '../split/split'
+import { createSplitService } from '../split/splitService'
+import { SplitSection } from '../split/SplitSection'
+import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, isPayment, resolvePayer, todayLocal, type TransactionRow } from './transaction'
 import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
@@ -59,7 +63,8 @@ const SAVED = 'Saved'
 /** `wishlist`: item names of this wallet, to label linked transactions. Absent in a snapshot saved before the Wishlist existed. */
 /** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
 /** `funds`: fund names of the wallet, to label expenses spent from a fund. Absent in a snapshot saved before reserved funds existed. */
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string> }
+/** `splits`: the wallet's split expenses (spec 9.6), to mark them and to edit a split. Absent in a snapshot saved before Split mode: a split is then unknown, never "not split". */
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string>; splits?: SplitExpense[] }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
@@ -79,6 +84,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [wishlistNames, setWishlistNames] = useState<Record<string, string> | undefined>(undefined)
   const [plans, setPlans] = useState<InstallmentPlan[] | undefined>(undefined)
   const [fundNames, setFundNames] = useState<Record<string, string> | undefined>(undefined)
+  const [txSplits, setTxSplits] = useState<SplitExpense[] | undefined>(undefined)
+  const [splitState, setSplitState] = useState<SplitFormState | null>(null) // null = untouched: the section shows its starting state, derived from the member list as it loads
   const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
   const [instRaw, setInstRaw] = useState<PlanFormInput>(emptyPlanForm)
   const [instIds, setInstIds] = useState(() => ({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })) // one set per form opening: a retry after a lost response finds the plan
@@ -130,21 +137,23 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setWishlistNames(data.wishlist)
         setPlans(data.plans)
         setFundNames(data.funds)
+        setTxSplits(data.splits)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats, wishlist, planList, funds] = await Promise.all([
+        const [list, accs, cats, wishlist, planList, funds, splits] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
           createWishlistService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
           createInstallmentService(supabase!).list(wallet.id).catch(() => undefined), // labels and the convert action only
           createReservedFundService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
+          createSplitService(supabase!).expenses(wallet.id).catch(() => undefined), // unknown splits are never shown as "not split"
         ])
-        return { list, accs, cats, wishlist, plans: planList, funds }
+        return { list, accs, cats, wishlist, plans: planList, funds, splits }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -165,16 +174,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   }, [localAccounts, txs, items, wallet.id])
 
   // Current members of this wallet (null until loaded, or offline): the only source of names. Someone not in it is a former member.
-  const memberService = useMemo(() => (supabase ? createMembershipService(supabase) : null), [])
-  const [labels, setLabels] = useState<Map<string, string> | null>(null)
-  useEffect(() => {
-    let live = true
-    memberService?.listMembers(wallet.id).then(
-      (m) => live && setLabels(memberLabels(m, userId)),
-      () => {}, // offline or failed: keep what we have; unknown people show as "Another member"
-    )
-    return () => { live = false }
-  }, [memberService, wallet.id, userId, syncedTick])
+  // A member list saved on this device (offline) is used only for the Split section; names elsewhere stay "Another member" until the server answers.
+  const { members, labels: memberLabelMap, fromSnapshot } = useWalletMembers(wallet.id, userId, syncedTick)
+  const labels = fromSnapshot ? null : memberLabelMap
+  const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
+  const splitById = useMemo(() => new Map(projectSplits(txSplits ?? [], txs ?? [], items, wallet.id).expenses.map((x) => [x.id, x])), [txSplits, txs, items, wallet.id])
+  const splitsKnown = txSplits !== undefined
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const categoryName = (id: string | null) => (id ? (categories.find((c) => c.id === id)?.name ?? 'Unknown category') : '—')
@@ -267,6 +272,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const instPlan = instTx?.ok ? planFor(instTx.value.amount_minor, instTx.value.note, instTx.value.paid_by_user_id ?? null) : null
   const instPreview = instTx?.ok && instPlan?.ok ? previewText(instTx.value.amount_minor, instPlan.value.fee, instPlan.value.count, formatPeso) : null
 
+  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split; never for a linked entry (recurring, wishlist, fund, installments).
+  const existingSplit = editing ? (splitById.get(editing.id) ?? null) : null
+  const splitVisible = form.type === 'expense' && !link && !instOn && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
+  const splitEffective = splitState ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !heard && !editing, existing: existingSplit, people })
+  const amountMinor = parseMinorStrict(form.amount)
+  const payerForSplit = payerId || null
+
   async function save(ev: FormEvent) {
     ev.preventDefault()
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
@@ -309,18 +321,28 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       if (!itemFundId) return setFormError(`Spending from "${wishlistLink.fundName ?? 'the fund'}" records an expense from the fund's account.`)
       if (parsed.value.amount_minor > wishlistLink.capMinor) return setFormError(capMessage('spend', wishlistLink.capMinor))
     }
+    let value = parsed.value
+    if (splitVisible) {
+      const b = buildSplit(splitEffective, parsed.value.amount_minor, payerForSplit, people ?? [], existingSplit)
+      if (!b.ok) return setFormError(b.error)
+      if (editing) value = { ...value, split: b.split } // null removes it
+      else if (b.split) value = { ...value, split: b.split }
+    } else if (editing && !splitsKnown && editing.type === 'expense' && parsed.value.type === 'expense' && parsed.value.amount_minor !== editing.amount_minor) {
+      return setFormError("This device doesn't have the expense's split details yet, so its amount can't change. Connect to the internet and try again.")
+    }
     setBusy(true)
     setFormError(null)
     setNotice(null)
     try {
       if (editing) {
-        setNotice((await editTransaction(wallet.id, editing, parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await editTransaction(wallet.id, editing, value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : parsed.value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(parsed.value, wishlistLink), itemFundId) : withWishlistLink(parsed.value, wishlistLink)) : fundLink ? withFundLink(parsed.value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(parsed.value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
+        setSplitState(null)
         setForm(blank(link ? lastType.current : parsed.value.type, parsed.value.account_id)) // keep type and account for the next one
         setLink(null)
         if (wishlistLink) onWishlistSaved?.() // back to the Wishlist tab, where Funded and the status already include this item
@@ -355,6 +377,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   function openAdd() {
     setFormError(null)
+    setSplitState(null)
     if (!editing) {
       // Pre-fill the remembered account only if this wallet still has it; the destination of a transfer is never pre-filled.
       const ids = accounts.map((a) => a.id)
@@ -368,12 +391,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setEditing(null)
     setFormError(null)
     setLink(c)
+    setSplitState(null)
     setForm({ type: c.type, accountId: c.accountId, destinationAccountId: c.destinationAccountId, categoryId: c.categoryId, amount: c.amount, date: c.date, note: c.note, paidByUserId: '', keepFormer: false })
     setFormOpen(true)
   }
 
   function startEdit(t: TransactionRow) {
     setLink(null)
+    setSplitState(null)
     setEditing(t)
     setFormError(null)
     setFormOpen(true)
@@ -381,6 +406,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   }
   function cancelEdit() {
     setLink(null)
+    setSplitState(null)
     setEditing(null)
     setFormError(null)
     setForm(blank(lastType.current))
@@ -391,6 +417,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     if (editing) cancelEdit()
     else if (link) {
       setLink(null) // a confirmation that was not saved leaves nothing behind: the next new transaction must not carry its link
+      setSplitState(null)
       setForm(blank(lastType.current))
       setFormOpen(false)
     } else setFormOpen(false)
@@ -482,6 +509,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   <div className="tx-body">
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
+                    {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
                     <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
@@ -594,6 +622,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 </select>
               </Field>
             )}
+            {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={amountMinor} payerId={payerForSplit} people={people} labels={memberLabelMap} existing={existingSplit} disabled={busy} />}
+            {editing && editing.type === 'expense' && !splitsKnown && <p role="status" className="note">Split details aren&apos;t saved on this device yet, so this expense&apos;s split is kept as it is and its amount can&apos;t change. Connect to the internet to change it.</p>}
             {instAvailable && (
               <fieldset className="inst-box" disabled={busy}>
                 <legend>Installments</legend>
@@ -615,5 +645,20 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         </Dialog>
       )}
     </>
+  )
+}
+
+/** "Split · 3 people": the marker on a split expense; opened, it lists each participant's share (spec 9.6). */
+function SplitDetails({ split, labeler }: { split: SplitExpense; labeler: (id: string | null) => string }) {
+  const n = split.shares.length
+  return (
+    <details className="split-details">
+      <summary>Split · {n} {n === 1 ? 'person' : 'people'}</summary>
+      <ul>
+        {split.shares.map((s, i) => (
+          <li key={`${s.user_id ?? 'deleted'}-${i}`}><span>{labeler(s.user_id)}</span><b>{formatPeso(s.amount_minor)}</b></li>
+        ))}
+      </ul>
+    </details>
   )
 }

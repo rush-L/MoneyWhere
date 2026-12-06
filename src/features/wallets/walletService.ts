@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { walletFromRow, type Wallet, type WalletRow } from './wallet'
+import { MODE_ARCHIVED_MESSAGE, walletFromRow, type Wallet, type WalletMode, type WalletRow } from './wallet'
 
 /** Message is always safe to show to the user. */
 export class WalletError extends Error {}
@@ -42,6 +42,11 @@ export function createWalletService(client: SupabaseClient) {
     async unarchive(walletId: string): Promise<void> {
       const { error } = await client.rpc('unarchive_wallet', { p_wallet_id: walletId })
       if (error) fail(error.code === '42501' ? 'Only the wallet owner can unarchive it.' : 'Could not unarchive the wallet. Nothing was changed. Please try again.', error)
+    },
+    /** Owner only, enforced by the RPC; refused while archived. Needs a connection; never queued. Forward-only: no existing expense, split or settlement changes (spec section 5). */
+    async setMode(walletId: string, mode: WalletMode): Promise<void> {
+      const { error } = await client.rpc('set_wallet_mode', { p_wallet_id: walletId, p_mode: mode })
+      if (error) fail(error.code === '42501' ? 'Only the wallet owner can change the mode.' : error.code === 'MW002' ? MODE_ARCHIVED_MESSAGE : 'Could not change the mode. Nothing was changed. Please try again.', error)
     },
     /**
      * Owner only, enforced by RLS. Cascades to accounts, categories, budgets, transactions and memberships, for every member.

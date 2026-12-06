@@ -47,6 +47,9 @@ export async function purgeUserSnapshots(userId: string, open: () => Promise<IDB
 export const walletsKey = (userId: string) => `${userId}:wallets`
 export const walletKey = (userId: string, walletId: string) => `${userId}:wallet:${walletId}`
 
+/** The wallet's current members (spec 14, Split mode): lets the offline expense form offer them. Removed on sign-out with the other snapshots. */
+export const membersKey = (userId: string, walletId: string) => `${userId}:members:${walletId}`
+
 export type ReadResult<T> = { data: T; stale: boolean; revalidating?: boolean }
 
 /**

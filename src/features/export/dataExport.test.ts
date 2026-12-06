@@ -71,6 +71,14 @@ const wallet: WalletExportInput = {
   installmentPlans: [plan({ id: 'ip1' }), plan({ id: 'ip2', created_by: GONE, ended_at: '2026-12-01T00:00:00Z', purchase_transaction_id: null, note: null }), plan({ id: 'ip3', created_by: null })],
   reservedFunds: [fundRow({ id: 'f1', schedule_amount_minor: 50000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-11-01', schedule_end_date: null }), fundRow({ id: 'f2', name: 'Laptop', created_by: GONE, target_amount_minor: null, target_date: null, note: null, wishlist_item_id: 'i1' })],
   reservedFundSkips: [{ fund_id: 'f1', occurrence_date: '2026-12-01' }, { fund_id: 'f1', occurrence_date: '2026-11-15' }],
+  splits: [
+    { id: 't1', method: 'equal', payer: ME, shares: [{ user_id: ME, amount_minor: 2500 }, { user_id: BELLA, amount_minor: 2500 }] },
+    { id: 't2', method: 'percentage', payer: GONE, shares: [{ user_id: BELLA, amount_minor: 3000, percentage_bp: 3000 }, { user_id: GONE, amount_minor: 3500, percentage_bp: 3500 }, { user_id: null, amount_minor: 3500, percentage_bp: 3500 }] },
+  ],
+  settlements: [
+    { id: 's1', payer_user_id: BELLA, receiver_user_id: ME, amount_minor: 2500, date: '2026-10-05', note: 'cash', created_by: BELLA, created_at: '2026-10-05T01:00:00Z' },
+    { id: 's2', payer_user_id: GONE, receiver_user_id: null, amount_minor: 100, date: '2026-10-06', note: null, created_by: null, created_at: '2026-10-06T01:00:00Z' },
+  ],
   reservedFundEntries: [entryRow({ id: 'e1', fund_id: 'f1', occurrence_date: '2026-11-01' }), entryRow({ id: 'e2', fund_id: 'f1', kind: 'release', amount_minor: 100000, created_by: BELLA, note: 'oops' }), entryRow({ id: 'e3', fund_id: 'f2', created_by: null })],
 }
 const input: ExportInput = {
@@ -88,7 +96,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -101,7 +109,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'reserved_funds', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'reserved_funds', 'splits', 'settlements', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -336,5 +344,42 @@ describe('reserved funds (spec 12.3)', () => {
     const out = buildExport({ ...input, wallets: [{ ...wallet, reservedFunds: [], reservedFundEntries: [], reservedFundSkips: [] }] })
     expect(out.wallets[0]!.reserved_funds).toEqual([])
     expect(out.counts.reserved_funds).toBe(0)
+  })
+})
+
+describe('split mode (spec 9.6)', () => {
+  it('exports the wallet mode', () => {
+    expect(w.mode).toBe('shared_log')
+    expect(buildExport({ ...input, wallets: [{ ...wallet, wallet: { ...wallet.wallet, mode: 'split' } }] }).wallets[0]!.mode).toBe('split')
+  })
+  it('exports each split field by field: method, payer and every share with basis points for Percentage only', () => {
+    expect(w.splits[0]).toEqual({
+      transaction_id: 't1', method: 'equal', currency: 'PHP', paid_by_user_id: ME, paid_by_label: 'Me Myself',
+      shares: [{ user_id: ME, label: 'Me Myself', amount_minor: 2500, percentage_bp: null }, { user_id: BELLA, label: 'Bella', amount_minor: 2500, percentage_bp: null }],
+    })
+    expect(w.splits[1]!.shares.map((x) => x.percentage_bp)).toEqual([3000, 3500, 3500])
+  })
+  it('a participant who is not a current member, and a deleted account, are null with the label Former member', () => {
+    expect(w.splits[1]).toMatchObject({ paid_by_user_id: null, paid_by_label: 'Former member' })
+    expect(w.splits[1]!.shares[1]).toEqual({ user_id: null, label: 'Former member', amount_minor: 3500, percentage_bp: 3500 })
+    expect(w.splits[1]!.shares[2]).toEqual({ user_id: null, label: 'Former member', amount_minor: 3500, percentage_bp: 3500 })
+    expect(JSON.stringify([w.splits, w.settlements])).not.toContain(GONE)
+  })
+  it('exports each settlement field by field, anonymized parties as null + Former member', () => {
+    expect(w.settlements[0]).toEqual({
+      id: 's1', payer_user_id: BELLA, payer_label: 'Bella', receiver_user_id: ME, receiver_label: 'Me Myself', amount_minor: 2500, currency: 'PHP', date: '2026-10-05', note: 'cash',
+      created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-05T01:00:00Z',
+    })
+    expect(w.settlements[1]).toMatchObject({ payer_user_id: null, payer_label: 'Former member', receiver_user_id: null, created_by: null })
+  })
+  it('only the named fields can reach the file, whatever the input carries', () => {
+    const noisy = { id: 't1', method: 'equal' as const, payer: ME, email: 'x@y.z', shares: [{ user_id: ME, amount_minor: 1, secret: 'x' }] }
+    const out = buildExport({ ...input, wallets: [{ ...wallet, splits: [noisy as never] }] })
+    expect(JSON.stringify(out.wallets[0]!.splits)).not.toMatch(/x@y\.z|secret/)
+  })
+  it('a wallet without splits or settlements exports empty lists', () => {
+    const out = buildExport({ ...input, wallets: [{ ...wallet, splits: undefined, settlements: undefined }] })
+    expect(out.wallets[0]!.splits).toEqual([])
+    expect(out.wallets[0]!.settlements).toEqual([])
   })
 })

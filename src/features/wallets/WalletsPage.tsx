@@ -121,7 +121,7 @@ export function WalletsPage({ userId, openWallet = null, quickAdd = null, confir
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} onSpend={(p) => { setSpend(p); setSelected({ wallet, page: 'transactions' }) }} />
       : selected.page === 'recurring' ? <RecurringPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />
-      : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} onArchiveChanged={(archived) => { setSelected({ wallet: { ...wallet, archivedAt: archived ? new Date().toISOString() : null }, page: 'members' }); void load() }} />
+      : selected.page === 'members' ? <MembersPanel wallet={wallet} userId={userId} onLeft={() => { setSelected(null); void load() }} onDeleted={() => { setSelected(null); void load() }} onTransferred={() => { setSelected({ wallet: { ...wallet, role: 'member' }, page: 'members' }); void load() }} onArchiveChanged={(archived) => { setSelected({ wallet: { ...wallet, archivedAt: archived ? new Date().toISOString() : null }, page: 'members' }); void load() }} onModeChanged={(mode) => { setSelected({ wallet: { ...wallet, mode }, page: 'members' }); void load() }} />
       : <CategoriesPage wallet={wallet} userId={userId} />
     return (
       <div className="wallet-shell">

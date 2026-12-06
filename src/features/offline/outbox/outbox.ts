@@ -149,7 +149,9 @@ export function createOutbox(db: IDBDatabase) {
         const wish = cur.op === 'CREATE' && cur.payload?.wishlist_item_id ? { wishlist_item_id: cur.payload.wishlist_item_id } : {}
         const inst = cur.op === 'CREATE' && cur.payload?.installment_plan_id ? { installment_plan_id: cur.payload.installment_plan_id, installment_number: cur.payload.installment_number ?? null } : {}
         const fundLink = cur.op === 'CREATE' && cur.payload?.reserved_fund_id ? { reserved_fund_id: cur.payload.reserved_fund_id } : {}
-        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish, ...inst, ...fundLink } })
+        // An edit that says nothing about the split (key absent) keeps the queued create's split.
+        const split = a.payload.split === undefined && cur.payload?.split !== undefined ? { split: cur.payload.split } : {}
+        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish, ...inst, ...fundLink, ...split } })
       }
       await committed(tx)
       notify()

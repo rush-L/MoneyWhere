@@ -83,3 +83,20 @@ describe('wallet archive / unarchive', () => {
     await expect(other.unarchive('w1')).rejects.not.toThrow(/secret/)
   })
 })
+
+describe('wallet mode (spec section 5)', () => {
+  const rpcClient = (error: { code?: string } | null) => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error })
+    return { rpc, svc: createWalletService({ rpc } as unknown as SupabaseClient) }
+  }
+  it('calls the owner-only RPC with the wallet and the mode', async () => {
+    const c = rpcClient(null)
+    await c.svc.setMode('w1', 'split')
+    expect(c.rpc).toHaveBeenCalledWith('set_wallet_mode', { p_wallet_id: 'w1', p_mode: 'split' })
+  })
+  it('names why it was refused: not the owner, or archived', async () => {
+    await expect(rpcClient({ code: '42501' }).svc.setMode('w1', 'split')).rejects.toThrow('Only the wallet owner can change the mode.')
+    await expect(rpcClient({ code: 'MW002' }).svc.setMode('w1', 'split')).rejects.toThrow('This wallet is archived. Unarchive it to change its mode.')
+    await expect(rpcClient({ code: 'XX000' }).svc.setMode('w1', 'shared_log')).rejects.toBeInstanceOf(WalletError)
+  })
+})

@@ -1,12 +1,14 @@
 import { DEFAULT_CURRENCY, type Currency } from '../../domain/finance'
 
 export type WalletRole = 'owner' | 'member'
+/** Shared Log (the default) or Split (spec section 5). */
+export type WalletMode = 'shared_log' | 'split'
 
 export interface Wallet {
   id: string
   name: string
   currency: Currency
-  mode: 'shared_log'
+  mode: WalletMode
   role: WalletRole
   createdAt: string
   /** ISO timestamp when the owner archived the wallet; null when active. Cached snapshots that predate archiving lack it: treated as active. */
@@ -29,7 +31,7 @@ export function walletFromRow(r: WalletRow): Wallet {
     id: r.id,
     name: r.name,
     currency: r.currency as Currency,
-    mode: 'shared_log',
+    mode: r.mode === 'split' ? 'split' : 'shared_log', // a snapshot saved before Split mode says shared_log
     role: r.wallet_members[0]?.role === 'owner' ? 'owner' : 'member',
     createdAt: r.created_at,
     archivedAt: r.archived_at ?? null,
@@ -48,6 +50,8 @@ export const DELETE_PENDING_MESSAGE = 'This wallet has changes that have not syn
 export const hasPendingForWallet = (items: readonly { wallet_id: string; status?: string }[], walletId: string): boolean => items.some((i) => i.wallet_id === walletId)
 
 export const ARCHIVED_MESSAGE = 'This wallet is archived. The owner can unarchive it to add or change transactions.'
+export const MODE_ARCHIVED_MESSAGE = 'This wallet is archived. Unarchive it to change its mode.'
+export const MODE_OFFLINE_MESSAGE = 'Changing the wallet mode needs an internet connection.'
 export const ARCHIVE_PENDING_MESSAGE = 'This wallet has changes that have not synced yet. Sync or discard them first.'
 export const ARCHIVE_OFFLINE_MESSAGE = 'Archiving or unarchiving a wallet needs an internet connection.'
 

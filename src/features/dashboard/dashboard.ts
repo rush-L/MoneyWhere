@@ -4,6 +4,7 @@ import { toRolloverBudget, type Budget } from '../budgets/budget'
 import type { CarryData } from '../budgets/carry'
 import type { SpendRow } from '../budgets/budgetService'
 import { colorOf, type Category, type CategoryColor } from '../categories/category'
+import type { SplitBaseline } from '../split/split'
 import { syncCounts } from '../offline/syncLabels'
 import type { FundsBaseline, FundsFigures } from '../reserved/reserved'
 import { todayLocal } from '../transactions/transaction'
@@ -71,10 +72,12 @@ export interface DashboardInputs {
   confirmed: readonly string[]
   /** The wallet's funds, entries and linked expenses (spec 12.3), saved with this snapshot. Optional only so snapshots cached before the feature still load: without it no Reserved figure is shown (they revalidate). */
   funds?: FundsBaseline
+  /** The wallet's split expenses and settlements (spec 9.6), saved with this snapshot. Optional only so snapshots cached before the feature still load: without it the Balances card says "Balances need a connection" (they revalidate). */
+  splits?: SplitBaseline
 }
 
 /** Pure projection of already-loaded data; every number comes from the finance domain. `fundFigures`: the funds' figures with pending items (null/absent = unknown or none). */
-export function buildDashboard(i: Omit<DashboardInputs, 'confirmed' | 'funds'> & { fundFigures?: FundsFigures | null }, today: string = todayLocal()): DashboardData {
+export function buildDashboard(i: Omit<DashboardInputs, 'confirmed' | 'funds' | 'splits'> & { fundFigures?: FundsFigures | null }, today: string = todayLocal()): DashboardData {
   // `spend` may hold expense, income and transfer rows (after the pending projection): each domain function keeps only its own type.
   // Chain rows (carry.spend) must already be inside `spend` for the carry, like pending items (see projectDashboard); the month's own figures filter by month.
   const lines = i.carry ? computeRollover(i.carry.budgets.map(toRolloverBudget), spentLookup(i.spend, i.categories), i.month) : null
