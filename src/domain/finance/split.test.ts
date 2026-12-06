@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allSettled, computeEqual, computeExact, computePercentage, formatBp, leftoverRecipient, netBalances, parsePercentBp, positionOf, sameSplit, splitIsConsistent, suggestPayments, type Nets, type Participant, type SplitExpense, type SplitResult } from './split'
+import { allSettled, computeEqual, computeExact, computePercentage, formatBp, leftoverRecipient, netBalances, pairBalances, pairDetail, parsePercentBp, positionOf, sameSplit, splitIsConsistent, suggestPayments, type Nets, type Participant, type SplitExpense, type SplitResult } from './split'
 
 const A: Participant = { id: 'a', name: 'Alice' }
 const B: Participant = { id: 'b', name: 'Bella' }
@@ -222,5 +222,80 @@ describe('suggestPayments', () => {
   })
   it('former members (ids not among the members) are still suggested', () => {
     expect(suggestPayments(nets({ a: 1000, ghost: -1000 }), nameOf)).toEqual([{ from: 'ghost', to: 'a', amount: 1000 }])
+  })
+})
+describe('pairBalances / pairDetail (spec 9.6)', () => {
+  const ex = (id: string, payer: string | null, date: string | undefined, ...s: [string | null, number][]): SplitExpense => ({ id, method: 'exact', payer, ...(date ? { date } : {}), shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
+  const st = (id: string, payer: string | null, receiver: string | null, amount_minor: number, date = '2026-11-01') => ({ id, payer_user_id: payer, receiver_user_id: receiver, amount_minor, date })
+  const amountOf = (pairs: ReturnType<typeof pairBalances>, a: string | null, b: string | null) => pairs.find((p) => p.a === a && p.b === b)?.amount
+
+  it('splits paid by either side net against each other; a positive pair means the second person owes the first', () => {
+    const pairs = pairBalances([ex('t1', 'a', undefined, ['b', 3000]), ex('t2', 'b', undefined, ['a', 1200])], [])
+    expect(pairs).toEqual([{ a: 'a', b: 'b', amount: 1800 }])
+    expect(pairBalances([ex('t1', 'b', undefined, ['a', 500])], [])).toEqual([{ a: 'a', b: 'b', amount: -500 }])
+  })
+  it('settlements count in both directions', () => {
+    const e = [ex('t1', 'a', undefined, ['b', 3000])]
+    expect(pairBalances(e, [st('s1', 'b', 'a', 1000)])).toEqual([{ a: 'a', b: 'b', amount: 2000 }])
+    expect(pairBalances(e, [st('s1', 'a', 'b', 500)])).toEqual([{ a: 'a', b: 'b', amount: 3500 }]) // a paid b: turns the balance further
+    expect(pairBalances(e, [st('s1', 'b', 'a', 3000)])).toEqual([]) // zero pairs are dropped
+  })
+  it("the payer's own share and zero shares count in no pair", () => {
+    expect(pairBalances([ex('t1', 'a', undefined, ['a', 4000], ['b', 0])], [])).toEqual([])
+    expect(pairBalances([ex('t1', 'a', undefined, ['a', 4000], ['b', 1000])], [])).toEqual([{ a: 'a', b: 'b', amount: 1000 }])
+  })
+  it('a deleted account (null) is a party, sorted first, and keeps its own pair with each member', () => {
+    const pairs = pairBalances([ex('t1', 'a', undefined, [null, 700], ['b', 300]), ex('t2', null, undefined, ['b', 200])], [st('s1', null, 'a', 100)])
+    expect(pairs).toEqual([{ a: null, b: 'a', amount: -600 }, { a: null, b: 'b', amount: 200 }, { a: 'a', b: 'b', amount: 300 }])
+    expect(amountOf(pairs, null, 'a')).toBe(-600) // a is owed 700 by the deleted account, who paid back 100
+  })
+  it('is returned in a fixed order whatever the input order', () => {
+    const e = [ex('t1', 'c', undefined, ['a', 100], ['b', 200]), ex('t2', 'b', undefined, ['a', 300])]
+    const keys = (p: ReturnType<typeof pairBalances>) => p.map((x) => `${x.a}${x.b}`)
+    expect(keys(pairBalances(e, []))).toEqual(['ab', 'ac', 'bc'])
+    expect(keys(pairBalances([...e].reverse(), []))).toEqual(['ab', 'ac', 'bc'])
+  })
+  it("property: each member's pairs add up to their net, and the pairs add up to zero", () => {
+    const fixtures: [SplitExpense[], ReturnType<typeof st>[]][] = [
+      [[ex('1', 'a', undefined, ['a', 1000], ['b', 2000], ['c', 3000])], []],
+      [[ex('1', 'a', undefined, ['b', 2000], ['c', 3000]), ex('2', 'b', undefined, ['a', 700], ['c', 1]), ex('3', 'c', undefined, ['a', 5], ['b', 6])], [st('s1', 'b', 'a', 900), st('s2', 'a', 'c', 40)]],
+      [[ex('1', null, undefined, ['a', 10], [null, 5], ['b', 20]), ex('2', 'a', undefined, [null, 33], [null, 2], ['b', 0])], [st('s1', null, 'b', 7), st('s2', 'a', null, 11)]],
+      [[ex('1', 'a', undefined, ['b', 100]), ex('2', 'b', undefined, ['a', 100])], [st('s1', 'a', 'b', 50), st('s2', 'b', 'a', 50)]],
+      [[], [st('s1', 'a', 'b', 999)]],
+    ]
+    for (const [e, s] of fixtures) {
+      const nets = netBalances(e, s)
+      const pairs = pairBalances(e, s)
+      const sumFor = (id: string | null) => pairs.reduce((t, p) => (p.a === id ? t + p.amount : p.b === id ? t - p.amount : t), 0)
+      for (const id of new Set([...nets.keys(), ...pairs.flatMap((p) => [p.a, p.b])])) expect(sumFor(id)).toBe(nets.get(id) ?? 0)
+      expect(pairs.every((p) => p.amount !== 0 && Number.isSafeInteger(p.amount))).toBe(true)
+    }
+  })
+  it('detail lists only the pair, newest first with ties by id, adding several shares of one person', () => {
+    const e: SplitExpense[] = [
+      { ...ex('t1', 'a', '2026-11-02', ['b', 1000], ['c', 9]), note: 'Dinner', category_id: 'cat1' },
+      ex('t2', 'b', '2026-11-05', ['a', 400], ['a', 100], ['b', 77]),
+      ex('t3', 'c', '2026-11-09', ['a', 5], ['b', 6]), // other people: not listed
+      ex('t4', 'a', undefined, ['b', 50]),
+      ex('t5', 'a', '2026-11-02', ['b', 25]),
+    ]
+    const s = [st('s1', 'b', 'a', 300, '2026-11-03'), st('s2', 'c', 'a', 1, '2026-11-04')]
+    const d = pairDetail(e, s, 'a', 'b')
+    expect(d.map((x) => `${x.kind}:${x.id}`)).toEqual(['expense:t2', 'settlement:s1', 'expense:t1', 'expense:t5', 'expense:t4'])
+    expect(d[0]).toMatchObject({ creditor: 'b', debtor: 'a', amount: 500 })
+    expect(d[2]).toMatchObject({ creditor: 'a', debtor: 'b', amount: 1000, note: 'Dinner', category_id: 'cat1' })
+    expect(d[3]).toMatchObject({ note: null, category_id: null })
+    expect(d[1]).toEqual({ kind: 'settlement', id: 's1', date: '2026-11-03', payer: 'b', receiver: 'a', amount: 300 })
+    expect(pairDetail(e, s, 'b', 'a').map((x) => x.id)).toEqual(d.map((x) => x.id)) // same either way round
+  })
+  it('detail items add up to the pair amount', () => {
+    const e = [ex('t1', 'a', '2026-11-02', ['b', 1000]), ex('t2', 'b', '2026-11-05', ['a', 400])]
+    const s = [st('s1', 'b', 'a', 300)]
+    const total = pairDetail(e, s, 'a', 'b').reduce((t, x) => t + (x.kind === 'expense' ? (x.creditor === 'a' ? x.amount : -x.amount) : x.payer === 'a' ? x.amount : -x.amount), 0)
+    expect(total).toBe(pairBalances(e, s)[0]!.amount)
+  })
+  it('detail for a deleted account pairs the null party', () => {
+    const d = pairDetail([ex('t1', 'a', '2026-11-02', [null, 70])], [st('s1', null, 'a', 20)], 'a', null)
+    expect(d.map((x) => x.id)).toEqual(['t1', 's1']) // newest first
   })
 })

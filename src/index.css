@@ -589,6 +589,14 @@ button:disabled { opacity: 0.6; cursor: default; }
 .balance-net.owes { color: var(--c-over); }
 .balance-net.owed { color: var(--c-good); }
 .balance-row .actions { margin-left: auto; }
+.pair-row { align-items: flex-start; }
+.pair { flex: 1 1 12rem; min-width: 0; }
+.pair-others { margin-top: var(--s-3); min-width: 0; }
+.pair summary, .pair-others summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; overflow-wrap: anywhere; }
+.pair-others summary { font-weight: 600; }
+.pair-detail { padding: 0 0 var(--s-2) var(--s-3); font-size: var(--t-sm); }
+.pair-detail li + li { border-top: 1px solid var(--c-border); padding-top: var(--s-2); }
+.pair-row > .btn, .pair-row > button { flex: 0 0 auto; }
 @media (min-width: 420px) { .split-input { width: 9rem; } }
 
 /* Income plans (spec 12.4). Phone layout first: everything stacks; two columns from 640px. */
