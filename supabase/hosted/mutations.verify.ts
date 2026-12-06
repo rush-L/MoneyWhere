@@ -2,7 +2,7 @@
 // Run (only after migrations 20261015/20261016 are applied to the linked project):
 //   npx vitest run --config supabase/hosted/vitest.hosted.config.ts supabase/hosted/mutations.verify.ts
 // REAL outbox (fake-indexeddb), sync engine, sendItem and transactionService against the hosted project with anon-key
-// users only (RLS applies). The Management API is used only for adding a member, counting rows and cleanup.
+// users only (RLS applies). The Management API is used only for read-only inspection; membership and cleanup use app paths.
 // "Network down" and "response lost" are simulated by wrapping fetch in the client.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -34,7 +34,7 @@ const dir = mkdtempSync(join(tmpdir(), 'mwmut-'))
 function sql<T = Record<string, unknown>>(q: string): T[] {
   const f = join(dir, 'q.sql')
   writeFileSync(f, q)
-  const out = execFileSync('npx', ['supabase', 'db', 'query', '--linked', '-f', f], { encoding: 'utf8', shell: true })
+  const out = execFileSync('npx', ['supabase', 'db', 'query', '--linked', '--yes', '-f', f], { encoding: 'utf8', shell: true })
   return JSON.parse(out.slice(out.indexOf('{'))).rows
 }
 
@@ -56,13 +56,13 @@ async function user(n: string): Promise<U> {
       },
     },
   })
-  const { data, error } = await c.auth.signUp({ email: `reambillo.russel+${tag}${n}@gmail.com`, password: PW })
+  const { data, error } = await c.auth.signUp({ email: `moneywhere.test+${tag}${n}@example.com`, password: PW })
   if (error || !data.session) throw new Error(`signup ${n}: ${error?.message ?? 'no session'}`)
   return { c, id: data.user!.id, mode }
 }
 
 let A: U, B: U, C: U // A owner, B member, C outsider
-let WA: string, cashA: string, catA: string
+let WA: string, WB: string | undefined, cashA: string, catA: string
 let outbox: Outbox
 const D = '2026-10-10'
 const tx = (o: Partial<NewTransaction> = {}): NewTransaction => ({
@@ -90,19 +90,22 @@ beforeAll(async () => {
   B = await user('b')
   C = await user('c')
   WA = ((await A.c.rpc('create_wallet', { p_name: `${tag}-WA` })).data as { id: string }).id
-  sql(`insert into public.wallet_members (wallet_id, user_id, role) values ('${WA}','${B.id}','member')`)
+  const inv = await A.c.rpc('create_wallet_invitation', { p_wallet_id: WA })
+  if (inv.error) throw inv.error
+  const jr = await B.c.rpc('accept_wallet_invitation', { p_token: (inv.data as { token: string }).token })
+  if (jr.error || !(jr.data as { ok: boolean }).ok) throw new Error('join failed')
   cashA = crypto.randomUUID()
   const r = await A.c.from('accounts').insert({ id: cashA, wallet_id: WA, name: 'Cash', type: 'cash', opening_balance_minor: 100000 })
   if (r.error) throw r.error
   catA = (await A.c.from('categories').select('id').eq('wallet_id', WA).eq('name', 'Groceries').single()).data!.id as string
 }, 120_000)
 
-afterAll(() => {
-  const uids = [A, B, C].filter(Boolean).map((u) => `'${u.id}'`).join(',')
-  sql(`delete from public.wallets where name like '${tag}%'`)
-  if (uids) sql(`delete from auth.users where id in (${uids})`) // the ledger rows go with the users (ON DELETE CASCADE)
-  const left = sql<{ w: number; u: number }>(`select (select count(*) from public.wallets where name like '${tag}%')::int w, (select count(*) from auth.users where email like '%${tag}%')::int u`)[0]
-  console.log('CLEANUP leftover', left, 'tag', tag)
+afterAll(async () => {
+  const users = [A, B, C].filter(Boolean)
+  if (A && WA) await A.c.from('wallets').delete().eq('id', WA)
+  if (C && WB) await C.c.from('wallets').delete().eq('id', WB)
+  for (const u of users) await u.c.rpc('delete_my_account', { p_confirmed_wallet_ids: [] })
+  console.log('CLEANUP done, tag', tag)
 }, 120_000)
 
 describe('version', () => {
@@ -334,7 +337,7 @@ describe('Phase 12B: definer authorization and information hygiene', () => {
     expect(state(row.id)).toMatchObject({ n: 1, v: '1' })
   })
   it('an account from a foreign wallet cannot be used to move a transaction there', async () => {
-    const WB = ((await C.c.rpc('create_wallet', { p_name: `${tag}-WB` })).data as { id: string }).id
+    WB = ((await C.c.rpc('create_wallet', { p_name: `${tag}-WB` })).data as { id: string }).id
     const accB = crypto.randomUUID()
     expect((await C.c.from('accounts').insert({ id: accB, wallet_id: WB, name: 'Cash', type: 'cash', opening_balance_minor: 0 })).error).toBeNull()
     const row = await seed(B)

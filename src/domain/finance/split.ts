@@ -21,6 +21,8 @@ export interface SplitData {
 export interface SplitExpense extends SplitData {
   id: string
   payer: string | null
+  /** The expense's own date (YYYY-MM-DD): only the split notifications' open-since date reads it. Absent in a snapshot saved before it was kept. */
+  date?: string
 }
 
 export interface SettlementAmounts {

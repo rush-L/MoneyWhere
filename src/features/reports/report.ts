@@ -1,6 +1,6 @@
 import {
   accountBalance, add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
-  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Transaction, type WalletTotals,
+  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type SplitExpense, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
@@ -23,6 +23,11 @@ export interface ReportInputs {
    * snapshot saved before those reports existed: the report then names the wallet and leaves it out (see hasMemberData).
    */
   members?: ReportMember[]
+  /**
+   * The wallet's split expenses (spec 9.6) for *Whose share*, allowlisted: expense id, method and each share's participant, amount and percentage. Absent in
+   * a snapshot saved before Whose share existed: that view then names the wallet and leaves it out, never counting its split expenses as unsplit.
+   */
+  splits?: ReportSplit[]
   /** Unsynced outbox ids the server already has (counted once). */
   confirmed: string[]
 }
@@ -32,6 +37,12 @@ export interface ReportInputs {
  * be known until the wallet is read from the server again, so Reports says so instead of showing amounts as limits.
  */
 export const lacksRollover = (budgets: readonly Budget[]): boolean => budgets.some((b) => typeof (b as { rollover?: unknown }).rollover !== 'boolean')
+
+/** A split expense as Reports keeps it: no payer (the row has it), no creator. */
+export type ReportSplit = Omit<SplitExpense, 'payer' | 'date'>
+
+/** Adapts saved report splits to the split module's projection (the payer is not needed for shares). */
+export const asSplitExpenses = (splits: readonly ReportSplit[]): SplitExpense[] => splits.map((s) => ({ ...s, payer: null }))
 
 /** What the Net Worth report needs from an account. No holder, notes or creators. */
 export interface ReportAccount {
@@ -132,9 +143,9 @@ export function customRangeError(r: CustomRange, now = new Date()): string | nul
   return null
 }
 
-/** What is remembered on this device for this user: the period, the last custom range and the Net Worth share toggle. */
-export interface ReportView { period: ReportPeriod; range: CustomRange | null; share: boolean }
-export const DEFAULT_VIEW: ReportView = { period: DEFAULT_PERIOD, range: null, share: false }
+/** What is remembered on this device for this user: the period, the last custom range, the Net Worth share toggle and the Spending by member *Whose share* toggle (false = Who paid). */
+export interface ReportView { period: ReportPeriod; range: CustomRange | null; share: boolean; whoseShare: boolean }
+export const DEFAULT_VIEW: ReportView = { period: DEFAULT_PERIOD, range: null, share: false, whoseShare: false }
 
 export const periodKey = (userId: string) => `moneywhere.reportPeriod:${userId}`
 
@@ -157,15 +168,15 @@ export function parseReportView(raw: string | null, now = new Date()): ReportVie
     return DEFAULT_VIEW
   }
   if (typeof v !== 'object' || v === null) return DEFAULT_VIEW
-  const o = v as { period?: unknown; from?: unknown; to?: unknown; share?: unknown }
+  const o = v as { period?: unknown; from?: unknown; to?: unknown; share?: unknown; whoseShare?: unknown }
   const range = isMonthString(o.from) && isMonthString(o.to) && customRangeError({ from: o.from, to: o.to }, now) === null ? { from: o.from, to: o.to } : null
   const period = o.period === '6m' || o.period === '12m' || o.period === 'year' ? o.period : o.period === 'custom' && range ? 'custom' : DEFAULT_PERIOD
-  return { period, range, share: o.share === true }
+  return { period, range, share: o.share === true, whoseShare: o.whoseShare === true }
 }
 
 /** The stored form: a bare period when there is nothing else to keep (the format before custom ranges), else JSON. */
 export const serializeReportView = (v: ReportView): string =>
-  v.period !== 'custom' && !v.range && !v.share ? v.period : JSON.stringify({ period: v.period, ...(v.range ? { from: v.range.from, to: v.range.to } : {}), share: v.share })
+  v.period !== 'custom' && !v.range && !v.share && !v.whoseShare ? v.period : JSON.stringify({ period: v.period, ...(v.range ? { from: v.range.from, to: v.range.to } : {}), share: v.share, ...(v.whoseShare ? { whoseShare: true } : {}) })
 
 /**
  * The window's months, oldest first. 6 / 12 months end with `endMonth` (never past the current month). Year is January to
@@ -298,6 +309,11 @@ export interface WalletMembers {
   current: ReportMember[]
   expense: RawMemberSeries[]
   income: RawMemberSeries[]
+  /**
+   * Spending by *Whose share* (spec 13.1 report 12): split expenses counted per participant by their stored share, unsplit ones under their payer.
+   * null when the wallet's saved data has no splits (it is then named and left out of that view, never counted as unsplit).
+   */
+  expenseByShare: RawMemberSeries[] | null
 }
 
 /** One account over the window (spec 13.1 report 8). */
@@ -349,7 +365,7 @@ export function buildWalletNetWorth(accounts: readonly ReportAccount[], rows: re
  * (spendingByBudgetCategory, monthlyIncome, computeRollover, summarizeBudgets); this only loops over months and adds.
  * `rows` must already be this wallet's rows with pending outbox items applied (see projectReportRows).
  */
-export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[], accounts?: readonly ReportAccount[], members?: readonly ReportMember[]): WalletReport {
+export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], months: readonly string[], accounts?: readonly ReportAccount[], members?: readonly ReportMember[], splits?: readonly SplitExpense[]): WalletReport {
   const nameOf = new Map(categories.map((c) => [c.id, c.name]))
   const expense = new Map<string, RawSeries>()
   const income = new Map<string, RawSeries>()
@@ -407,7 +423,7 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     netWorth,
     lastYear,
     firstMonth: firstDate === null ? null : `${firstDate.slice(0, 7)}-01`,
-    members: hasMemberData(members, rows) ? buildWalletMembers(rows, categories, months, members) : null,
+    members: hasMemberData(members, rows) ? buildWalletMembers(rows, categories, months, members, splits) : null,
     accounts: netWorth ? buildAccountAnalysis(wallet, netWorth, rows, months) : null,
     memberCount: Array.isArray(members) && members.length > 0 ? members.length : null,
   }
@@ -422,7 +438,7 @@ const spentIn = (rows: readonly ReportRow[], categories: readonly Category[], mo
  * through the same spendingByBudgetCategory / monthlyIncome as the totals, so the payers always add up to Total Spent and
  * Monthly Income. Never `created_by` (not even in the data). Transfers have no payer and are skipped.
  */
-function buildWalletMembers(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], current: readonly ReportMember[]): WalletMembers {
+function buildWalletMembers(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], current: readonly ReportMember[], splits?: readonly Pick<SplitExpense, 'id' | 'shares'>[]): WalletMembers {
   const byPayer = new Map<string | null, ReportRow[]>()
   for (const r of rows) {
     if (r.type === 'transfer') continue
@@ -437,7 +453,34 @@ function buildWalletMembers(rows: readonly ReportRow[], categories: readonly Cat
     if (spent.some((v) => v !== 0)) expense.push({ payerId, byMonth: spent })
     if (received.some((v) => v !== 0)) income.push({ payerId, byMonth: received })
   }
-  return { current: [...current], expense, income }
+  return { current: [...current], expense, income, expenseByShare: splits ? buildShareSeries(rows, categories, months, splits) : null }
+}
+
+/**
+ * Spending by *Whose share* (spec 13.1 report 12). Each split expense is replaced by one synthetic row per share (same date and category, the
+ * stored share amount, the participant as payer; a null participant is the Former member line); an unsplit expense stays under its payer. A
+ * payer who is not a participant gets nothing. The rows go through the same spendingByBudgetCategory, so the lines add up to Total Spent every
+ * month. `splits` are already projected with the outbox (projectSplits): blocked and conflicted items never count. Settlements are not in the data.
+ */
+function buildShareSeries(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], splits: readonly Pick<SplitExpense, 'id' | 'shares'>[]): RawMemberSeries[] {
+  const byId = new Map(splits.map((s) => [s.id, s]))
+  const byPerson = new Map<string | null, ReportRow[]>()
+  const put = (key: string | null, r: ReportRow) => byPerson.set(key, [...(byPerson.get(key) ?? []), r])
+  for (const r of rows) {
+    if (r.type !== 'expense') continue
+    const split = byId.get(r.id)
+    if (!split) {
+      put(r.paid_by_user_id ?? null, r)
+      continue
+    }
+    for (const s of split.shares) if (s.amount_minor !== 0) put(s.user_id, { ...r, amount_minor: s.amount_minor, paid_by_user_id: s.user_id })
+  }
+  const out: RawMemberSeries[] = []
+  for (const [payerId, list] of byPerson) {
+    const spent = months.map((m) => spentIn(list, categories, m))
+    if (spent.some((v) => v !== 0)) out.push({ payerId, byMonth: spent })
+  }
+  return out
 }
 
 /**
@@ -533,8 +576,12 @@ export interface MemberReport {
   /** One line per person (Who Paid) / (Received by). */
   expense: Series[]
   income: Series[]
+  /** Spending by *Whose share*: one line per person by stored split shares (report 12). */
+  expenseByShare: Series[]
   /** Names of selected wallets left out because their saved data predates the member reports. Never counted as Former member. */
   omitted: string[]
+  /** Names of wallets that have member data but whose saved data has no splits: left out of *Whose share* only, never counted as unsplit. */
+  shareOmitted: string[]
 }
 export type Combined = { kind: 'none' } | { kind: 'mixed-currency'; currencies: Currency[] } | CombinedReport
 
@@ -597,10 +644,10 @@ function combineMembers(reports: readonly WalletReport[], userId: string): Membe
     if (payer === userId) return 'You'
     return (payer !== null ? names.get(payer) : undefined) ?? FORMER_MEMBER
   }
-  const merge = (pick: (m: WalletMembers) => RawMemberSeries[]): Series[] => {
+  const merge = (pick: (m: WalletMembers) => RawMemberSeries[] | null): Series[] => {
     const out = new Map<string, Series>()
     for (const r of included) {
-      for (const s of pick(r.members)) {
+      for (const s of pick(r.members) ?? []) {
         const key = keyOf(s.payerId)
         const have = out.get(key)
         const byMonth = have ? have.byMonth.map((v, i) => add(v, s.byMonth[i] ?? 0)) : [...s.byMonth]
@@ -609,7 +656,13 @@ function combineMembers(reports: readonly WalletReport[], userId: string): Membe
     }
     return [...out.values()]
   }
-  return { expense: merge((m) => m.expense), income: merge((m) => m.income), omitted: reports.filter((r) => r.members === null).map((r) => r.wallet.name) }
+  return {
+    expense: merge((m) => m.expense),
+    income: merge((m) => m.income),
+    expenseByShare: merge((m) => m.expenseByShare),
+    omitted: reports.filter((r) => r.members === null).map((r) => r.wallet.name),
+    shareOmitted: included.filter((r) => r.members.expenseByShare === null).map((r) => r.wallet.name),
+  }
 }
 
 function combineLastYear(reports: readonly WalletReport[], months: readonly string[]): CombinedLastYear[] {

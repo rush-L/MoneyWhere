@@ -74,22 +74,22 @@ describe('custom range (spec 13.1 Period)', () => {
     expect(canStepPeriod('6m', '2026-12-01', NOW)).toBe(false)
   })
   it('the remembered view round-trips, keeps the share toggle and still reads the old bare period', () => {
-    const v = { period: 'custom' as const, range: range('2026-01-01', '2026-06-01'), share: true }
+    const v = { period: 'custom' as const, range: range('2026-01-01', '2026-06-01'), share: true, whoseShare: false }
     expect(parseReportView(serializeReportView(v), NOW)).toEqual(v)
-    expect(parseReportView('12m', NOW)).toEqual({ period: '12m', range: null, share: false })
-    expect(serializeReportView({ period: 'year', range: null, share: false })).toBe('year') // the format before custom ranges
-    expect(parseReportView(serializeReportView({ period: '6m', range: null, share: true }), NOW)).toEqual({ period: '6m', range: null, share: true })
+    expect(parseReportView('12m', NOW)).toEqual({ period: '12m', range: null, share: false, whoseShare: false })
+    expect(serializeReportView({ period: 'year', range: null, share: false, whoseShare: false })).toBe('year') // the format before custom ranges
+    expect(parseReportView(serializeReportView({ period: '6m', range: null, share: true, whoseShare: false }), NOW)).toEqual({ period: '6m', range: null, share: true, whoseShare: false })
   })
   it('an invalid remembered range falls back to the default period (the toggle is kept)', () => {
     const stored = (o: object) => JSON.stringify({ period: 'custom', share: true, ...o })
-    const fallback = { period: '6m', range: null, share: true }
+    const fallback = { period: '6m', range: null, share: true, whoseShare: false }
     expect(parseReportView(stored({ from: '2020-01-01', to: '2026-06-01' }), NOW)).toEqual(fallback) // 77 months
     expect(parseReportView(stored({ from: '2026-11-01', to: '2027-02-01' }), NOW)).toEqual(fallback) // reaches into the future
     expect(parseReportView(stored({ from: '2026-06-01', to: '2026-01-01' }), NOW)).toEqual(fallback)
     expect(parseReportView(stored({}), NOW)).toEqual(fallback) // custom without a range
-    expect(parseReportView('{broken', NOW)).toEqual({ period: '6m', range: null, share: false })
-    expect(parseReportView(null, NOW)).toEqual({ period: '6m', range: null, share: false })
-    expect(parseReportView('"x"', NOW)).toEqual({ period: '6m', range: null, share: false })
+    expect(parseReportView('{broken', NOW)).toEqual({ period: '6m', range: null, share: false, whoseShare: false })
+    expect(parseReportView(null, NOW)).toEqual({ period: '6m', range: null, share: false, whoseShare: false })
+    expect(parseReportView('"x"', NOW)).toEqual({ period: '6m', range: null, share: false, whoseShare: false })
     // valid at save time, in the future at a later "now" (clock moved back): default
     expect(parseReportView(stored({ from: '2026-10-01', to: '2026-12-01' }), new Date(2026, 9, 5))).toEqual(fallback)
   })

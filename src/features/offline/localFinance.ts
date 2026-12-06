@@ -2,7 +2,9 @@ import type { Account } from '../accounts/account'
 import type { createAccountService } from '../accounts/accountService'
 import { buildDashboard, type DashboardData, type DashboardInputs } from '../dashboard/dashboard'
 import type { createDashboardServiceFor } from '../dashboard/dashboardService'
-import type { ReportInputs, ReportRow } from '../reports/report'
+import { asSplitExpenses, type ReportInputs, type ReportRow } from '../reports/report'
+import type { SplitExpense } from '../../domain/finance'
+import { projectSplits } from '../split/split'
 import type { createReportsServiceFor } from '../reports/reportsService'
 import { incomePlansKey } from '../incomePlans/incomePlans'
 import { buildFunds, fundsKey } from '../reserved/reserved'
@@ -140,3 +142,10 @@ export function loadReports(
  */
 export const projectReportRows = (s: ReportInputs, items: readonly OutboxItem[], walletId: string): ReportRow[] =>
   localSpend(s.transactions, s.confirmed.map((id) => ({ id })), items, walletId)
+
+/**
+ * One wallet's split expenses for Reports' *Whose share*: the saved shares + pending outbox splits through the SAME projectSplits Balances uses
+ * (PENDING, SYNCING and FAILED count; BLOCKED and CONFLICT never). `undefined` = the saved data has no splits (a snapshot from before Whose share).
+ */
+export const projectReportSplits = (s: ReportInputs, items: readonly OutboxItem[], walletId: string): SplitExpense[] | undefined =>
+  s.splits ? projectSplits(asSplitExpenses(s.splits), [...s.transactions, ...s.confirmed.map((id) => ({ id }))], items, walletId).expenses : undefined

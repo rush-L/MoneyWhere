@@ -3,6 +3,7 @@ import { createAccountService } from '../accounts/accountService'
 import { createBudgetService } from '../budgets/budgetService'
 import { createCategoryService } from '../categories/categoryService'
 import { createTransactionService } from '../transactions/transactionService'
+import { createSplitService } from '../split/splitService'
 import { createMembershipService } from '../wallets/membershipService'
 import type { ReportInputs } from './report'
 
@@ -15,6 +16,8 @@ type Deps = {
   budgets: Pick<ReturnType<typeof createBudgetService>, 'listAll'>
   accounts: Pick<ReturnType<typeof createAccountService>, 'list'>
   members: Pick<ReturnType<typeof createMembershipService>, 'listMembers'>
+  /** Optional so older callers and tests still build; without it the data has no splits (Whose share then leaves the wallet out). */
+  splits?: Pick<ReturnType<typeof createSplitService>, 'expenses'>
 }
 
 /**
@@ -27,13 +30,14 @@ export function createReportsService(d: Deps) {
   return {
     async load(walletId: string, pendingIds: readonly string[] = []): Promise<ReportInputs> {
       try {
-        const [transactions, categories, budgets, accounts, members, confirmed] = await Promise.all([
+        const [transactions, categories, budgets, accounts, members, confirmed, splits] = await Promise.all([
           d.transactions.list(walletId),
           d.categories.list(walletId),
           d.budgets.listAll(walletId),
           d.accounts.list(walletId),
           d.members.listMembers(walletId),
           d.transactions.existingIds(pendingIds),
+          d.splits ? d.splits.expenses(walletId) : Promise.resolve(undefined),
         ])
         // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account,
         // destination account, payer (paid_by_user_id, for the member reports) and note (for the transactions CSV, spec 13.1), each account's id, name, type and opening
@@ -46,6 +50,9 @@ export function createReportsService(d: Deps) {
           accounts: accounts.map(({ id, name, type, openingBalanceMinor }) => ({ id, name, type, openingBalanceMinor })),
           members: members.map(({ userId, displayName, role, joinedAt }) => ({ userId, displayName, role, joinedAt })),
           confirmed,
+          // Split shares for Whose share (spec 13.1 report 12): expense id, method and each share's participant, amount and percentage only (no payer, no creator).
+          // Part of the all-or-nothing load, so a failure falls back to the snapshot. Every member of the wallet can already read them.
+          ...(splits ? { splits: splits.map(({ id, method, shares }) => ({ id, method, shares: shares.map((s) => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(s.percentage_bp !== undefined ? { percentage_bp: s.percentage_bp } : {}) })) })) } : {}),
         }
       } catch (e) {
         console.error('[reports]', e)
@@ -56,4 +63,4 @@ export function createReportsService(d: Deps) {
 }
 
 export const createReportsServiceFor = (c: SupabaseClient) =>
-  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c), members: createMembershipService(c) })
+  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c), members: createMembershipService(c), splits: createSplitService(c) })

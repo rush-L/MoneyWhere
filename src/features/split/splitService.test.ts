@@ -35,6 +35,15 @@ describe('reads', () => {
     ])
     expect(calls).toContainEqual(['eq', 'wallet_id', 'w1'])
   })
+  it('keeps the expense date (for the split notifications) when the server returns it, and omits the key otherwise', async () => {
+    const { client } = fakeClient((t) => ({
+      data: t === 'transaction_splits' ? [{ transaction_id: 't1', method: 'equal', transactions: { paid_by_user_id: 'a', date: '2026-11-03' }, shares: [{ user_id: 'a', amount_minor: 5, percentage_bp: null }] }, { transaction_id: 't2', method: 'equal', transactions: { paid_by_user_id: 'a' }, shares: [] }] : [],
+      error: null,
+    }))
+    const rows = await createSplitService(client).expenses('w1')
+    expect(rows[0]).toMatchObject({ id: 't1', date: '2026-11-03' })
+    expect(Object.keys(rows[1] ?? {})).not.toContain('date')
+  })
   it('lists settlements newest first, and the baseline needs both reads', async () => {
     const { client, calls } = fakeClient(() => ({ data: [], error: null }))
     expect(await createSplitService(client).baseline('w1')).toEqual({ expenses: [], settlements: [] })

@@ -248,3 +248,44 @@ describe('Reports: CSV downloads', () => {
     expect(lines[1]).toBe(`${THIS.slice(0, 7)}-01,Personal,Cash,,expense,Food,123.45,PHP,You,"lunch, ""big""",synced`)
   })
 })
+
+describe('Reports: Whose share', () => {
+  const withSplit = (): ReportInputs => ({ ...inputs(), splits: [{ id: 't1', method: 'exact', shares: [{ user_id: 'ben', amount_minor: 10000 }, { user_id: 'cy', amount_minor: 2345 }] }] })
+  const memberTable = () => screen.getByRole('region', { name: new RegExp('^Spending by member, ') })
+  it('switches Spending by member between Who paid and Whose share, follows it in the CSV and remembers it', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    load.mockImplementation(async () => withSplit())
+    await open()
+    expect(screen.getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(memberTable()).getByText('You')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Whose share' }))
+    expect(screen.getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(memberTable()).getByText('Ben')).toBeTruthy()
+    expect(within(memberTable()).getByText('Cy')).toBeTruthy()
+    expect(within(memberTable()).queryByText('You')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').whoseShare).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: spending by member/ }))
+    expect(vi.mocked(downloadCsv).mock.calls.at(-1)?.[0]).toMatch(/spending-by-member-whose-share/)
+    await userEvent.click(screen.getByRole('button', { name: 'Who paid' }))
+    expect(within(memberTable()).getByText('You')).toBeTruthy()
+  })
+  it('a wallet saved without splits is named and left out of Whose share only', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
+    load.mockImplementation(async (id) => (id === 'w2' ? inputs() : withSplit()))
+    await open()
+    expect(screen.queryByText(/Whose share leaves out/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Whose share' }))
+    expect(screen.getByText(/Whose share leaves out Family/)).toBeTruthy()
+  })
+  it('the remembered toggle is restored, and a stored view without it reads Who paid', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    load.mockImplementation(async () => withSplit())
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: false, whoseShare: true }))
+    await open()
+    expect(screen.getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    cleanup()
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: false }))
+    await open()
+    expect(screen.getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
+  })
+})

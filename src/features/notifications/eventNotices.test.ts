@@ -93,7 +93,7 @@ describe('the same figures as the event page', () => {
 
 describe('in the centre', () => {
   it('Events sit between Reserved funds and Activity', () => {
-    expect(GROUP_ORDER.slice(-3)).toEqual(['reserved', 'events', 'activity'])
+    expect(GROUP_ORDER.slice(-4)).toEqual(['reserved', 'events', 'splits', 'activity'])
     expect(GROUP_TITLE.events).toBe('Events')
   })
   it('a wallet whose events could not be loaded is left out and named, never "nothing"; one without events asked for is not', () => {
@@ -104,7 +104,7 @@ describe('in the centre', () => {
       funds: undefined,
       events,
     })
-    const b = (events: EventSnapshot | null | undefined): Baseline => ({ today: '2026-12-12', walletsLoaded: true, wallets: [wb(events)], wishlist: { items: [], linked: [] } as never })
+    const b = (events: EventSnapshot | null | undefined): Baseline => ({ userId: 'me', today: '2026-12-12', walletsLoaded: true, wallets: [wb(events)], wishlist: { items: [], linked: [] } as never })
     expect(buildNotifications(b(null), []).missing).toEqual(['Home'])
     expect(buildNotifications(b(null), []).retain.scopes).toEqual(['w1'])
     expect(buildNotifications(b(undefined), []).missing).toEqual([])

@@ -56,7 +56,7 @@ const funding = (amount_minor: number, itemId = 'i1') => ({
   id: `f${n++}`, type: 'transfer' as const, amount_minor, account_id: 'src', destination_account_id: 'fund', category_id: null, date: '2026-12-01', note: null, created_by: 'me', paid_by_user_id: null, wishlist_item_id: itemId,
 })
 
-const base = (wallets: WalletBaseline[], wishlist: WishlistSnapshot | null = snapshot([])): Baseline => ({ today: TODAY, walletsLoaded: true, wallets, wishlist })
+const base = (wallets: WalletBaseline[], wishlist: WishlistSnapshot | null = snapshot([])): Baseline => ({ userId: 'me', today: TODAY, walletsLoaded: true, wallets, wishlist })
 const forWallet = (i: DashboardInputs, r: RecurringData = recurring(), w = W1): WalletBaseline => ({ wallet: w, inputs: i, recurring: r })
 const texts = (notices: readonly Notice[]) => notices.map((x) => x.text)
 const build = (b: Baseline, items: OutboxItem[] = []) => buildNotifications(b, items)
@@ -265,7 +265,7 @@ describe('what is covered', () => {
     expect(c.retain.scopes).toEqual(['wishlist'])
   })
   it('an unloaded wallet list keeps every read key', () => {
-    const c = build({ today: TODAY, walletsLoaded: false, wallets: [], wishlist: null })
+    const c = build({ userId: 'me', today: TODAY, walletsLoaded: false, wallets: [], wishlist: null })
     expect(c.notices).toEqual([])
     expect(c.retain.all).toBe(true)
     expect(missingNote(c.missing)).toContain('Your wallets')
@@ -389,7 +389,7 @@ describe('reserved funds (spec 12.3 and 16)', () => {
     expect(groups.lastIndexOf('wishlist')).toBeLessThan(groups.indexOf('reserved'))
     const reserved = build(b).notices.filter((x) => x.group === 'reserved')
     expect(reserved.map((x) => x.urgent)).toEqual([true, false]) // the overdue scheduled reserve before "fully reserved"
-    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'activity'])
+    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'activity'])
     expect(GROUP_TITLE.reserved).toBe('Reserved funds')
   })
 })
