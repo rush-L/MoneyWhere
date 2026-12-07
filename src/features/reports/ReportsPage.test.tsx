@@ -35,8 +35,13 @@ const inputs = (withNotes = true): ReportInputs => ({
     { userId: 'ben', displayName: 'Ben', role: 'member', joinedAt: '2026-01-02T00:00:00Z' },
     { userId: 'cy', displayName: 'Cy', role: 'member', joinedAt: '2026-01-03T00:00:00Z' },
   ],
+  splits: [], // the server has no splits and no settlements: saved data from after split shares in reports
+  settlements: [],
   confirmed: [],
 })
+// the one Whole wallets / My share toggle is on four reports; these pick one of them
+const toggleOf = (name: string) => () => within(screen.getByRole('group', { name }))
+const nwToggle = toggleOf('Net Worth view')
 
 // every active subscription: wallet id -> its change callback; unsub removes it
 const live = new Map<string, () => void>()
@@ -128,10 +133,10 @@ describe('Reports: My share', () => {
   it('toggles between Whole wallets and My share, divides by the current members and remembers the choice', async () => {
     wallets = [wallet('w1', 'Personal')]
     await open()
-    expect(screen.getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
+    expect(nwToggle().getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
     const whole = screen.getByRole('region', { name: 'Net Worth by month-end' })
     expect(within(whole).getAllByText(/₱1,000\.01/).length).toBeGreaterThan(0)
-    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    await userEvent.click(nwToggle().getByRole('button', { name: 'My share' }))
     const shared = screen.getByRole('region', { name: 'Net Worth by month-end' })
     // 100001 - 12345 = 87656 whole; 3 members -> 29218 (rem 2)
     expect(within(shared).getAllByText(/₱292\.18/).length).toBeGreaterThan(0)
@@ -141,15 +146,15 @@ describe('Reports: My share', () => {
     expect(screen.getByText("Shares use today's members for every month.")).toBeTruthy()
     expect(screen.getByText(/₱0\.02 of Personal could not be split evenly \(Net Worth/)).toBeTruthy()
     expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').share).toBe(true)
-    await userEvent.click(screen.getByRole('button', { name: 'Whole wallets' }))
+    await userEvent.click(nwToggle().getByRole('button', { name: 'Whole wallets' }))
     expect(screen.queryByRole('region', { name: /^My share by wallet/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
+    expect(nwToggle().getByRole('button', { name: 'Whole wallets' }).getAttribute('aria-pressed')).toBe('true')
   })
   it('a wallet saved without members is named and left out of My share', async () => {
     wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
     load.mockImplementation(async (id) => (id === 'w2' ? { ...inputs(), members: undefined } : inputs()))
     await open()
-    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    await userEvent.click(nwToggle().getByRole('button', { name: 'My share' }))
     expect(screen.getByText(/My share leaves out Family/)).toBeTruthy()
     const list = screen.getByRole('region', { name: /^My share by wallet/ })
     expect(within(list).queryByText('Family')).toBeNull()
@@ -158,7 +163,7 @@ describe('Reports: My share', () => {
     wallets = [wallet('w1', 'Personal')]
     localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '12m', share: true }))
     await open()
-    expect(screen.getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(nwToggle().getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: '12 months' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
@@ -189,7 +194,7 @@ describe('Reports: live updates', () => {
     wallets = [wallet('w1', 'Personal')]
     await open()
     await userEvent.click(screen.getByRole('button', { name: '12 months' }))
-    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    await userEvent.click(nwToggle().getByRole('button', { name: 'My share' }))
     const detail = screen.getByLabelText('Detail month') as HTMLSelectElement
     await userEvent.selectOptions(detail, shiftMonth(THIS, -3))
     const before = screen.getByRole('region', { name: 'Net Worth by month-end' }).textContent
@@ -207,7 +212,7 @@ describe('Reports: live updates', () => {
     await waitFor(() => expect(screen.getByRole('region', { name: 'Net Worth by month-end' }).textContent).not.toBe(before))
     expect(screen.queryByText('New changes from your wallets — Refresh')).toBeNull()
     expect(screen.getByRole('button', { name: '12 months' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(nwToggle().getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true')
     expect((screen.getByLabelText('Detail month') as HTMLSelectElement).value).toBe(shiftMonth(THIS, -3))
   })
   it('the user\'s own synced changes still reload on their own, without the banner', async () => {
@@ -230,7 +235,7 @@ describe('Reports: CSV downloads', () => {
     const [name, text] = vi.mocked(downloadCsv).mock.calls[0] ?? []
     expect(name).toBe(`moneywhere-income-vs-spending-${shiftMonth(THIS, -5).slice(0, 7)}-to-${THIS.slice(0, 7)}.csv`)
     expect(String(text).startsWith('﻿Month,Income,Spent,Net\r\n')).toBe(true)
-    await userEvent.click(screen.getByRole('button', { name: 'My share' }))
+    await userEvent.click(nwToggle().getByRole('button', { name: 'My share' }))
     await userEvent.click(screen.getByRole('button', { name: /Download CSV: net worth my share/ }))
     expect(String(vi.mocked(downloadCsv).mock.calls[1]?.[0])).toMatch(/^moneywhere-net-worth-my-share-/)
   })
@@ -302,7 +307,7 @@ describe('Reports: Whose share', () => {
   })
   it('a wallet saved without splits is named and left out of Whose share only', async () => {
     wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
-    load.mockImplementation(async (id) => (id === 'w2' ? inputs() : withSplit()))
+    load.mockImplementation(async (id) => (id === 'w2' ? { ...inputs(), splits: undefined } : withSplit()))
     await open()
     expect(screen.queryByText(/Whose share leaves out/)).toBeNull()
     await userEvent.click(spendingToggle().getByRole('button', { name: 'Whose share' }))
@@ -319,5 +324,118 @@ describe('Reports: Whose share', () => {
     localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: false }))
     await open()
     expect(spendingToggle().getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
+  })
+})
+
+describe('Reports: My share in the other reports and split balances', () => {
+  const day = `${THIS.slice(0, 7)}-01`
+  // me owes: a 120.00 expense that ben paid with my share 40.00, and a 200.00 income I received split 100.00 / 100.00 with ben
+  const mineData = (): ReportInputs => {
+    const base = inputs()
+    return {
+      ...base,
+      transactions: [
+        { id: 't1', type: 'expense', amount_minor: 12000, category_id: 'food', date: day, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'ben', note: null },
+        { id: 't2', type: 'income', amount_minor: 20000, category_id: 'pay', date: day, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: null },
+        { id: 't3', type: 'expense', amount_minor: 6000, category_id: 'food', date: `${shiftMonth(THIS, -12).slice(0, 7)}-05`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: null }, // a year earlier, unsplit
+      ],
+      categories: [...base.categories, { id: 'pay', walletId: 'w1', parentId: null, name: 'Rent', kind: 'income' }],
+      splits: [
+        { id: 't1', type: 'expense', method: 'exact', shares: [{ user_id: 'me', amount_minor: 4000 }, { user_id: 'ben', amount_minor: 8000 }] },
+        { id: 't2', type: 'income', method: 'exact', shares: [{ user_id: 'me', amount_minor: 10000 }, { user_id: 'ben', amount_minor: 10000 }] },
+      ],
+      settlements: [],
+    }
+  }
+  const groups = ['Income vs spending view', 'Spending by category view', 'Income by category view', 'Net Worth view']
+  const region = (name: RegExp) => within(screen.getByRole('region', { name }))
+  const pressed = (group: string, label: string) => toggleOf(group)().getByRole('button', { name: label }).getAttribute('aria-pressed')
+  beforeEach(() => {
+    wallets = [wallet('w1', 'Personal')]
+    load.mockImplementation(async () => mineData())
+  })
+
+  it('one Whole wallets / My share toggle drives all four reports and is remembered', async () => {
+    await open()
+    for (const g of groups) expect(pressed(g, 'Whole wallets'), g).toBe('true')
+    await userEvent.click(toggleOf('Spending by category view')().getByRole('button', { name: 'My share' }))
+    for (const g of groups) expect(pressed(g, 'My share'), g).toBe('true')
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').share).toBe(true)
+    await userEvent.click(toggleOf('Net Worth view')().getByRole('button', { name: 'Whole wallets' }))
+    for (const g of groups) expect(pressed(g, 'Whole wallets'), g).toBe('true')
+    cleanup()
+    localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: true }))
+    await open()
+    for (const g of groups) expect(pressed(g, 'My share'), g).toBe('true')
+  })
+  it('the labels and figures switch to My income, My spending and Net, and the category lists to the user\'s shares', async () => {
+    await open()
+    const table = () => region(/^Income vs spending by month$/)
+    expect(table().getByRole('columnheader', { name: 'Spent' })).toBeTruthy()
+    expect(table().getAllByText('₱120.00').length).toBeGreaterThan(0)
+    expect(region(/^Spending by category, /).getAllByText('₱120.00').length).toBeGreaterThan(0)
+    await userEvent.click(toggleOf('Income vs spending view')().getByRole('button', { name: 'My share' }))
+    for (const h of ['My income', 'My spending', 'Net']) expect(table().getByRole('columnheader', { name: h })).toBeTruthy()
+    expect(table().queryByRole('columnheader', { name: 'Spent' })).toBeNull()
+    const last = within(table().getAllByRole('row').at(-1)!)
+    expect(last.getByText('₱100.00')).toBeTruthy() // My income
+    expect(last.getByText('₱40.00')).toBeTruthy() // My spending
+    expect(last.getByText('₱60.00')).toBeTruthy() // Net
+    expect(region(/^Spending by category, /).getAllByText('₱40.00').length).toBeGreaterThan(0)
+    expect(region(/^Spending by category, /).queryByText('₱120.00')).toBeNull()
+    expect(region(/^Income by category, /).getAllByText('₱100.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Settlements are not included/).length).toBeGreaterThan(0)
+    expect(region(/ compared with /).getByText('My income')).toBeTruthy()
+    expect(region(/ compared with /).getAllByText('₱60.00').length).toBeGreaterThan(0) // last year: the unsplit 60.00 I paid
+    expect(region(/ compared with /).getByText('My spending')).toBeTruthy()
+  })
+  it('My share of Net Worth shows the Split balance column and the note', async () => {
+    await open()
+    expect(screen.queryByText(/adds what you are owed/)).toBeNull()
+    await userEvent.click(toggleOf('Net Worth view')().getByRole('button', { name: 'My share' }))
+    const list = region(/^My share by wallet/)
+    expect(list.getByRole('columnheader', { name: 'Split balance' })).toBeTruthy()
+    expect(list.getAllByText(/140.00/).length).toBeGreaterThan(0) // the user owes 40.00 + 100.00
+    expect(screen.getByText('My share of Net Worth adds what you are owed and subtracts what you owe in split wallets.')).toBeTruthy()
+  })
+  it('a wallet without settlements is named and left out of My share of Net Worth only', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
+    load.mockImplementation(async (id) => (id === 'w2' ? { ...mineData(), settlements: undefined } : mineData()))
+    await open()
+    expect(screen.queryByText(/My share of Net Worth leaves out/)).toBeNull() // Whole wallets: nothing is left out
+    await userEvent.click(toggleOf('Net Worth view')().getByRole('button', { name: 'My share' }))
+    expect(screen.getByText(/My share of Net Worth leaves out Family: its saved data has no split balances/)).toBeTruthy()
+    expect(screen.queryByText(/My share in Income vs spending and the category reports leaves out/)).toBeNull()
+    expect(within(region(/^My share by wallet/).getByRole('table')).queryByText('Family')).toBeNull()
+  })
+  it('a wallet without payers or splits is named and left out of My share in the three reports', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
+    load.mockImplementation(async (id) => (id === 'w2' ? { ...mineData(), splits: undefined } : mineData()))
+    await open()
+    expect(screen.queryByText(/leaves out Family/)).toBeNull()
+    await userEvent.click(toggleOf('Income vs spending view')().getByRole('button', { name: 'My share' }))
+    expect(screen.getByText(/My share in Income vs spending and the category reports leaves out Family/)).toBeTruthy()
+    expect(screen.getByText(/My share of Net Worth leaves out Family/)).toBeTruthy() // no usable splits: no balance either
+    const last = within(region(/^Income vs spending by month$/).getAllByRole('row').at(-1)!)
+    expect(last.getByText('₱100.00')).toBeTruthy() // only Personal's share
+    await userEvent.click(toggleOf('Income vs spending view')().getByRole('button', { name: 'Whole wallets' }))
+    expect(screen.queryByText(/leaves out Family/)).toBeNull()
+  })
+  it('the CSV files of the three reports and of Net Worth follow the toggle', async () => {
+    await open()
+    await userEvent.click(toggleOf('Income vs spending view')().getByRole('button', { name: 'My share' }))
+    const saved = (n: number) => vi.mocked(downloadCsv).mock.calls[n] ?? []
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: income vs spending my share/ }))
+    expect(saved(0)[0]).toMatch(/^moneywhere-income-vs-spending-my-share-/)
+    expect(String(saved(0)[1]).startsWith('﻿Month,My income,My spending,Net\r\n')).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: spending by category my share/ }))
+    expect(saved(1)[0]).toMatch(/^moneywhere-spending-by-category-my-share-/)
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: income by category my share/ }))
+    expect(saved(2)[0]).toMatch(/^moneywhere-income-by-category-my-share-/)
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: net worth my share/ }))
+    expect(String(saved(3)[1])).toContain('Month end,Total Balance,Net Worth,Split balance')
+    await userEvent.click(toggleOf('Net Worth view')().getByRole('button', { name: 'Whole wallets' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: income vs spending$/ }))
+    expect(saved(4)[0]).toMatch(/^moneywhere-income-vs-spending-\d{4}/)
   })
 })

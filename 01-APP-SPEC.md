@@ -794,14 +794,14 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 - **Dashboard:** in a Split wallet, or any wallet with a split or settlement, a *Balances* card shows the user's own position (*You owe ₱X* / *You are owed ₱X* / *All settled up*) and opens the Balances view.
 - **Balances view:** every member's net, the suggested payments with *Settle up*, what is open between two members (*Between you and…*, *Between others*) with *Settle up* and a detail per pair, and the history of settlements (newest first) with delete where allowed.
 - **Transaction list and details:** a split expense or income is marked *Split · 3 people*; its details list each participant's share.
-- **Reports:** *Spending by member* and *Income by member* have a *Whose share* view (section 13.1, report 12). Settlements never appear in Reports.
+- **Reports:** *Spending by member* and *Income by member* have a *Whose share* view (section 13.1, report 12); Income vs spending and the category reports have a *My share* view by the user's stored shares (report 13); *My share* of Net Worth adds the user's split balance at each month-end (report 14). Settlements are never counted as spending or income.
 - **Notifications:** a *Splits* group tells the user what they owe or are owed, about settlements others recorded with them, and reminds both sides of a balance left open for 30 days (section 16).
 
 - **Income plans** (section 12.4) use the full amount of a split income; the split changes no allocation.
 
 **Old device snapshots.** The split data in the dashboard and reports snapshots now also keeps each split's transaction **type**. A snapshot saved before this change has no types: offline, it is treated like a snapshot without splits (the Balances card shows *Balances need a connection* for that wallet, the split notifications leave it out, and *Whose share* names it and leaves it out) until the next online load, never guessing a direction.
 
-**Not in this slice** (section 25): a share view in other reports or in *My share* of Net Worth, and settlements recorded as transfers between accounts.
+**Not in this slice** (section 25): settlements recorded as transfers between accounts.
 
 ---
 
@@ -1320,7 +1320,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - Membership history is not stored, so **every month uses today's members**. A note says so (*Shares use today's members for every month*).
    - The detail list shows each wallet's whole figure, its member count and the user's share. Money stays integer minor units; the share is a display figure, never stored.
    - Offline, N comes from the reports snapshot's member list. A snapshot without one names the wallet and leaves it out of *My share*.
-   - The toggle is remembered with the period on this device. Other reports have no *My share* view; spending and income by member stay as they are (their *Whose share* view follows the stored split shares instead, report 12).
+   - The toggle is remembered with the period on this device. It also drives *My share* in Income vs spending and the category reports (report 13), and in a wallet with splits or settlements *My share* of Net Worth adds the user's split balance (report 14). Spending and income by member keep their own toggle (their *Whose share* view follows the stored split shares, report 12).
 10. **CSV export.** Files are built on the device from the data Reports already shows and downloaded by the browser; nothing is uploaded.
    - **Report CSVs:** each report has a **Download CSV** button that saves exactly its table for the selected wallets and period: one row per month and, for the breakdown reports, one row per category, member or account and month. Columns are the labels on screen plus *wallet* where rows are per wallet. Net Worth follows the *Whole wallets / My share* toggle.
    - **Transactions CSV:** a **Download transactions** button saves every transaction of the selected wallets dated in the period, oldest first, with exactly these columns: `date, wallet, account, destination_account, type, category, amount, currency, paid_or_received_by, note, status`. *paid_or_received_by* is *You*, a display name of a member the user still shares the wallet with, or *Former member* (section 6.5); it is empty for a transfer. *status* is *synced* or *pending*. No ids, no *recorded by*, no email and no avatar.
@@ -1341,6 +1341,25 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - The report CSVs of Spending by member and Income by member follow the toggle; the transactions CSV is unchanged. The toggle is remembered with the period on this device.
    - The reports data and its device snapshot now also keep each wallet's split shares (transaction id, its type, method, participant and share), which every member of the wallet can already read. A snapshot saved before split shares were kept has no splits, and one saved before incomes could be split has no types: offline, *Whose share* names that wallet and leaves it out of both member reports, never counting its split transactions as unsplit.
 
+**Split shares** (added to the reports above)
+
+13. **My share in other reports** (Income vs spending, Spending by category, Income by category). The **Whole wallets / My share** toggle of report 9 is **one setting** shown on the Net Worth report and on these three reports: changing it on any of them changes all four. *Whole wallets* is each report as above. Spending and income by member keep their own *Who paid / Whose share* toggle (report 12).
+   - *My share* counts, for the signed-in user only: a split expense or income (section 9.6) by the user's **stored share** (integer minor units, never recomputed; nothing when the user is not a participant), and an unsplit expense or income **fully** when the user paid or received it (*Who paid* / *Received by*, section 9.1), otherwise not at all. These are exactly the user's *You* figures of *Whose share* (report 12). Each share keeps the transaction's date and category.
+   - **Income vs spending** shows, per month, *My income*, *My spending* and *Net* = *My income* − *My spending*. The same-month-last-year comparison (report 6) uses the same rule for the earlier month; *No data* is unchanged.
+   - **Spending by category** and **Income by category** show the user's share per category with the same chart and breakdown layout: a subcategory share counts toward its parent, and an income share without a category counts as *Uncategorized income*. The categories add up to *My spending* and *My income* for every month.
+   - **Settlements are never counted**: they are repayments, not spending or income. Budget performance, Account analysis, the member reports and the Dashboard are unchanged and stay wallet-wide.
+   - Pending, syncing and failed outbox items count with their split; blocked and conflicted items do not.
+   - A wallet whose saved data has no payers (report 7) or no usable splits (report 12) is **named and left out** of *My share* in these reports, never counted as unsplit or as the user's. The member count is not needed for these reports.
+   - The report CSVs of these three reports follow the toggle (columns *My income*, *My spending*, *Net*); the transactions CSV is unchanged.
+14. **My share of Net Worth with split balances.** In *My share*, the Net Worth report adds each wallet's **split balance** for the user, what the other members owe the user or the user owes them (section 9.6), to the equal share of report 9.
+   - Per wallet and month: *Total Balance* and *Owed* stay the equal share of report 9. **Net Worth** = the equal share of Net Worth + the user's **net** (section 9.6) from split expenses and incomes **dated on or before the last day of the month** and settlements dated on or before it. For the current month every split and settlement counts, as today's balance does (report 5) and as the Balances view does. A positive net (the user is owed) adds; a negative net (the user owes) subtracts. Integer minor units; the net itself is never rounded.
+   - A wallet without splits or settlements has a split balance of zero, so *My share* is unchanged there (a personal wallet stays 100%).
+   - The detail list adds a **Split balance** column per wallet (the net added for the detail month) next to the whole Net Worth, the member count and the share. A note says *My share of Net Worth adds what you are owed and subtracts what you owe in split wallets.*
+   - Balances of former members and deleted accounts stay theirs: when one of them has an open balance, the current members' shares no longer add up to the whole wallet. Nothing is redistributed.
+   - The reports data and its device snapshot now also keep each wallet's **settlements** (payer, receiver, amount and date only; no note, no recorder), which every member of the wallet can already read. Pending items count with their split; settlements are never queued (section 9.6).
+   - A snapshot saved before this change has no settlements, and one without usable splits cannot give the balance either: offline, *My share* of Net Worth **names that wallet and leaves it out**, never showing the equal share without the balance. *Whole wallets* is unaffected.
+   - The Net Worth CSV in *My share* adds a *Split balance* column.
+
 The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
 **Rules**
@@ -1349,7 +1368,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 - Transactions whose creator or payer is anonymized (Former member) count like any other.
 - Money stays in integer minor units, and no figure is rounded. Per-month and per-wallet figures come from the same domain functions as the Dashboard and Budgets; there is no second formula.
 - For one wallet and one month, Reports show exactly the Dashboard's Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining. With several wallets selected, each figure is the sum of the per-wallet figures. For one wallet in the current month, the Net Worth report's Total Balance, Owed and Net Worth equal the Dashboard's.
-- Shared wallets count in full in the Net Worth report, not as a member's share. It shows what the selected wallets are worth, not what one person owns.
+- In *Whole wallets*, shared wallets count in full in every report, not as a member's share: they show what the selected wallets are worth and spend, not what one person owns. *My share* (reports 9, 13, 14) and *Whose share* (report 12) are the only per-person views.
 - Unsynced transaction changes on this device count as they do on the Dashboard: pending, syncing and failed items count, while blocked and conflicted items never do. A note says how many changes are waiting to sync.
 
 **Charts and accessibility**
@@ -1363,7 +1382,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 - Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
 - When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
 
-**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split (for example ownership percentages), an equal *My share* for reports other than Net Worth, and membership history for past months.
+**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split of the account figures (for example ownership percentages), *My share* in Budget performance and Account analysis, and membership history for past months.
 
 ---
 
@@ -1447,7 +1466,7 @@ Conflict handling must be deterministic and tested.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*. The same applies to a snapshot whose splits have no transaction type (saved before incomes could be split, section 9.6).
 - The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
 - Mode changes and settlements need a connection and are never queued.
-- Reports' *Whose share* view and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
+- Reports' *Whose share* and *My share* views and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
 **Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
 
@@ -1776,6 +1795,8 @@ Test:
 - Net Worth report: month-end balances include only transactions dated on or before month end; transfers between asset and credit accounts move Total Balance and Owed but not Net Worth; the current month equals the Dashboard; several wallets sum; a snapshot from before this change is named and left out
 - Custom range: From = To, exactly 24 months, 25 refused, To after the current month refused, a year change inside the range, stepping by the range length, a remembered range that became invalid falls back
 - My share: 1, 2 and 3 members; amounts that divide and that leave 1 or 2 centavos (noted, never dropped); negative Net Worth rounds toward zero; several wallets sum per-wallet shares; a snapshot without members is named and left out
+- My share in other reports: split shares by stored share, user not a participant gets nothing, unsplit fully to the user only when they paid or received it; equals the *You* line of *Whose share*; categories add up to My spending and My income; subcategory rolls up; last-year month uses the same rule; settlements never counted; pending with a split counts, blocked and conflicted do not; one toggle drives all four reports and is remembered; CSVs follow it; a snapshot without payers or splits is named and left out; Budget performance, Account analysis and member reports unchanged
+- My share of Net Worth with split balances: equal share + net from splits and settlements dated on or before month end (a split or settlement dated after it not counted, the current month counts all); owed adds, owes subtracts; a wallet without splits unchanged; Split balance column and CSV column; a former member's open balance not redistributed; a snapshot without settlements or splits is named and left out of My share only
 - CSV: report files equal the on-screen tables (pending counted, blocked and conflicted not); transactions file has exactly the listed columns, no ids, recorded-by or emails, *You* / name / *Former member*, status pending; amounts with two decimals from minor units (including negative and the safe-integer bound); quotes, commas and newlines in notes; formula-like cells prefixed; byte-order mark
 - Live updates: a change on a selected wallet shows the banner and changes no figure until Refresh; Refresh keeps period, detail month and toggle; unselected wallets are not subscribed; subscriptions end on leaving Reports
 
@@ -1951,7 +1972,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: a share view in other reports and *My share* of Net Worth, settlements as transfers | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Spending and Income by member, split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
+| Split follow-ups: settlements as transfers | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
@@ -1960,6 +1981,6 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, adjustments from the transaction form, multi-event reports | Events with a budget, summary, cover, adjustments, repeat with *Create next*, comparison and notifications are in section 12.2 |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
-| Report follow-ups: forecasting, ownership-percentage shares, shares in other reports | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share, CSV export and live updates are in section 13.1 |
+| Report follow-ups: forecasting, ownership-percentage shares, shares in Budget performance and Account analysis | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share (also from split shares), CSV export and live updates are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

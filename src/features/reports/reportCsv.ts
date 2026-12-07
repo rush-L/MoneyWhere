@@ -18,12 +18,12 @@ export interface CsvFile {
   rows: CsvCell[][]
 }
 
-/** One row per month of the income-vs-spending table. */
-function incomeVsSpending(r: CombinedReport): CsvFile {
+/** One row per month of the income-vs-spending table, whole wallets or My share (My income, My spending, Net). */
+function incomeVsSpending(r: CombinedReport, mine: boolean): CsvFile {
   return {
-    slug: 'income-vs-spending',
-    header: ['Month', 'Income', 'Spent', 'Net'],
-    rows: r.months.map((m) => [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net)]),
+    slug: mine ? 'income-vs-spending-my-share' : 'income-vs-spending',
+    header: mine ? ['Month', 'My income', 'My spending', 'Net'] : ['Month', 'Income', 'Spent', 'Net'],
+    rows: (mine ? r.mine.months : r.months).map((m) => [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net)]),
   }
 }
 
@@ -58,12 +58,22 @@ function budgetFile(r: CombinedReport): CsvFile {
 
 /** The Net Worth table, whole wallets or My share (the same months the screen shows). Owed is there only when a credit account exists, as on screen. */
 function netWorthFile(r: CombinedReport, share: ShareReport | null): CsvFile {
-  const months = share ? share.months : r.netWorth.months
   const credit = r.netWorth.hasCredit
+  const head = credit ? ['Month end', 'Total Balance', 'Owed', 'Net Worth'] : ['Month end', 'Total Balance', 'Net Worth']
+  if (share) {
+    // My share adds the Split balance column (the part of Net Worth that came from splits and settlements, spec 13.1 report 14).
+    return {
+      slug: 'net-worth-my-share',
+      header: [...head, 'Split balance'],
+      rows: share.months.map((m): CsvCell[] => (credit
+        ? [monthLabel(m.month), moneyCell(m.totalBalance), moneyCell(m.owed), moneyCell(m.netWorth), moneyCell(m.splitBalance)]
+        : [monthLabel(m.month), moneyCell(m.totalBalance), moneyCell(m.netWorth), moneyCell(m.splitBalance)])),
+    }
+  }
   return {
-    slug: share ? 'net-worth-my-share' : 'net-worth',
-    header: credit ? ['Month end', 'Total Balance', 'Owed', 'Net Worth'] : ['Month end', 'Total Balance', 'Net Worth'],
-    rows: months.map((m): CsvCell[] => (credit
+    slug: 'net-worth',
+    header: head,
+    rows: r.netWorth.months.map((m): CsvCell[] => (credit
       ? [monthLabel(m.month), moneyCell(m.totalBalance), moneyCell(m.owed), moneyCell(m.netWorth)]
       : [monthLabel(m.month), moneyCell(m.totalBalance), moneyCell(m.netWorth)])),
   }
@@ -89,13 +99,17 @@ export interface ReportFiles {
   accountAnalysis: CsvFile
 }
 
-/** Every report's file. `share` is the My share view of Net Worth, or null for whole wallets. `whoseShare`: Spending by member and Income by member follow the one Whose share toggle. */
+/**
+ * Every report's file. `share` is the My share view of Net Worth, or null for whole wallets: the one Whole wallets / My share toggle, so a non-null `share`
+ * also makes Income vs spending and the two category files My share (report 13). `whoseShare`: Spending by member and Income by member follow the one Whose share toggle.
+ */
 export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseShare = false): ReportFiles {
   const months = r.months.map((m) => m.month)
+  const mine = share !== null
   return {
-    incomeVsSpending: incomeVsSpending(r),
-    spendingByCategory: categoryFile('spending-by-category', r.expense, months),
-    incomeByCategory: categoryFile('income-by-category', r.income, months),
+    incomeVsSpending: incomeVsSpending(r, mine),
+    spendingByCategory: mine ? categoryFile('spending-by-category-my-share', r.mine.expense, months) : categoryFile('spending-by-category', r.expense, months),
+    incomeByCategory: mine ? categoryFile('income-by-category-my-share', r.mine.income, months) : categoryFile('income-by-category', r.income, months),
     spendingByMember: whoseShare ? memberFile('spending-by-member-whose-share', r.members.expenseByShare, months) : memberFile('spending-by-member', r.members.expense, months),
     incomeByMember: whoseShare ? memberFile('income-by-member-whose-share', r.members.incomeByShare, months) : memberFile('income-by-member', r.members.income, months),
     budgetPerformance: budgetFile(r),
