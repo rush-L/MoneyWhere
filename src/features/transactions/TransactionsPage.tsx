@@ -38,7 +38,10 @@ import { recentCategories } from './recentCategories'
 import { useSpeech } from './useSpeech'
 import { parseVoice } from './voiceEntry'
 import { Badge } from '../../ui/Badge'
-import { useEventData } from '../events/eventData'
+import { eventLinks, eventRows, pendingTransactionIds, useEventData } from '../events/eventData'
+import { adjustmentState, choiceHint, choiceOps, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, nowEventOf, showEventChoice, type EventChoice } from '../events/eventChoice'
+import { EventChoiceField } from '../events/EventChoiceField'
+import { createEventService } from '../events/eventService'
 import { eventTags, type EventTx } from '../events/events'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -90,6 +93,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [plans, setPlans] = useState<InstallmentPlan[] | undefined>(undefined)
   const [fundNames, setFundNames] = useState<Record<string, string> | undefined>(undefined)
   const [txSplits, setTxSplits] = useState<SplitExpense[] | undefined>(undefined)
+  const [eventChoice, setEventChoice] = useState<EventChoice | null>(null) // the form's Event choice (spec 12.2); null = untouched: starts from the expense's current state
   const [splitState, setSplitState] = useState<SplitFormState | null>(null) // null = untouched: the section shows its starting state, derived from the member list as it loads
   const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
   const [instRaw, setInstRaw] = useState<PlanFormInput>(emptyPlanForm)
@@ -184,7 +188,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const labels = fromSnapshot ? null : memberLabelMap
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
   // Event: Trip (spec 12.2): which event each expense counts toward, from the events snapshot (nothing is written to a transaction).
-  const { data: eventData } = useEventData(wallet.id, userId)
+  const { data: eventData, stale: eventStale, reload: reloadEvents } = useEventData(wallet.id, userId)
   const eventTagById = useMemo(
     () => (eventData && shown && eventData.events.length > 0 ? eventTags(eventData.events, eventData.adjustments, shown as unknown as EventTx[], eventData.categories) : new Map<string, { name: string; added: boolean }>()),
     [eventData, shown],
@@ -293,6 +297,17 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const amountMinor = parseMinorStrict(form.amount)
   const payerForSplit = payerId || null
 
+  // Event choice (spec 12.2): adjustments are sent only after the transaction reached the server, never queued (see finishEventChoice).
+  const eventService = useMemo(() => (supabase ? createEventService(supabase) : null), [])
+  const eventKey = `${formOpen}|${editing?.id ?? ''}|${form.type}`
+  const [eventKeySeen, setEventKeySeen] = useState(eventKey)
+  if (eventKeySeen !== eventKey) { setEventKeySeen(eventKey); setEventChoice(null) } // a form opening, closing, another expense or a type change starts the choice again
+  const evShown = !!eventData && showEventChoice({ type: form.type, role: wallet.role, userId, adjusters: eventData.adjusters, online, stale: eventStale, archived, eventsCount: eventData.events.length, installment: instOn, editingPending: !!editing && pendingTransactionIds(items, wallet.id).has(editing.id) })
+  const evDate = eventData && evShown ? dateEventFor(eventData.events, { date: form.date, account_id: form.accountId, category_id: form.categoryId || null }, eventData.categories) : null
+  const evStart: EventChoice = eventData && editing ? currentChoice(editing.id, eventData.adjustments, dateEventFor(eventData.events, editing, eventData.categories), eventData.events) : { kind: 'date' }
+  const evChoice = effectiveChoice(eventChoice ?? evStart, evDate)
+  const evNow = useMemo(() => (eventData && evShown && editing ? nowEventOf(editing.id, eventLinks(eventData, eventRows(eventData, items, wallet.id))) : null), [eventData, evShown, editing, items, wallet.id])
+
   async function save(ev: FormEvent) {
     ev.preventDefault()
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
@@ -356,13 +371,20 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setBusy(true)
     setFormError(null)
     setNotice(null)
+    const newId = crypto.randomUUID()
+    const evOps = evShown && eventData && eventChoice ? choiceOps(adjustmentState(editing?.id ?? newId, eventData.adjustments, eventData.events), evChoice, evDate?.id ?? null) : []
+    const afterSave = async (result: 'synced' | 'queued', txId: string) => {
+      const done = await finishEventChoice({ result, ops: evOps, txId, service: eventService, savedNotice: result === 'queued' ? 'Saved to device · Pending sync' : SAVED })
+      setNotice(done.notice)
+      if (done.reload) void reloadEvents()
+    }
     try {
       if (editing) {
-        setNotice((await editTransaction(wallet.id, editing, value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        await afterSave(await editTransaction(wallet.id, editing, value), editing.id)
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        setNotice((await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value)) === 'queued' ? 'Saved to device · Pending sync' : SAVED)
+        await afterSave(await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value, newId), newId)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setSplitState(null)
@@ -650,6 +672,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               </Field>
             )}
             {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={amountMinor} payerId={payerForSplit} people={people} labels={memberLabelMap} existing={existingSplit} disabled={busy} income={form.type === 'income'} />}
+            {evShown && eventData && <EventChoiceField events={eventData.events} dateEvent={evDate} value={evChoice} hint={choiceHint({ choice: evChoice, dateEvent: evDate, events: eventData.events, nowEventId: evNow })} disabled={busy} onChange={setEventChoice} />}
             {editing && editing.type !== 'transfer' && form.type === editing.type && !splitsKnown && <p role="status" className="note">Split details aren&apos;t saved on this device yet, so this {editing.type}&apos;s split is kept as it is and its amount can&apos;t change. Connect to the internet to change it.</p>}
             {instAvailable && (
               <fieldset className="inst-box" disabled={busy}>

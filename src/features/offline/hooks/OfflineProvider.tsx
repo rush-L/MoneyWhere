@@ -24,7 +24,7 @@ interface OfflineValue {
   setWatchedWallet: (walletId: string | null) => void
   cache: Cache | null
   /** Online with an empty queue: straight to Supabase. Otherwise (or if the network fails): queued on the device. */
-  saveTransaction: (walletId: string, t: NewTransaction) => Promise<'synced' | 'queued'>
+  saveTransaction: (walletId: string, t: NewTransaction, id?: string) => Promise<'synced' | 'queued'>
   /**
    * Edit / delete. A transaction with an open outbox item is folded into it (one mutation reaches the server).
    * Otherwise online goes through the version-aware RPC; if Supabase is unreachable, the user's OWN transaction is
@@ -138,8 +138,8 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   }, [watchedWallet])
 
   const saveTransaction = useCallback(
-    async (walletId: string, t: NewTransaction) => {
-      const id = crypto.randomUUID() // the one UUID: local row, IndexedDB, Supabase
+    async (walletId: string, t: NewTransaction, givenId?: string) => {
+      const id = givenId ?? crypto.randomUUID() // the one UUID: local row, IndexedDB, Supabase (a caller may supply it, e.g. to set an event choice after the save)
       if (navigator.onLine && txService && stores && (await stores.outbox.listSyncable(userId)).length === 0) {
         try {
           await txService.send(id, userId, t)
