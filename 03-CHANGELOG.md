@@ -2,6 +2,16 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Wishlist Dashboard card and Ask me later (2026-12-07)
+
+Implements spec sections 9.4, 13, 14, 21 and 25 (spec commit 2def09d). **State: committed on branch `batch/20`, not pushed. No migration.**
+
+- **Pure logic:** `wishlist.ts` gains `ASK_LATER_DAYS` (1, 7, 30), `ASK_LATER_LABEL` and `askLaterDate(today, days)` (today plus N days), and `wishlistCard(snapshot, outbox, walletId, today)`: the selected wallet's open items (Still want it?, Waiting, Planned) built on the same `linkedView`/`boughtIds`/`itemStatus`/`itemFigures` as the Wishlist tab, ordered Still want it? first, then target date (none last), then name, with the count, the total left (`assertMinor`), the first three and the rest as "more". null when nothing is open.
+- **App:** *Ask me later* next to Keep and Drop on a Still want it? item (disabled offline) opens a sheet with Tomorrow, In 7 days and In 30 days; the choice sets Waiting until that date through the new `askLater` service method and shows "We'll ask again on <date>". A read-only *Wishlist* card on the Dashboard (after the budget and alerts columns) shows the open item count, the total left to fund and up to three items with status, progress, Funded of target and target date, "+N more on your wishlist", and *View wishlist* opens the tab. Silent while loading, on a failed load without data, and with no open items.
+- **Offline / snapshots:** the card reads the existing per-user wishlist snapshot and the outbox, so it works offline and a pending funding transfer or purchase counts at once. Ask me later is online-only like the other item changes.
+- **Tests (suite 2626 to 2641, 15 added):** `wishlist.test.ts` (askLaterDate rollovers; card data: wallet scope, exclusions, count and total, ordering, three-item cap, pending transfer and purchase), `wishlistService.test.ts` (askLater payload, denied and error messages), new `wishlistCardUi.test.tsx` (card list, "+N more", View wishlist, hidden states; Ask me later only for Still want it?, disabled offline, In 7 days calls askLater with today plus 7).
+- **Not verified:** DEV browser check, production. Reason: pending.
+
 ## Split shares in reports (2026-12-07)
 
 Implements spec sections 9.6, 13.1, 14, 21 and 25 (spec commit e44bda3). **State: committed on branch `batch/19`, not pushed. No migration.**
