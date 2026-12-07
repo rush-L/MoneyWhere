@@ -2,6 +2,16 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Reserved funds in Reports (2026-12-07)
+
+Implements spec sections 12.3, 13.1, 21 and 25 (spec commit cdb8bf1). **State: committed on branch `batch/22`, not pushed. No migration.**
+
+- **Pure logic:** new `reservedReport.ts`: `buildReservedReport` computes, per window month, Reserved, Released, Spent from funds, Reserved at month end and Available to spend from the existing funds, entries and linked expenses, and the detail month's fund list. Reserved at month end uses the domain `fundBalances` (never below zero per fund) with entries and linked expenses cut at the month's last day (`monthEndDate`); the current month and later count everything, like Net Worth's today's balance. Available to spend is the Net Worth month-end Total Balance minus Reserved at month end (domain `availableToSpend`), summed over the included wallets. A wallet whose funds baseline is missing or that is left out of Net Worth is named and left out, never counted as zero. Linked expenses of a deleted fund are not counted. `reservedFundsFile` builds the CSV (`reserved-funds`, the monthly table only, no fund names).
+- **App:** new *Reserved funds* card in Reports after Account analysis (`ReservedFundsSection.tsx`): chart (Reserved at month end, Available to spend), the monthly table, the detail month's funds (with the wallet when several are selected, the account as muted text and *Overspent by* when short), the two hint notes, the empty state *No reserved funds in the selected wallets.* and *Download CSV*. The Whole wallets / My share toggle does not apply. `ReportsPage` only gains a `fundsReload` counter (Refresh and Retry), the hook call and the card slot.
+- **Offline / snapshots:** new `useReportFunds` reads each selected wallet's funds baseline with the existing `loadFundsBaseline` (the snapshot the Dashboard already saves, network first), each wallet on its own, newest load wins, reloaded after a sync, Refresh and Retry. Linked expenses go through the Dashboard's `linkedExpenses` projection, so pending, syncing and failed ones count and blocked or conflicted ones do not. No new snapshot, service or migration.
+- **Tests (suite 2626 to 2646, 20 added):** `reservedReport.test.ts` (16: entries before, in and after a month, past versus current month cut-off, per-fund clamp with Overspent, Available negative when over-reserved, equals the Dashboard for one wallet, deleted fund, pending, blocked and conflicted, several wallets, left-out wallets, empty, detail filter and order, CSV) and `reservedFunds.test.tsx` (4: monthly table and detail list, empty state, left-out note with wallet label, CSV file name and content). All figures are made up.
+- **Not verified:** browser or DEV check at the phone, tablet and desktop widths, offline behaviour with a real device snapshot, the CSV download in a real browser, production. Reason: only unit and component tests, typecheck, lint and build were run; the DEV check and production wait for the push go.
+
 ## Split shares in reports (2026-12-07)
 
 Implements spec sections 9.6, 13.1, 14, 21 and 25 (spec commit e44bda3). **State: committed on branch `batch/19`, not pushed. No migration.**
