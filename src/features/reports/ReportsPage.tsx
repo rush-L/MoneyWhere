@@ -30,12 +30,13 @@ import {
 } from './report'
 import { fileText, reportFiles, transactionsFile, type CsvFile } from './reportCsv'
 import { createReportsServiceFor } from './reportsService'
-import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, type ShareReport } from './share'
+import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, type ShareReport } from './share'
 
 const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
 
 const LOAD_FAILED = "We couldn't load your wallets. Please try again."
 const NOT_OFFLINE = "Your wallets aren't saved on this device yet. Connect to the internet to load them."
+const MY_SHARE_RULE = 'a split expense or income counts by your stored share (nothing if you are not in it); an unsplit one counts fully when you paid or received it. Settlements are not included.'
 
 const readSaved = (userId: string): string[] | null => {
   try {
@@ -196,7 +197,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       combineReports(
         selected.flatMap((w) => {
           const l = loaded[w.id]
-          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members, projectReportSplits(l.data, items, w.id))] : []
+          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members, projectReportSplits(l.data, items, w.id), userId, l.data.settlements)] : []
         }),
         userId,
       ),
@@ -244,6 +245,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const noCarryNames = selected.filter((w) => loaded[w.id] && lacksRollover(loaded[w.id]!.data.budgets)).map((w) => w.name) // saved before rollover: carry unknown, never shown as zero
   const noMemberNames = combined.kind === 'ok' ? combined.members.omitted : [] // saved before the member reports: named and left out of them, never counted as Former member
   const noSplitNames = view.whoseShare && combined.kind === 'ok' ? combined.members.shareOmitted : [] // saved before Whose share (or before split incomes): named and left out of that view in both member reports, never counted as unsplit
+  const noMineNames = view.share && combined.kind === 'ok' ? combined.mine.omitted : [] // no payers or no usable splits: named and left out of My share in Income vs spending and the category reports, never counted as unsplit or as yours
   const noNetWorthNames = combined.kind === 'ok' ? combined.netWorth.omitted : [] // saved before Net Worth existed: named and left out of that report, never counted as zero
   const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
   const check = (w: Wallet) => (
@@ -296,6 +298,8 @@ export function ReportsPage({ userId }: { userId: string }) {
 
       {noSplitNames.length > 0 && <p role="status" className="note">Whose share leaves out {noSplitNames.join(', ')}: its saved data has no usable splits, so its income and expenses aren&apos;t counted as unsplit. Connect to the internet to refresh it. Who paid isn&apos;t affected.</p>}
 
+      {noMineNames.length > 0 && <p role="status" className="note">My share in Income vs spending and the category reports leaves out {noMineNames.join(', ')}: its saved data has no payers or no usable splits, so its income and expenses aren&apos;t counted as yours or as unsplit. Connect to the internet to refresh it. Whole wallets isn&apos;t affected.</p>}
+
       {selected.length === 0 ? (
         <State kind="empty">Choose at least one wallet above to see reports.</State>
       ) : combined.kind === 'mixed-currency' ? (
@@ -346,7 +350,9 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
   const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
   const files = useMemo(() => reportFiles(r, shareView, whoseShare), [r, shareView, whoseShare])
-  const flowRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [r.months])
+  const flowMonths = share ? r.mine.months : r.months // My share swaps the figures of Income vs spending and the two category reports; the toggle is one setting with Net Worth's
+  const flowRows = useMemo(() => flowMonths.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [flowMonths])
+  const shareToggle = (label: string) => <Segmented label={label} value={share ? 'share' : 'whole'} options={[['whole', 'Whole wallets'], ['share', 'My share']] as const} onChange={(v) => onShare(v === 'share')} />
   const budgetRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent })), [r.months])
   const detailBudgets = r.budgets[detailIndex] ?? []
   const row = (m: string) => (m === detail ? 'is-detail' : undefined)
@@ -357,9 +363,10 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
         <>
           <div className="card">
             <Section title="Income vs spending" actions={<CsvButton file={files.incomeVsSpending} months={months} />}>
-              <Chart rows={flowRows} bars={[{ dataKey: 'income', label: 'Income', color: COLOR.income }, { dataKey: 'spent', label: 'Spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
-              <Table label="Income vs spending by month" head={['Month', 'Income', 'Spent', 'Net']}>
-                {r.months.map((m) => (
+              {shareToggle('Income vs spending view')}
+              <Chart rows={flowRows} bars={[{ dataKey: 'income', label: share ? 'My income' : 'Income', color: COLOR.income }, { dataKey: 'spent', label: share ? 'My spending' : 'Spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
+              <Table label="Income vs spending by month" head={share ? ['Month', 'My income', 'My spending', 'Net'] : ['Month', 'Income', 'Spent', 'Net']}>
+                {flowMonths.map((m) => (
                   <tr key={m.month} className={row(m.month)}>
                     <th scope="row">{monthLabel(m.month)}</th>
                     <td><Money minor={m.income} /></td>
@@ -368,11 +375,12 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
                   </tr>
                 ))}
               </Table>
-              <LastYear r={r} detail={detail} detailIndex={detailIndex} />
+              {share && <p className="muted report-hint">My share: {MY_SHARE_RULE} Net is My income minus My spending.</p>}
+              <LastYear r={r} detail={detail} detailIndex={detailIndex} mine={share} />
             </Section>
           </div>
-          <CategorySection title="Spending by category" file={files.spendingByCategory} empty="No spending in this period." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
-          <CategorySection title="Income by category" file={files.incomeByCategory} empty="No income in this period." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
+          <CategorySection title="Spending by category" file={files.spendingByCategory} empty="No spending in this period." series={share ? r.mine.expense : r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} toolbar={shareToggle('Spending by category view')} hint={share ? `My share: ${MY_SHARE_RULE} A subcategory counts toward its parent. Chart shows the five largest categories; the table lists all of them.` : undefined} />
+          <CategorySection title="Income by category" file={files.incomeByCategory} empty="No income in this period." series={share ? r.mine.income : r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} toolbar={shareToggle('Income by category view')} hint={share ? `My share: ${MY_SHARE_RULE} Chart shows the five largest categories; the table lists all of them.` : undefined} />
           <CategorySection title="Spending by member" file={files.spendingByMember} first="Member" empty="No spending in this period." series={whoseShare ? r.members.expenseByShare : r.members.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint={whoseShare ? 'Whose share: each split expense counts by the stored share of each person; an unsplit one counts for its payer. Settlements are not included. Chart shows the five largest; the table lists everyone.' : 'Who Paid. Chart shows the five largest; the table lists everyone.'} toolbar={<Segmented label="Spending by member view" value={whoseShare ? 'share' : 'paid'} options={[['paid', 'Who paid'], ['share', 'Whose share']] as const} onChange={(v) => onWhoseShare(v === 'share')} />} />
           <CategorySection title="Income by member" file={files.incomeByMember} first="Member" empty="No income in this period." series={whoseShare ? r.members.incomeByShare : r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint={whoseShare ? 'Whose share: each split income counts by the stored share of each person; an unsplit one counts for who received it. Settlements are not included. Chart shows the five largest; the table lists everyone.' : 'Received by. Chart shows the five largest; the table lists everyone.'} toolbar={<Segmented label="Income by member view" value={whoseShare ? 'share' : 'received'} options={[['received', 'Who received'], ['share', 'Whose share']] as const} onChange={(v) => onWhoseShare(v === 'share')} />} />
         </>
@@ -494,20 +502,23 @@ function ShareDetail({ share, detail }: { share: ShareReport; detail: string }) 
     <>
       <h3>My share at the end of {monthLabel(detail)}</h3>
       {share.wallets.length > 0 && (
-        <Table label={`My share by wallet at the end of ${monthLabel(detail)}`} head={['Wallet', 'Members', 'Whole Net Worth', 'My share']}>
+        <Table label={`My share by wallet at the end of ${monthLabel(detail)}`} head={['Wallet', 'Members', 'Whole Net Worth', 'Split balance', 'My share']}>
           {share.wallets.map((w) => (
             <tr key={w.walletId}>
               <th scope="row">{w.walletName}</th>
               <td>{w.memberCount}</td>
               <td className={w.whole.netWorth < 0 ? 'neg' : undefined}><Money minor={w.whole.netWorth} /></td>
+              <td className={w.splitBalance < 0 ? 'neg' : undefined}><Money minor={w.splitBalance} /></td>
               <td className={w.share.netWorth < 0 ? 'neg' : undefined}><Money minor={w.share.netWorth} /></td>
             </tr>
           ))}
         </Table>
       )}
       <p role="status" className="muted report-hint">{SHARE_TODAYS_MEMBERS}</p>
+      <p role="status" className="muted report-hint">{SPLIT_BALANCE_NOTE}</p>
       {share.leftovers.map((l) => <p key={`${l.walletName}:${l.figure}`} role="status" className="note">{leftoverNote(l, detail)}</p>)}
       {share.omitted.length > 0 && <p role="status" className="note">My share leaves out {share.omitted.join(', ')}: its saved data has no member list. Connect to the internet to refresh it.</p>}
+      {share.splitOmitted.length > 0 && <p role="status" className="note">My share of Net Worth leaves out {share.splitOmitted.join(', ')}: its saved data has no split balances, so its equal share isn&apos;t shown without them. Connect to the internet to refresh it. Whole wallets isn&apos;t affected.</p>}
     </>
   )
 }
@@ -556,9 +567,9 @@ function Table({ label, head, children }: { label: string; head: string[]; child
 }
 
 /** Report 6 (spec 13.1): the detail month against the same month a year earlier. *No data* (not zero) before the wallets' first transaction. */
-function LastYear({ r, detail, detailIndex }: { r: CombinedReport; detail: string; detailIndex: number }) {
-  const now = r.months[detailIndex]
-  const last = r.lastYear[detailIndex]
+function LastYear({ r, detail, detailIndex, mine }: { r: CombinedReport; detail: string; detailIndex: number; mine: boolean }) {
+  const now = (mine ? r.mine.months : r.months)[detailIndex]
+  const last = (mine ? r.mine.lastYear : r.lastYear)[detailIndex]
   const diff = now ? compareLastYear(now, last) : null
   return (
     <>
@@ -567,7 +578,7 @@ function LastYear({ r, detail, detailIndex }: { r: CombinedReport; detail: strin
         <p className="muted">No data for {last ? monthLabel(last.month) : 'the same month last year'}.</p>
       ) : (
         <Table label={`${monthLabel(detail)} compared with ${monthLabel(last.month)}`} head={['', monthLabel(detail), monthLabel(last.month), 'Difference']}>
-          {([['Monthly Income', now.income, last.income, diff.income], ['Total Spent', now.spent, last.spent, diff.spent], ['Net', now.net, last.net, diff.net]] as const).map(([name, a, b, d]) => (
+          {([[mine ? 'My income' : 'Monthly Income', now.income, last.income, diff.income], [mine ? 'My spending' : 'Total Spent', now.spent, last.spent, diff.spent], ['Net', now.net, last.net, diff.net]] as const).map(([name, a, b, d]) => (
             <tr key={name}>
               <th scope="row">{name}</th>
               <td className={name === 'Net' && a < 0 ? 'neg' : undefined}><Money minor={a} /></td>

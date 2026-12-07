@@ -130,7 +130,8 @@ describe('My share arithmetic', () => {
 
 describe('My share over wallets', () => {
   const rowsFor = (n: number) => [row('o', { type: 'income', category_id: 'salary', amount_minor: n, date: '2026-10-02', account_id: 'bank' })]
-  const build = (w: ReportWallet, rows: TransactionRow[], members?: ReportMember[]) => buildWalletReport(w, rows, cats, [], [OCT], accounts, members)
+  // saved data with no splits and no settlements (the server has none): the split balance is zero, so My share is the equal share (spec 13.1 report 14)
+  const build = (w: ReportWallet, rows: TransactionRow[], members?: ReportMember[]) => buildWalletReport(w, rows, cats, [], [OCT], accounts, members, [], 'A', [])
   const six = people(['A', 'Ana'], ['B', 'Ben'], ['C', null])
 
   it('sums each wallet\'s share, using each wallet\'s own member count', () => {
@@ -154,7 +155,7 @@ describe('My share over wallets', () => {
   })
   it('a negative Net Worth rounds toward zero', () => {
     const debt = [row('d', { account_id: 'card', amount_minor: 100001, date: '2026-10-02', category_id: 'food' })]
-    const w = buildWalletReport(W1, debt, cats, [], [OCT], [{ id: 'card', name: 'Visa', type: 'credit_card', openingBalanceMinor: 0 }], people(['A', 'Ana'], ['B', 'Ben']))
+    const w = buildWalletReport(W1, debt, cats, [], [OCT], [{ id: 'card', name: 'Visa', type: 'credit_card', openingBalanceMinor: 0 }], people(['A', 'Ana'], ['B', 'Ben']), [], 'A', [])
     const s = shareReport(ok(combineReports([w], 'A')).netWorth, 0)
     expect(at(s.months, 0).netWorth).toBe(-50000) // -100001 / 2 = -50000.5 -> -50000, not -50001
     expect(s.leftovers.find((l) => l.figure === 'Net Worth')?.amount).toBe(1)
@@ -235,7 +236,7 @@ describe('report CSV files equal the tables', () => {
     row('t1', { type: 'transfer', amount_minor: 7000, category_id: null, account_id: 'bank', destination_account_id: 'cash', paid_by_user_id: null }),
   ]
   const months = [OCT, '2026-11-01']
-  const report = ok(combineReports([buildWalletReport(W1, rows, cats, budgets, months, accounts, people(['A', 'Ana'], ['B', 'Ben']))], 'A'))
+  const report = ok(combineReports([buildWalletReport(W1, rows, cats, budgets, months, accounts, people(['A', 'Ana'], ['B', 'Ben']), [], 'A', [])], 'A'))
   const files = reportFiles(report, null)
   const parse = (text: string) => text.slice(1).split('\r\n').filter(Boolean).map((l) => l.split(','))
 

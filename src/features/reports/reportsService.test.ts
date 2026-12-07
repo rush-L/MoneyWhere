@@ -92,6 +92,22 @@ describe('reports service', () => {
     await expect(createReportsService({ ...deps(), splits: { expenses: async () => { throw new Error('rls') } } }).load('w1')).rejects.toThrow(ReportsError)
     spy.mockRestore()
   })
+  it('keeps each settlement as payer, receiver, amount and date only: no id, note or recorder', async () => {
+    const full = { id: 's1', payer_user_id: 'u1', receiver_user_id: null, amount_minor: 1500, date: '2026-11-02', note: 'private note', created_by: 'u9', created_at: '2026-11-02T10:00:00Z' }
+    const d = { ...deps(), settlements: { settlements: vi.fn(async () => [full]) } }
+    const r = await createReportsService(d).load('w1')
+    expect(r.settlements).toEqual([{ payer_user_id: 'u1', receiver_user_id: null, amount_minor: 1500, date: '2026-11-02' }])
+    expect(JSON.stringify(r.settlements)).not.toMatch(/private note|u9|s1|created/)
+    expect(d.settlements.settlements).toHaveBeenCalledWith('w1')
+    const none = await createReportsService({ ...deps(), settlements: { settlements: async () => [] } }).load('w1')
+    expect(none.settlements).toEqual([]) // an empty list is a real value (no settlements), not "unknown"
+    expect(Object.keys(await createReportsService(deps()).load('w1'))).not.toContain('settlements') // not asked for: no key
+  })
+  it('a failing settlements read fails the whole load (the saved snapshot, with its settlements, is used instead)', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(createReportsService({ ...deps(), settlements: { settlements: async () => { throw new Error('rls') } } }).load('w1')).rejects.toThrow(ReportsError)
+    spy.mockRestore()
+  })
   it('wraps any failure in a user-safe ReportsError (all-or-nothing)', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const svc = createReportsService(deps({ list: async () => { throw new Error('secret db detail') } }))
@@ -113,6 +129,18 @@ describe('reports offline snapshot', () => {
     const s = spy()
     const off = await loadReports(cache, failing(), 'u1', 'w1', [])
     expect(off).toMatchObject({ data, stale: true })
+    s.mockRestore()
+  })
+  it('a snapshot with settlements is used offline as saved, and one saved before settlements was kept loads without them', async () => {
+    const { cache } = await freshStores()
+    const saved = { ...data, splits: [], settlements: [{ payer_user_id: 'u1', receiver_user_id: 'u2', amount_minor: 100, date: '2026-11-02' }] }
+    await cache.put(reportsKey('u1', 'w1'), saved)
+    const s = spy()
+    expect(await loadReports(cache, failing(), 'u1', 'w1', [])).toMatchObject({ data: saved, stale: true })
+    await cache.put(reportsKey('u1', 'w1'), { ...data, splits: [] }) // saved before this change: no settlements key
+    const old = await loadReports(cache, failing(), 'u1', 'w1', [])
+    expect(old.stale).toBe(true)
+    expect(old.data.settlements).toBeUndefined()
     s.mockRestore()
   })
   it('a wallet without a snapshot fails (the page names it); snapshots are not shared across users or wallets', async () => {

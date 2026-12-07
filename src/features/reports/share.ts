@@ -36,7 +36,15 @@ export interface ShareWallet {
   walletName: string
   memberCount: number
   whole: WalletTotals
+  /** The user's share: Total Balance and Owed are the equal shares; Net Worth is the equal share of Net Worth plus `splitBalance` (spec 13.1 report 14). */
   share: WalletTotals
+  /** The user's split balance in this wallet at the detail month's end (positive = is owed), already inside `share.netWorth`. */
+  splitBalance: Minor
+}
+
+/** One window month of My share: the sums over the included wallets, with the split balance that was added to Net Worth. */
+export interface ShareMonth extends NetWorthMonth {
+  splitBalance: Minor
 }
 
 /** Centavos that did not divide evenly for one wallet in the detail month (a figure's leftover), never dropped silently. */
@@ -48,35 +56,54 @@ export interface ShareLeftover {
 
 export interface ShareReport {
   /** Per window month, the sum over the included wallets of each wallet's share. */
-  months: NetWorthMonth[]
+  months: ShareMonth[]
   /** Wallets included, detail month. */
   wallets: ShareWallet[]
   /** Wallets named and left out: their saved data has no member list. */
   omitted: string[]
+  /** Wallets named and left out: they have a member list but their saved data has no settlements or no usable splits, so the split balance is unknown (report 14). */
+  splitOmitted: string[]
+  /** Leftover centavos of the EQUAL division only; the split balance is never divided. */
   leftovers: ShareLeftover[]
 }
 
 const ZERO: WalletTotals = { totalBalance: 0, owed: 0, netWorth: 0 }
 const addTo = (a: WalletTotals, b: WalletTotals): WalletTotals => ({ totalBalance: add(a.totalBalance, b.totalBalance), owed: add(a.owed, b.owed), netWorth: add(a.netWorth, b.netWorth) })
 
+/** `t` with the split balance added to Net Worth (Total Balance and Owed stay the equal shares). */
+const withSplit = (t: WalletTotals, split: Minor): WalletTotals => ({ ...t, netWorth: add(t.netWorth, split) })
+
+/**
+ * My share (reports 9 and 14): per wallet the equal share of each figure, plus the user's split balance on Net Worth. A wallet is included only with a member
+ * list AND a split balance (settlements and usable splits saved); the others are named, never shown as the equal share without their balance.
+ */
 export function shareReport(nw: NetWorthReport, detailIndex: number): ShareReport {
-  const included = nw.wallets.flatMap((w) => (w.memberCount !== null ? [{ ...w, memberCount: w.memberCount }] : []))
-  const months = nw.months.map((m, i): NetWorthMonth => ({
-    month: m.month,
-    ...included.reduce((t, w) => addTo(t, shareOfTotals(w.totals[i] ?? ZERO, w.memberCount).share), ZERO),
-  }))
+  const included = nw.wallets.flatMap((w) => (w.memberCount !== null && w.splitNet !== null ? [{ ...w, memberCount: w.memberCount, splitNet: w.splitNet }] : []))
+  const months = nw.months.map((m, i): ShareMonth => {
+    const split = included.reduce((t, w) => add(t, w.splitNet[i] ?? 0), 0)
+    return { month: m.month, ...included.reduce((t, w) => addTo(t, withSplit(shareOfTotals(w.totals[i] ?? ZERO, w.memberCount).share, w.splitNet[i] ?? 0)), ZERO), splitBalance: split }
+  })
   const wallets: ShareWallet[] = []
   const leftovers: ShareLeftover[] = []
   for (const w of included) {
     const whole = w.totals[detailIndex] ?? ZERO
-    const { share, remainder } = shareOfTotals(whole, w.memberCount)
-    wallets.push({ walletId: w.walletId, walletName: w.walletName, memberCount: w.memberCount, whole, share })
+    const { share: equal, remainder } = shareOfTotals(whole, w.memberCount)
+    const splitBalance = w.splitNet[detailIndex] ?? 0
+    wallets.push({ walletId: w.walletId, walletName: w.walletName, memberCount: w.memberCount, whole, share: withSplit(equal, splitBalance), splitBalance })
     if (remainder.totalBalance !== 0) leftovers.push({ walletName: w.walletName, figure: 'Total Balance', amount: Math.abs(remainder.totalBalance) })
     if (remainder.owed !== 0) leftovers.push({ walletName: w.walletName, figure: 'Owed', amount: Math.abs(remainder.owed) })
     if (remainder.netWorth !== 0) leftovers.push({ walletName: w.walletName, figure: 'Net Worth', amount: Math.abs(remainder.netWorth) })
   }
-  return { months, wallets, omitted: nw.wallets.filter((w) => w.memberCount === null).map((w) => w.walletName), leftovers }
+  return {
+    months,
+    wallets,
+    omitted: nw.wallets.filter((w) => w.memberCount === null).map((w) => w.walletName),
+    splitOmitted: nw.wallets.filter((w) => w.memberCount !== null && w.splitNet === null).map((w) => w.walletName),
+    leftovers,
+  }
 }
+
+export const SPLIT_BALANCE_NOTE = 'My share of Net Worth adds what you are owed and subtracts what you owe in split wallets.'
 
 export const SHARE_TODAYS_MEMBERS = "Shares use today's members for every month."
 

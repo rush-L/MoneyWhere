@@ -18,6 +18,8 @@ type Deps = {
   members: Pick<ReturnType<typeof createMembershipService>, 'listMembers'>
   /** Optional so older callers and tests still build; without it the data has no splits (Whose share then leaves the wallet out). */
   splits?: Pick<ReturnType<typeof createSplitService>, 'expenses'>
+  /** Optional like `splits`; without it the data has no settlements (My share of Net Worth then leaves the wallet out). */
+  settlements?: Pick<ReturnType<typeof createSplitService>, 'settlements'>
 }
 
 /**
@@ -30,7 +32,7 @@ export function createReportsService(d: Deps) {
   return {
     async load(walletId: string, pendingIds: readonly string[] = []): Promise<ReportInputs> {
       try {
-        const [transactions, categories, budgets, accounts, members, confirmed, splits] = await Promise.all([
+        const [transactions, categories, budgets, accounts, members, confirmed, splits, settlements] = await Promise.all([
           d.transactions.list(walletId),
           d.categories.list(walletId),
           d.budgets.listAll(walletId),
@@ -38,10 +40,11 @@ export function createReportsService(d: Deps) {
           d.members.listMembers(walletId),
           d.transactions.existingIds(pendingIds),
           d.splits ? d.splits.expenses(walletId) : Promise.resolve(undefined),
+          d.settlements ? d.settlements.settlements(walletId) : Promise.resolve(undefined),
         ])
         // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account,
         // destination account, payer (paid_by_user_id, for the member reports) and note (for the transactions CSV, spec 13.1), each account's id, name, type and opening
-        // balance, and each CURRENT member's id, display name, role and join date (what memberLabels names them by). Creators, holders, emails and avatars are dropped.
+        // balance, and each CURRENT member's id, display name, role and join date (what memberLabels names them by). Each settlement keeps its payer, receiver, amount and date only. Creators, holders, emails and avatars are dropped.
         // The members call is part of the all-or-nothing load, so a failure falls back to the saved snapshot, which keeps its members.
         return {
           transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id, paid_by_user_id, note }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null, paid_by_user_id: paid_by_user_id ?? null, note: note ?? null })),
@@ -53,6 +56,9 @@ export function createReportsService(d: Deps) {
           // Split shares for Whose share (spec 13.1 report 12): transaction id, its type, method and each share's participant, amount and percentage only (no payer, no creator).
           // Part of the all-or-nothing load, so a failure falls back to the snapshot. Every member of the wallet can already read them.
           ...(splits ? { splits: splits.map(({ id, type, method, shares }) => ({ id, ...(type ? { type } : {}), method, shares: shares.map((s) => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(s.percentage_bp !== undefined ? { percentage_bp: s.percentage_bp } : {}) })) })) } : {}),
+          // Settlements for the split balance of My share of Net Worth (spec 13.1 report 14): payer, receiver, amount and date only (no id, note or recorder). Part of the
+          // all-or-nothing load, so a failure falls back to the snapshot. Every member of the wallet can already read them.
+          ...(settlements ? { settlements: settlements.map(({ payer_user_id, receiver_user_id, amount_minor, date }) => ({ payer_user_id, receiver_user_id, amount_minor, date })) } : {}),
         }
       } catch (e) {
         console.error('[reports]', e)
@@ -63,4 +69,4 @@ export function createReportsService(d: Deps) {
 }
 
 export const createReportsServiceFor = (c: SupabaseClient) =>
-  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c), members: createMembershipService(c), splits: createSplitService(c) })
+  createReportsService({ transactions: createTransactionService(c), categories: createCategoryService(c), budgets: createBudgetService(c), accounts: createAccountService(c), members: createMembershipService(c), splits: createSplitService(c), settlements: createSplitService(c) })
