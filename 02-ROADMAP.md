@@ -90,7 +90,7 @@ Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CH
 
 ## Offline Writes for Non-Transaction Data
 
-Offline creation and edits for wallets, accounts, categories, budgets and membership. Today only transaction create/edit/delete work offline.
+Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, funds, plans and rules).
 
 ## Notifications
 

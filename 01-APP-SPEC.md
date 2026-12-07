@@ -935,6 +935,8 @@ A budget uses a top-level **expense** category. Income categories cannot have bu
 
 Budgets can carry over between months when an owner turns it on (section 12.1).
 
+The owner can add, change and delete a budget offline; the change syncs later (section 14).
+
 Progress is `spent / limit` for the budget's category and month. The **limit** is the budget amount plus any carry-over (section 12.1); without carry-over it is the budget amount.
 
 ```text
@@ -1390,7 +1392,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 
 The application must support offline transaction entry.
 
-Offline writes cover **transaction create, edit and delete only**. Wallet, account, category, budget and membership changes require a connection (**offline writes for non-transaction data are Deferred**, section 25).
+Offline writes cover **transaction create, edit and delete**, and **setting, changing and removing a monthly budget** (Monthly budgets below). Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
 
 When offline:
 
@@ -1410,7 +1412,21 @@ Synced
 
 Transactions must not be silently lost.
 
-**Budget rollover (section 12.1):** changing the setting needs a connection, like every other budget change. Carry-over is computed on the device from the server's budgets and transactions plus pending outbox items, counted as on the Dashboard, so a queued expense moves the carry at once. The Budgets page and the Dashboard load the earlier months a carry chain needs together with the month itself, and the saved snapshot includes them. If the earlier months cannot be loaded, the carry is shown as unavailable and is never treated as zero.
+**Monthly budgets (section 12):**
+
+- **What works offline:** the owner adds a budget, changes its amount or its *Carry over to next month* setting, and deletes it. Each change is queued in the same outbox as transactions and replayed in the same oldest-first sync run. Members still cannot change budgets; offline the page uses the wallet role saved on this device, and the server checks it again when the item syncs.
+- **Only for a month saved on this device:** offline, a month whose budgets were never loaded here still shows *Budget data isn't available offline yet*, and nothing can be added to it.
+- **One write path:** online and replayed budget writes both go through one versioned server call. Each budget has a client-generated UUID (as today) and each write a client-generated mutation id. Replaying the same item never creates a second budget or applies a change twice. When the device is online but the server can't be reached, the write is queued with the same ids, so a lost response is safe.
+- **Versions:** every budget has a version that the server raises on every change. A queued change or delete carries the version the user saw.
+- **One open item per budget:** a change to a budget that is still waiting and was never sent is folded into its queued item, and deleting a never-sent new budget removes it without contacting the server. A budget whose item was already sent, or shows a sync warning, can't be changed until it syncs or the warning is dismissed, as for transactions.
+- **Conflicts (the server's version wins):** the item becomes **CONFLICT**, is never retried and stays visible until the user dismisses it, when the budget was changed or deleted by someone else before a queued change, when it was changed before a queued delete, or when the category already has a budget for that month that was set elsewhere first (*"A budget for this category and month was set elsewhere first. The server's budget was kept."*). A queued delete of a budget that is already gone counts as done.
+- **Rejected changes:** a replay from someone who is no longer the owner, or for a category that was deleted meanwhile, or that breaks a budget rule, becomes **BLOCKED** with a plain message (*"Only the wallet owner can change budgets."* or the matching one): never retried, never dropped, never rewritten. The user dismisses it. An archived wallet does not block it, because the owner still manages budgets there (section 5).
+- **While pending:** the Budgets page and the Dashboard's budget figures include waiting changes at once, and each affected budget is marked *Saved on this device · waiting to sync*. CONFLICT and BLOCKED items are left out of the figures and listed on the Budgets page for their month with their message and **Dismiss**. The header sync status counts budget items with transactions. Reports and the notification centre use the server's budgets and update after sync.
+- **Carry-over** uses the budgets including waiting changes. When a waiting change would make a carry reach back to months this device has not loaded, the carry is shown as unavailable, never as zero, until the change syncs.
+- **Old snapshots:** budgets saved on this device before this change have no version. Offline, such a budget can't be changed or deleted (*"This budget was saved before offline changes were supported. Connect to the internet to change it."*); adding a new budget still works.
+- **Sign-out and other users:** queued budget items stay on the device for the user who made them and sync when that user signs in again. They are never sent for another user. Like any outbox item, they refuse account deletion (section 17.2), and wallet archive and delete for their wallet. Deleting a category is refused while this device has a queued budget item for it.
+
+**Budget rollover (section 12.1):** changing the setting is a budget change, so it works offline as above. Carry-over is computed on the device from the server's budgets and transactions plus pending outbox items, counted as on the Dashboard, so a queued expense moves the carry at once. The Budgets page and the Dashboard load the earlier months a carry chain needs together with the month itself, and the saved snapshot includes them. If the earlier months cannot be loaded, the carry is shown as unavailable and is never treated as zero.
 
 **Recurring transactions (section 9.3):**
 
@@ -1731,6 +1747,7 @@ At minimum test:
 - Over-budget
 - Rollover: unspent and overspent carry; chains across consecutive months; ends at a month without a budget or with rollover off; a limit of zero or below is Exceeded; editing a past expense changes later months; pending outbox items move the carry
 - Rollover setting: owner can set it on create and edit; a member, a non-member and a former member cannot (RLS)
+- Offline budgets: add, change and delete queue and replay; replaying the same item (lost response, two tabs) is idempotent; folding into a never-sent item and dropping a never-sent new budget; a sent or warned item can't be changed; ordering with transaction items in one run; CONFLICT when changed or deleted first or when the category and month already have a budget, delete of a gone budget succeeds; BLOCKED for a former owner, a member, a non-member, another wallet's budget and a deleted category, never dropped; items never sent for another user and kept across sign-out; pending figures and carry on the Budgets page and Dashboard; carry unavailable when a waiting change needs unloaded months; old snapshot without a version refuses offline edit; account deletion, wallet archive/delete and category delete refused with a queued budget item; server: version raised on every update, RPC allowed for the owner and refused (FORBIDDEN, nothing written) for member, non-member, former member and cross-wallet
 
 ### Shared Wallets
 
@@ -1979,7 +1996,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3) |
 | Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, adjustments from the transaction form, multi-event reports | Events with a budget, summary, cover, adjustments, repeat with *Create next*, comparison and notifications are in section 12.2 |
-| Offline writes for non-transaction data | Offline writes are transactions only |
+| Offline writes for other non-transaction data (wallets, accounts, categories, membership, events, funds, plans, rules) | Offline writes cover transactions and monthly budgets (section 14) |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
 | Report follow-ups: forecasting, ownership-percentage shares, shares in Budget performance and Account analysis | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share (also from split shares), CSV export and live updates are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
