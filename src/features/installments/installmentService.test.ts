@@ -57,6 +57,12 @@ describe('create', () => {
     expect(rpcCalls[0]!.args).toMatchObject({ p_principal_minor: null, p_existing_purchase_id: 'tx-9', p_new_purchase_id: null, p_purchase_category_id: null })
     expect(rpcCalls[1]!.args).toMatchObject({ p_account_id: 'car', p_fee_minor: 0, p_fee_transaction_id: null, p_new_purchase_id: null })
   })
+  it('converting an existing expense passes the fee split (p_fee_split) with p_existing_purchase_id, and never a purchase split', async () => {
+    const { client, rpcCalls } = fakeClient({ rpc: { data: planRow } })
+    const feeSplit = { method: 'equal' as const, shares: [{ user_id: 'me', amount_minor: 15000 }, { user_id: 'bella', amount_minor: 15000 }] }
+    await createInstallmentService(client).create({ ...NEW, principal: null, existingPurchaseId: 'tx-9', newPurchase: null, feeSplit })
+    expect(rpcCalls[0]!.args).toMatchObject({ p_existing_purchase_id: 'tx-9', p_new_purchase_id: null, p_fee_split: feeSplit, p_purchase_split: null })
+  })
   it('database refusals become plain messages and never raw text', async () => {
     const msg = async (error: { code?: string; message?: string }) => (await createInstallmentService(fakeClient({ rpc: { error } }).client).create(NEW).catch((e: unknown) => e)) as Error
     expect((await msg({ code: 'MW002', message: 'wallet archived' })).message).toBe(ARCHIVED_MESSAGE)

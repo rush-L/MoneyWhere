@@ -299,3 +299,64 @@ describe('pairBalances / pairDetail (spec 9.6)', () => {
     expect(d.map((x) => x.id)).toEqual(['t1', 's1']) // newest first
   })
 })
+
+describe('split incomes (spec 9.6): the receiver owes the other participants', () => {
+  const tx = (id: string, type: 'expense' | 'income', payer: string | null, date: string | undefined, ...s: [string | null, number][]): SplitExpense => ({ id, type, method: 'exact', payer, ...(date ? { date } : {}), shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
+  const st = (id: string, payer: string | null, receiver: string | null, amount_minor: number, date = '2026-11-01') => ({ id, payer_user_id: payer, receiver_user_id: receiver, amount_minor, date })
+
+  it('nets are the opposite sign of an expense: Bella received 1000 split equally with Alice, so Bella owes Alice 500', () => {
+    const income = tx('i1', 'income', 'b', undefined, ['a', 500], ['b', 500])
+    const nets = netBalances([income], [])
+    expect(nets.get('b')).toBe(-500)
+    expect(nets.get('a')).toBe(500)
+    const asExpense = netBalances([{ ...income, type: 'expense' }], [])
+    expect(asExpense.get('b')).toBe(500)
+    expect(asExpense.get('a')).toBe(-500)
+  })
+  it('a receiver who is not in the split owes every participant their share', () => {
+    const nets = netBalances([tx('i1', 'income', 'b', undefined, ['a', 300], ['c', 700])], [])
+    expect(nets.get('b')).toBe(-1000)
+    expect(nets.get('a')).toBe(300)
+    expect(nets.get('c')).toBe(700)
+  })
+  it('pairs: the participant is owed by the receiver (a positive pair means the second person owes the first)', () => {
+    expect(pairBalances([tx('i1', 'income', 'b', undefined, ['a', 500], ['b', 500])], [])).toEqual([{ a: 'a', b: 'b', amount: 500 }])
+    expect(pairBalances([tx('i1', 'income', 'a', undefined, ['b', 500])], [])).toEqual([{ a: 'a', b: 'b', amount: -500 }])
+  })
+  it('a split income and a split expense between the same two net against each other', () => {
+    const e = [tx('e1', 'expense', 'a', undefined, ['b', 800]), tx('i1', 'income', 'a', undefined, ['b', 300])]
+    expect(pairBalances(e, [])).toEqual([{ a: 'a', b: 'b', amount: 500 }])
+    expect(netBalances(e, []).get('a')).toBe(500)
+  })
+  it('mixed expenses, incomes and settlements: nets add up to zero and each member pairs add up to their net', () => {
+    const e: SplitExpense[] = [
+      tx('e1', 'expense', 'a', undefined, ['a', 1000], ['b', 2000], ['c', 3000]),
+      tx('i1', 'income', 'b', undefined, ['a', 700], ['c', 1]),
+      tx('i2', 'income', 'c', undefined, ['a', 5], ['b', 6], ['c', 9]),
+      tx('i3', 'income', null, undefined, ['a', 10], [null, 5], ['b', 20]),
+      tx('e2', 'expense', null, undefined, ['b', 12]),
+    ]
+    const s = [st('s1', 'b', 'a', 900), st('s2', 'a', 'c', 40)]
+    const nets = netBalances(e, s)
+    expect([...nets.values()].reduce((t, n) => t + n, 0)).toBe(0)
+    const pairs = pairBalances(e, s)
+    const sumFor = (id: string | null) => pairs.reduce((t, p) => (p.a === id ? t + p.amount : p.b === id ? t - p.amount : t), 0)
+    for (const id of new Set([...nets.keys(), ...pairs.flatMap((p) => [p.a, p.b])])) expect(sumFor(id)).toBe(nets.get(id) ?? 0)
+  })
+  it('the leftover centavo sits in the receiver own share and so moves nothing; equal split of 1001 among a, b with b receiving', () => {
+    const r = computeEqual(1001, [A, B], 'b')
+    if (!r.ok) throw new Error(r.error)
+    expect(r.leftover).toEqual({ userId: 'b', minor: 1 })
+    const nets = netBalances([{ type: 'income', payer: 'b', ...r.split }], [])
+    expect(nets.get('a')).toBe(500)
+    expect(nets.get('b')).toBe(-500)
+  })
+  it('detail: an income line carries its type and the direction (creditor is the participant)', () => {
+    const e = [tx('i1', 'income', 'b', '2026-11-05', ['a', 500]), tx('e1', 'expense', 'a', '2026-11-02', ['b', 100])]
+    const d = pairDetail(e, [], 'a', 'b')
+    expect(d[0]).toMatchObject({ kind: 'expense', type: 'income', id: 'i1', creditor: 'a', debtor: 'b', amount: 500 })
+    expect(d[1]).toMatchObject({ type: 'expense', id: 'e1', creditor: 'a', debtor: 'b', amount: 100 })
+    const total = d.reduce((t, x) => t + (x.kind === 'expense' ? (x.creditor === 'a' ? x.amount : -x.amount) : 0), 0)
+    expect(total).toBe(pairBalances(e, [])[0]!.amount)
+  })
+})

@@ -2,15 +2,17 @@ import { formatBp, formatPeso, type Minor, type Participant, type SplitData } fr
 import { partyLabeler } from './split'
 import { buildSplit, exactNeedsReentry, shareMap, stillToAssign, type BuiltSplit, type SplitChoice, type SplitFormState } from './splitForm'
 
-export const SPLIT_NEEDS_MEMBERS = "The member list isn't saved on this device yet, so a new expense can only be Not split. Connect to the internet to split it."
+export const SPLIT_NEEDS_MEMBERS = "The member list isn't saved on this device yet, so a new expense or income can only be Not split. Connect to the internet to split it."
 export const LEFTOVER_RULE = 'Leftover centavos go to the payer when they take part, otherwise to the first person by name.'
+export const LEFTOVER_RULE_INCOME = 'Leftover centavos go to the person who received it when they take part, otherwise to the first person by name.'
+export const INCOME_SPLIT_NOTE = 'The person who received this owes the others their shares.'
 
 /**
  * The expense form's Split section (spec 9.6): Split equally, Exact amounts, Percentages or Not split, with each person's share exactly as it
  * will be stored. Presentation only: the parent owns the state and builds the split with buildSplit, so what is shown is what is saved.
  * `people`: the wallet's current members (null = unknown, e.g. offline with nothing saved); `labels`: userId -> what to call them ("You" for self).
  */
-export function SplitSection({ state, onChange, amount, payerId, people, labels, existing, disabled }: {
+export function SplitSection({ state, onChange, amount, payerId, people, labels, existing, disabled, income }: {
   state: SplitFormState
   onChange: (s: SplitFormState) => void
   amount: Minor | null
@@ -19,6 +21,8 @@ export function SplitSection({ state, onChange, amount, payerId, people, labels,
   labels: ReadonlyMap<string, string> | null
   existing: SplitData | null
   disabled?: boolean
+  /** An income: the person who received it (`payerId`) owes the others their shares, and takes the leftover (spec 9.6). */
+  income?: boolean
 }) {
   const built: BuiltSplit = buildSplit(state, amount, payerId, people ?? [], existing)
   const shares = shareMap(built.ok ? built.split : null)
@@ -45,6 +49,7 @@ export function SplitSection({ state, onChange, amount, payerId, people, labels,
   return (
     <fieldset className="split-box" disabled={disabled}>
       <legend>Split</legend>
+      {income && <small className="field-hint">{INCOME_SPLIT_NOTE}</small>}
       {!usable && !existing && <small className="field-hint">{SPLIT_NEEDS_MEMBERS}</small>}
       <div className="split-choices" role="radiogroup" aria-label="How to split">
         {choices.map(([v, text]) => (
@@ -89,9 +94,9 @@ export function SplitSection({ state, onChange, amount, payerId, people, labels,
         </ul>
       )}
       {showPeople && built.ok && built.leftover && (
-        <small className="field-hint" role="status">{formatPeso(built.leftover.minor)} left over goes to {nameOf(built.leftover.userId)}{built.leftover.userId === payerId ? ' (the payer)' : ' (first by name)'}.</small>
+        <small className="field-hint" role="status">{formatPeso(built.leftover.minor)} left over goes to {nameOf(built.leftover.userId)}{built.leftover.userId === payerId ? (income ? ' (who received it)' : ' (the payer)') : ' (first by name)'}.</small>
       )}
-      {showPeople && <small className="field-hint">{LEFTOVER_RULE}</small>}
+      {showPeople && <small className="field-hint">{income ? LEFTOVER_RULE_INCOME : LEFTOVER_RULE}</small>}
       {reentry && <small role="status" className="field-hint">The amount changed. Enter each person&apos;s share again.</small>}
       {showPeople && !built.ok && amount !== null && amount > 0 && !reentry && <small role="status" className="field-hint">{built.error}</small>}
       {showPeople && !built.ok && missing && <small role="status" className="field-hint"><b>{missing}</b></small>}

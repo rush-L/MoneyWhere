@@ -16,7 +16,7 @@ import { useWalletMembers } from '../wallets/membersSnapshot'
 import type { Wallet } from '../wallets/wallet'
 import { PairsCard } from './PairsCard'
 import { SettleDialog, type SettlePrefill } from './SettleDialog'
-import { balanceRows, canDeleteSettlement, memberName, NEEDS_CONNECTION, paymentText, partyLabeler, PENDING_NOTE, projectBalances, SETTLE_OFFLINE, type SplitBaseline } from './split'
+import { balanceRows, canDeleteSettlement, memberName, NEEDS_CONNECTION, paymentText, partyLabeler, PENDING_NOTE, projectBalances, SETTLE_OFFLINE, typedBaseline, type SplitBaseline } from './split'
 import { createSplitService, SplitError } from './splitService'
 import { useCategoryNames } from './useCategoryNames'
 
@@ -30,7 +30,7 @@ export function BalancesView({ wallet, userId, initial, confirmed, onBack }: { w
   const { items, online, syncedTick } = useOffline()
   useWatchWallet(wallet.id)
   const { members, labels } = useWalletMembers(wallet.id, userId, syncedTick)
-  const [baseline, setBaseline] = useState<SplitBaseline | undefined>(initial)
+  const [baseline, setBaseline] = useState<SplitBaseline | undefined>(typedBaseline(initial))
   const [serverIds, setServerIds] = useState<readonly string[]>(confirmed)
   const [stale, setStale] = useState(!online || !!initial)
   const [error, setError] = useState<string | null>(null)

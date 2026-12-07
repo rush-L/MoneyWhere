@@ -32,7 +32,7 @@ export const SETTLE_OFFLINE = 'Recording or deleting a settlement needs an inter
 export const DELETED_ACCOUNT = 'Deleted account'
 export const FORMER_MEMBER = 'Former member'
 
-/** A split expense with its method, as the server stores it, or a pending one from the outbox. */
+/** A split expense or income with its method, as the server stores it, or a pending one from the outbox. */
 export interface ProjectedSplits {
   expenses: SplitExpense[]
   /** True when a live outbox item (PENDING, SYNCING or FAILED) adds, changes or removes a split: the note "Includes changes not yet synced". */
@@ -46,7 +46,7 @@ type Ref = { id: string } | TransactionRow
  * and a pending create the server already has (`server`) is left to the server's row.
  *   create  -> its split (if any) is added. The payer is the chosen one, else the item's owner (the database does the same).
  *   update  -> replaces the row's split: payload.split object = that split, null = none, absent = the server's split is kept.
- *              A type other than expense removes it.
+ *              A transfer never has one, and a type change (expense <-> income) removes the stored one unless the payload carries a split.
  *   delete  -> the split goes with the expense.
  * `server`: ids the server already has (any list of rows with ids; the split expenses themselves are added to it here).
  */
@@ -54,6 +54,7 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
   const e = pendingEffect([...server, ...expenses.map((x) => ({ id: x.id }))], items, walletId)
   const byId = new Map(items.map((i) => [i.id, i]))
   const baseline = new Map(expenses.map((x) => [x.id, x]))
+  const original = new Map(e.superseded.map((r) => [r.id, r]))
   let pending = false
   const gone = new Set<string>()
   for (const r of e.superseded) {
@@ -65,18 +66,19 @@ export function projectSplits(expenses: readonly SplitExpense[], server: readonl
   const out: SplitExpense[] = expenses.filter((x) => !gone.has(x.id))
   for (const r of e.added) {
     const p = byId.get(r.id)?.payload
-    if (r.type === 'expense' && p?.split) {
-      out.push({ id: r.id, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
+    if ((r.type === 'expense' || r.type === 'income') && p?.split) {
+      out.push({ id: r.id, type: r.type, method: p.split.method, shares: p.split.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
       pending = true
     }
   }
   for (const [id, r] of e.overlaid) {
     const p = byId.get(id)?.payload
-    if (!p || r.type !== 'expense') continue
+    if (!p || (r.type !== 'expense' && r.type !== 'income')) continue
     const stored = baseline.get(id)
-    const next: SplitData | null = p.split === undefined ? (stored ?? null) : p.split
+    const typeChanged = original.get(id)?.type !== r.type
+    const next: SplitData | null = p.split === undefined ? (typeChanged ? null : (stored ?? null)) : p.split
     if (next) {
-      out.push({ id, method: next.method, shares: next.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
+      out.push({ id, type: r.type, method: next.method, shares: next.shares, payer: r.paid_by_user_id, date: r.date, note: r.note, category_id: r.category_id })
       if (!stored || p.split !== undefined) pending = true
     }
   }
@@ -135,9 +137,17 @@ export const pairText = (p: OpenPair, label: (id: string | null) => string, user
 /** Settle up on a pair: the payer, the receiver or the wallet owner, and never with a deleted account (nobody can settle with it). UX only; the database decides. */
 export const canSettlePair = (p: OpenPair, userId: string, isOwner: boolean): boolean => p.debtor !== null && p.creditor !== null && (isOwner || p.debtor === userId || p.creditor === userId)
 
-/** The title of a split expense in a pair's detail: its note, else its category name when known, else "Split expense" (also for a snapshot saved before notes were kept). */
-export const splitExpenseTitle = (e: { note: string | null; category_id: string | null }, categoryNames: ReadonlyMap<string, string> | null): string =>
-  e.note?.trim() || (e.category_id ? categoryNames?.get(e.category_id) : undefined) || 'Split expense'
+/** The title of a split expense or income in a pair's detail: its note, else its category name when known, else "Split expense" / "Split income" (also for a snapshot saved before notes were kept). */
+export const splitExpenseTitle = (e: { note: string | null; category_id: string | null; type?: 'expense' | 'income' }, categoryNames: ReadonlyMap<string, string> | null): string =>
+  e.note?.trim() || (e.category_id ? categoryNames?.get(e.category_id) : undefined) || (e.type === 'income' ? 'Split income' : 'Split expense')
+
+/**
+ * Old snapshot rule (spec 9.6): a saved split without a transaction `type` predates split incomes, so its direction is unknown. Saved split data with
+ * any untyped split is treated exactly like a snapshot without splits (undefined) until the next online load, never guessing a direction.
+ * A snapshot with zero splits has no rows and is fine.
+ */
+export const splitsTyped = (splits: readonly Pick<SplitExpense, 'type'>[]): boolean => splits.every((s) => s.type === 'expense' || s.type === 'income')
+export const typedBaseline = (b: SplitBaseline | undefined): SplitBaseline | undefined => (b && splitsTyped(b.expenses) ? b : undefined)
 
 /** The wallet has anything to balance: a split or a settlement on the server, or live pending splits. */
 export const hasSplitData = (b: SplitBaseline | undefined, pending: boolean) => !!b && (b.expenses.length > 0 || b.settlements.length > 0 || pending)
@@ -151,7 +161,8 @@ export type BalancesCard =
  * What the Dashboard's Balances card says. A baseline saved before Split mode (undefined) never reads as settled: it needs a connection.
  * The card shows in a Split wallet, or in any wallet that has a split or settlement.
  */
-export function balancesCard(mode: 'shared_log' | 'split', baseline: SplitBaseline | undefined, server: readonly Ref[], items: readonly OutboxItem[], walletId: string, userId: string): BalancesCard {
+export function balancesCard(mode: 'shared_log' | 'split', saved: SplitBaseline | undefined, server: readonly Ref[], items: readonly OutboxItem[], walletId: string, userId: string): BalancesCard {
+  const baseline = typedBaseline(saved) // a snapshot from before split incomes has no types: it needs a connection too
   if (!baseline) return { kind: 'needs-connection' }
   const { nets, pending } = projectBalances(baseline, server, items, walletId)
   if (mode !== 'split' && !hasSplitData(baseline, pending)) return { kind: 'hidden' }

@@ -26,7 +26,7 @@ const member = (userId: string, displayName: string | null, joinedAt: string): M
 const MEMBERS = [member(ME, 'Me', '1'), member('bella', 'Bella', '2'), member('carlo', 'Carlo', '3')]
 
 /** An exact split: `payer` paid, each [user, share] owes its share. */
-const exp = (id: string, payer: string | null, date: string, ...s: [string | null, number][]): SplitExpense => ({ id, method: 'exact', payer, date, shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
+const exp = (id: string, payer: string | null, date: string, ...s: [string | null, number][]): SplitExpense => ({ id, type: 'expense', method: 'exact', payer, date, shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
 const noon = (iso: string) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y!, m! - 1, d, 12).toISOString() }
 let seq = 0
 const settle = (o: Partial<Settlement> = {}): Settlement => ({ id: `s${++seq}`, payer_user_id: 'bella', receiver_user_id: ME, amount_minor: 50000, date: '2026-12-04', note: null, created_by: 'bella', created_at: noon('2026-12-04'), ...o })
@@ -157,7 +157,7 @@ describe('open for 30 days', () => {
     expect(texts(run(b))).toEqual([`You owe ${formatPeso(4000)} in Family`])
   })
   it('a snapshot saved before expense dates were kept gives no reminder (the plain line), never a wrong date', () => {
-    const b: SplitBaseline = { expenses: [{ id: 't1', method: 'exact', payer: 'bella', shares: [{ user_id: 'bella', amount_minor: 100 }, { user_id: ME, amount_minor: 900 }] }], settlements: [] }
+    const b: SplitBaseline = { expenses: [{ id: 't1', type: 'expense', method: 'exact', payer: 'bella', shares: [{ user_id: 'bella', amount_minor: 100 }, { user_id: ME, amount_minor: 900 }] }], settlements: [] }
     expect(texts(run(b))).toEqual([`You owe ${formatPeso(900)} in Family`])
   })
   it('a pending split in the outbox is dated by its own date', () => {

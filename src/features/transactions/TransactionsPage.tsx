@@ -24,7 +24,7 @@ import { capMessage, fundMarker, fundPrefillNote, fundSpendError, isFundLocked, 
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
 import { useWalletMembers } from '../wallets/membersSnapshot'
-import { partyLabeler, projectSplits, memberName } from '../split/split'
+import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/split'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
 import { SplitSection } from '../split/SplitSection'
@@ -142,7 +142,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setWishlistNames(data.wishlist)
         setPlans(data.plans)
         setFundNames(data.funds)
-        setTxSplits(data.splits)
+        setTxSplits(data.splits && splitsTyped(data.splits) ? data.splits : undefined) // saved before split incomes (no type): unknown, never "not split"
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
@@ -284,12 +284,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const instPlan = instTx?.ok ? planFor(instTx.value.amount_minor, instTx.value.note, instTx.value.paid_by_user_id ?? null) : null
   const instPreview = instTx?.ok && instPlan?.ok ? previewText(instTx.value.amount_minor, instPlan.value.fee, instPlan.value.count, formatPeso) : null
 
-  // Split (spec 9.6): only for an expense, in a Split wallet or when editing an expense that already has a split. Of the linked entries a recurring confirmation (spec 9.3), Mark bought and Spend from fund show it (wishlist funding and installment payments are transfers); a new card purchase paid in installments shows it too (its fee follows the purchase).
-  const existingSplit = editing ? (splitById.get(editing.id) ?? null) : null
-  const splitVisible = form.type === 'expense' && (!link || isRecurringPrefill(link) || isWishlistPrefill(link) || isFundPrefill(link)) && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
+  // Split (spec 9.6): only for an expense or an income, in a Split wallet or when editing one that already has a split. Changing the type drops the stored split: the form then starts from the new type's default (a new expense equal, anything else Not split). Of the linked entries a recurring confirmation (spec 9.3), Mark bought and Spend from fund show it (wishlist funding and installment payments are transfers); a new card purchase paid in installments shows it too (its fee follows the purchase).
+  const existingSplit = editing && form.type === editing.type ? (splitById.get(editing.id) ?? null) : null
+  const splitVisible = (form.type === 'expense' || form.type === 'income') && (!link || isRecurringPrefill(link) || isWishlistPrefill(link) || isFundPrefill(link)) && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
   // Confirming a rule: the split starts from the rule's template against the current members (a participant who left is dropped, with a note).
   const templateStart = !editing && link && isRecurringPrefill(link) ? templateSplitState(link.splitTemplate, people) : null
-  const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !editing && !(link && isRecurringPrefill(link)), existing: existingSplit, people })
+  const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && form.type === 'expense' && !editing && !(link && isRecurringPrefill(link)), existing: existingSplit, people })
   const amountMinor = parseMinorStrict(form.amount)
   const payerForSplit = payerId || null
 
@@ -350,8 +350,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       if (!b.ok) return setFormError(b.error)
       if (editing) value = { ...value, split: b.split } // null removes it
       else if (b.split) value = { ...value, split: b.split }
-    } else if (editing && !splitsKnown && editing.type === 'expense' && parsed.value.type === 'expense' && parsed.value.amount_minor !== editing.amount_minor) {
-      return setFormError("This device doesn't have the expense's split details yet, so its amount can't change. Connect to the internet and try again.")
+    } else if (editing && !splitsKnown && editing.type !== 'transfer' && parsed.value.type === editing.type && parsed.value.amount_minor !== editing.amount_minor) {
+      return setFormError(`This device doesn't have the ${editing.type}'s split details yet, so its amount can't change. Connect to the internet and try again.`)
     }
     setBusy(true)
     setFormError(null)
@@ -577,7 +577,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         </section>
       ))}
       {planUi.dialogs}
-      <ConvertToPlanDialog expense={convertTx} accounts={accounts} categories={categories} online={online} onClose={() => setConvertTx(null)} onDone={(m) => { setConvertTx(null); setNotice(m); void load() }} />
+      <ConvertToPlanDialog expense={convertTx} accounts={accounts} categories={categories} online={online} split={{ mode: wallet.mode, existing: splitsKnown ? (convertTx ? (splitById.get(convertTx.id) ?? null) : null) : undefined, people, labels: memberLabelMap, userId }} onClose={() => setConvertTx(null)} onDone={(m) => { setConvertTx(null); setNotice(m); void load() }} />
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
@@ -607,7 +607,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
                 <label key={v} className={`seg-${v}`}>
-                  <input type="radio" name="tx-type" value={v} checked={form.type === v} onChange={(e) => setForm({ ...form, type: e.target.value, categoryId: categoryAfterTypeChange(form.type, e.target.value, form.categoryId) })} />
+                  <input type="radio" name="tx-type" value={v} checked={form.type === v} onChange={(e) => { setSplitState(null); setForm({ ...form, type: e.target.value, categoryId: categoryAfterTypeChange(form.type, e.target.value, form.categoryId) }) }} />
                   <span>{TYPE_LABEL[v]}</span>
                 </label>
               ))}
@@ -649,8 +649,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 </select>
               </Field>
             )}
-            {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={amountMinor} payerId={payerForSplit} people={people} labels={memberLabelMap} existing={existingSplit} disabled={busy} />}
-            {editing && editing.type === 'expense' && !splitsKnown && <p role="status" className="note">Split details aren&apos;t saved on this device yet, so this expense&apos;s split is kept as it is and its amount can&apos;t change. Connect to the internet to change it.</p>}
+            {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={amountMinor} payerId={payerForSplit} people={people} labels={memberLabelMap} existing={existingSplit} disabled={busy} income={form.type === 'income'} />}
+            {editing && editing.type !== 'transfer' && form.type === editing.type && !splitsKnown && <p role="status" className="note">Split details aren&apos;t saved on this device yet, so this {editing.type}&apos;s split is kept as it is and its amount can&apos;t change. Connect to the internet to change it.</p>}
             {instAvailable && (
               <fieldset className="inst-box" disabled={busy}>
                 <legend>Installments</legend>

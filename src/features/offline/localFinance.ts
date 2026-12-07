@@ -4,7 +4,7 @@ import { buildDashboard, type DashboardData, type DashboardInputs } from '../das
 import type { createDashboardServiceFor } from '../dashboard/dashboardService'
 import { asSplitExpenses, type ReportInputs, type ReportRow } from '../reports/report'
 import type { SplitExpense } from '../../domain/finance'
-import { projectSplits } from '../split/split'
+import { projectSplits, splitsTyped, typedBaseline } from '../split/split'
 import type { createReportsServiceFor } from '../reports/reportsService'
 import { incomePlansKey } from '../incomePlans/incomePlans'
 import { buildFunds, fundsKey } from '../reserved/reserved'
@@ -47,6 +47,13 @@ export function loadAccounts(
   }, onSettled)
 }
 
+/** The same data without its split baseline: what a snapshot saved before split incomes (no transaction types) reads as. */
+const withoutSplits = <T extends { splits?: unknown }>(d: T): T => {
+  const copy = { ...d }
+  delete copy.splits
+  return copy
+}
+
 export function loadDashboard(
   cache: Cache | null,
   svc: ReturnType<typeof createDashboardServiceFor>,
@@ -56,6 +63,8 @@ export function loadDashboard(
   items: readonly OutboxItem[],
   onSettled?: (r: ReadResult<DashboardInputs>) => void,
 ) {
+  // A saved split baseline without transaction types (from before split incomes) is dropped here, so every reader treats it as "no splits".
+  const untyped = (d: DashboardInputs): DashboardInputs => (d.splits && !typedBaseline(d.splits) ? withoutSplits(d) : d)
   return readThrough<DashboardInputs>(cache, dashboardKey(userId, walletId, month), async () => {
     const d = await svc.load(walletId, month, pendingIds(items, walletId))
     // the Accounts page reads the same baseline, so it also works offline after only the Dashboard was opened
@@ -65,7 +74,7 @@ export function loadDashboard(
     // the Plans view and the transaction list read the same income plans baseline (spec 12.4)
     if (d.incomePlans) cache?.put(incomePlansKey(userId, walletId), d.incomePlans).catch((e) => console.error('[offline] cache write failed', e))
     return d
-  }, onSettled)
+  }, onSettled && ((r) => onSettled({ ...r, data: untyped(r.data) }))).then((r) => ({ ...r, data: untyped(r.data) }))
 }
 
 /**
@@ -128,7 +137,8 @@ export function loadReports(
   items: readonly OutboxItem[],
   onSettled?: (r: ReadResult<ReportInputs>) => void,
 ) {
-  return readThrough<ReportInputs>(cache, reportsKey(userId, walletId), () => svc.load(walletId, pendingIds(items, walletId)), onSettled)
+  const untyped = (d: ReportInputs): ReportInputs => (d.splits && !splitsTyped(d.splits) ? withoutSplits(d) : d) // saved before split incomes: no splits
+  return readThrough<ReportInputs>(cache, reportsKey(userId, walletId), () => svc.load(walletId, pendingIds(items, walletId)), onSettled && ((r) => onSettled({ ...r, data: untyped(r.data) }))).then((r) => ({ ...r, data: untyped(r.data) }))
 }
 
 /**
@@ -144,8 +154,8 @@ export const projectReportRows = (s: ReportInputs, items: readonly OutboxItem[],
   localSpend(s.transactions, s.confirmed.map((id) => ({ id })), items, walletId)
 
 /**
- * One wallet's split expenses for Reports' *Whose share*: the saved shares + pending outbox splits through the SAME projectSplits Balances uses
- * (PENDING, SYNCING and FAILED count; BLOCKED and CONFLICT never). `undefined` = the saved data has no splits (a snapshot from before Whose share).
+ * One wallet's split expenses and incomes for Reports' *Whose share*: the saved shares + pending outbox splits through the SAME projectSplits Balances uses
+ * (PENDING, SYNCING and FAILED count; BLOCKED and CONFLICT never). `undefined` = the saved data has no splits (a snapshot from before Whose share, or one whose splits have no type: from before split incomes).
  */
 export const projectReportSplits = (s: ReportInputs, items: readonly OutboxItem[], walletId: string): SplitExpense[] | undefined =>
-  s.splits ? projectSplits(asSplitExpenses(s.splits), [...s.transactions, ...s.confirmed.map((id) => ({ id }))], items, walletId).expenses : undefined
+  s.splits && splitsTyped(s.splits) ? projectSplits(asSplitExpenses(s.splits), [...s.transactions, ...s.confirmed.map((id) => ({ id }))], items, walletId).expenses : undefined

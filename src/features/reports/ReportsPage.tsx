@@ -243,7 +243,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const checking = selected.some((w) => loaded[w.id]?.checking)
   const noCarryNames = selected.filter((w) => loaded[w.id] && lacksRollover(loaded[w.id]!.data.budgets)).map((w) => w.name) // saved before rollover: carry unknown, never shown as zero
   const noMemberNames = combined.kind === 'ok' ? combined.members.omitted : [] // saved before the member reports: named and left out of them, never counted as Former member
-  const noSplitNames = view.whoseShare && combined.kind === 'ok' ? combined.members.shareOmitted : [] // saved before Whose share: named and left out of that view, never counted as unsplit
+  const noSplitNames = view.whoseShare && combined.kind === 'ok' ? combined.members.shareOmitted : [] // saved before Whose share (or before split incomes): named and left out of that view in both member reports, never counted as unsplit
   const noNetWorthNames = combined.kind === 'ok' ? combined.netWorth.omitted : [] // saved before Net Worth existed: named and left out of that report, never counted as zero
   const waiting = selected.reduce((t, w) => t + syncCounts(items, w.id).counted, 0)
   const check = (w: Wallet) => (
@@ -294,7 +294,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       {noNetWorthNames.length > 0 && <p role="status" className="note">Net Worth and Account analysis leave out {noNetWorthNames.join(', ')}: its saved data predates this report, so it isn&apos;t counted as zero. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
       {noMemberNames.length > 0 && <p role="status" className="note">Spending and Income by member leave out {noMemberNames.join(', ')}: its saved data predates these reports, so it isn&apos;t counted as a former member. Connect to the internet to refresh it. Your other reports aren&apos;t affected.</p>}
 
-      {noSplitNames.length > 0 && <p role="status" className="note">Whose share leaves out {noSplitNames.join(', ')}: its saved data has no splits, so its expenses aren&apos;t counted as unsplit. Connect to the internet to refresh it. Who paid isn&apos;t affected.</p>}
+      {noSplitNames.length > 0 && <p role="status" className="note">Whose share leaves out {noSplitNames.join(', ')}: its saved data has no usable splits, so its income and expenses aren&apos;t counted as unsplit. Connect to the internet to refresh it. Who paid isn&apos;t affected.</p>}
 
       {selected.length === 0 ? (
         <State kind="empty">Choose at least one wallet above to see reports.</State>
@@ -374,7 +374,7 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
           <CategorySection title="Spending by category" file={files.spendingByCategory} empty="No spending in this period." series={r.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
           <CategorySection title="Income by category" file={files.incomeByCategory} empty="No income in this period." series={r.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} />
           <CategorySection title="Spending by member" file={files.spendingByMember} first="Member" empty="No spending in this period." series={whoseShare ? r.members.expenseByShare : r.members.expense} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint={whoseShare ? 'Whose share: each split expense counts by the stored share of each person; an unsplit one counts for its payer. Settlements are not included. Chart shows the five largest; the table lists everyone.' : 'Who Paid. Chart shows the five largest; the table lists everyone.'} toolbar={<Segmented label="Spending by member view" value={whoseShare ? 'share' : 'paid'} options={[['paid', 'Who paid'], ['share', 'Whose share']] as const} onChange={(v) => onWhoseShare(v === 'share')} />} />
-          <CategorySection title="Income by member" file={files.incomeByMember} first="Member" empty="No income in this period." series={r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint="Received by. Chart shows the five largest; the table lists everyone." />
+          <CategorySection title="Income by member" file={files.incomeByMember} first="Member" empty="No income in this period." series={whoseShare ? r.members.incomeByShare : r.members.income} months={months} detail={detail} detailIndex={detailIndex} onDetail={onDetail} hint={whoseShare ? 'Whose share: each split income counts by the stored share of each person; an unsplit one counts for who received it. Settlements are not included. Chart shows the five largest; the table lists everyone.' : 'Received by. Chart shows the five largest; the table lists everyone.'} toolbar={<Segmented label="Income by member view" value={whoseShare ? 'share' : 'received'} options={[['received', 'Who received'], ['share', 'Whose share']] as const} onChange={(v) => onWhoseShare(v === 'share')} />} />
         </>
       ) : (
         <State kind="empty">No income or spending in this period. Try an earlier period.</State>

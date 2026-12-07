@@ -17,10 +17,15 @@ export interface SplitData {
   shares: SplitShare[]
 }
 
-/** A split expense for balances: the payer (null = deleted account) and the stored shares. */
+/**
+ * A split expense or income for balances: the payer (null = deleted account) and the stored shares. For an income the "payer" is who
+ * received it (spec 9.6): the receiver owes the other participants their shares, the opposite direction of an expense.
+ */
 export interface SplitExpense extends SplitData {
   id: string
   payer: string | null
+  /** The transaction's type. Absent in a snapshot saved before incomes could be split: the direction is then unknown (never guessed, spec 9.6). */
+  type?: 'expense' | 'income'
   /** The expense's own date (YYYY-MM-DD): only the split notifications' open-since date reads it. Absent in a snapshot saved before it was kept. */
   date?: string
   /** The expense's note and category, kept for the pairwise detail (spec 9.6). Absent in a snapshot saved before they were kept. */
@@ -134,17 +139,20 @@ export type Nets = Map<string | null, Minor>
 
 /**
  * net = shares of split expenses they paid that belong to others - their shares of split expenses others paid
+ *       - shares of split incomes they received that belong to others + their shares of split incomes others received
  *       + settlements they paid - settlements they received.
- * A payer's own share is their own spending and moves nothing. Unsplit expenses never appear here.
+ * A payer's (or receiver's) own share is their own spending or income and moves nothing. Unsplit transactions never appear here.
+ * An item without a type counts as an expense; callers never pass an untyped split they cannot trust (spec 9.6, old snapshots).
  */
-export function netBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'shares'>[], settlements: readonly SettlementAmounts[]): Nets {
+export function netBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'shares' | 'type'>[], settlements: readonly SettlementAmounts[]): Nets {
   const nets: Nets = new Map()
   const bump = (id: string | null, by: Minor) => nets.set(id, assertMinor((nets.get(id) ?? 0) + by))
   for (const e of expenses) {
     for (const s of e.shares) {
       if (s.user_id === e.payer || s.amount_minor === 0) continue
-      bump(e.payer, s.amount_minor)
-      bump(s.user_id, -s.amount_minor)
+      const sign = e.type === 'income' ? -1 : 1 // an income reverses the direction: the receiver owes the participant
+      bump(e.payer, sign * s.amount_minor)
+      bump(s.user_id, -sign * s.amount_minor)
     }
   }
   for (const s of settlements) {
@@ -216,10 +224,12 @@ const partyCmp = (x: string | null, y: string | null) => (x === y ? 0 : x === nu
 const pairKey = (a: string | null, b: string | null) => `${a ?? ''}|${b ?? ''}`
 
 /**
- * pair(X, Y) = Y's shares of split expenses X paid - X's shares of split expenses Y paid + settlements X paid Y - settlements Y paid X.
+ * pair(X, Y) = Y's shares of split expenses X paid - X's shares of split expenses Y paid
+ *            + X's shares of split incomes Y received - Y's shares of split incomes X received
+ *            + settlements X paid Y - settlements Y paid X.
  * Same inputs and same skips as netBalances (a payer's own share and zero shares count nowhere), so each person's pairs add up to their net.
  */
-export function pairBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'shares'>[], settlements: readonly SettlementAmounts[]): PairBalance[] {
+export function pairBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'shares' | 'type'>[], settlements: readonly SettlementAmounts[]): PairBalance[] {
   const pairs = new Map<string, PairBalance>()
   /** y owes x `by` more. */
   const owe = (x: string | null, y: string | null, by: Minor) => {
@@ -233,7 +243,8 @@ export function pairBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'sh
   for (const e of expenses) {
     for (const s of e.shares) {
       if (s.user_id === e.payer || s.amount_minor === 0) continue
-      owe(e.payer, s.user_id, s.amount_minor)
+      if (e.type === 'income') owe(s.user_id, e.payer, s.amount_minor) // the receiver owes the participant
+      else owe(e.payer, s.user_id, s.amount_minor)
     }
   }
   for (const s of settlements) {
@@ -245,7 +256,7 @@ export function pairBalances(expenses: readonly Pick<SplitExpense, 'payer' | 'sh
 
 /** One line of a pair's detail. `creditor` is owed `amount`, `debtor` owes it. */
 export type PairDetailItem =
-  | { kind: 'expense'; id: string; date: string | null; note: string | null; category_id: string | null; creditor: string | null; debtor: string | null; amount: Minor }
+  | { kind: 'expense'; type: 'expense' | 'income'; id: string; date: string | null; note: string | null; category_id: string | null; creditor: string | null; debtor: string | null; amount: Minor }
   | { kind: 'settlement'; id: string; date: string | null; payer: string | null; receiver: string | null; amount: Minor }
 
 /**
@@ -259,7 +270,7 @@ export function pairDetail(expenses: readonly SplitExpense[], settlements: reado
     if (other === undefined || e.payer === other) continue
     const amount = e.shares.reduce((t, s) => (s.user_id === other && s.user_id !== e.payer ? t + s.amount_minor : t), 0)
     if (amount === 0) continue
-    out.push({ kind: 'expense', id: e.id, date: e.date ?? null, note: e.note ?? null, category_id: e.category_id ?? null, creditor: e.payer, debtor: other, amount: assertMinor(amount) })
+    out.push({ kind: 'expense', type: e.type === 'income' ? 'income' : 'expense', id: e.id, date: e.date ?? null, note: e.note ?? null, category_id: e.category_id ?? null, ...(e.type === 'income' ? { creditor: other, debtor: e.payer } : { creditor: e.payer, debtor: other }), amount: assertMinor(amount) })
   }
   for (const s of settlements) {
     const between = (s.payer_user_id === a && s.receiver_user_id === b) || (s.payer_user_id === b && s.receiver_user_id === a)

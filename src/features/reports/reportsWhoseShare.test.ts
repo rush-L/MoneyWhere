@@ -24,7 +24,7 @@ const people: ReportMember[] = [
 const row = (id: string, amount_minor: number, paid_by_user_id: string | null, date = '2026-10-05', o: Partial<ReportRow> = {}): ReportRow => ({
   id, type: 'expense', amount_minor, category_id: 'food', date, account_id: 'cash', destination_account_id: null, paid_by_user_id, note: null, ...o,
 })
-const sp = (id: string, ...s: [string | null, number][]): ReportSplit => ({ id, method: 'exact', shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
+const sp = (id: string, ...s: [string | null, number][]): ReportSplit => ({ id, type: 'expense', method: 'exact', shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
 const inputs = (transactions: ReportRow[], splits?: ReportSplit[], members: ReportMember[] = people): ReportInputs => ({
   transactions, categories: cats, budgets: [], accounts: [{ id: 'cash', name: 'Cash', type: 'cash', openingBalanceMinor: 0 }], members, ...(splits ? { splits } : {}), confirmed: [],
 })
@@ -136,5 +136,67 @@ describe('Reports: Whose share (spec 13.1 report 12)', () => {
     const v = { period: '12m' as const, range: null, share: false, whoseShare: true }
     expect(parseReportView(serializeReportView(v), now)).toEqual(v)
     expect(serializeReportView({ ...v, whoseShare: false })).toBe('12m')
+  })
+})
+
+describe('Reports: Whose share for Income by member (spec 13.1 report 12)', () => {
+  const inc = (id: string, amount_minor: number, receiver: string | null, date = '2026-10-05', o: Partial<ReportRow> = {}): ReportRow => row(id, amount_minor, receiver, date, { type: 'income', category_id: 'pay', ...o })
+  const spi = (id: string, ...s: [string | null, number][]): ReportSplit => ({ ...sp(id, ...s), type: 'income' })
+  const byShare = (r: CombinedReport) => lines(r.members.incomeByShare)
+  const sumIncome = (r: CombinedReport) => MONTHS.map((_, i) => r.members.incomeByShare.reduce((t, s) => t + (s.byMonth[i] ?? 0), 0))
+
+  it('counts a split income under each participant by stored share; Who received is unchanged', () => {
+    const r = run(inputs([inc('i1', 10000, 'A')], [spi('i1', ['A', 3334], ['B', 3333], ['C', 3333])]))
+    expect(byShare(r)).toEqual({ You: [3334, 0], Bella: [3333, 0], Carlo: [3333, 0] })
+    expect(lines(r.members.income)).toEqual({ You: [10000, 0] })
+  })
+  it('a receiver who is not in the split gets nothing; an unsplit income stays fully under who received it', () => {
+    const r = run(inputs([inc('i1', 9000, 'A'), inc('i2', 2500, 'B')], [spi('i1', ['B', 4500], ['C', 4500])]))
+    expect(byShare(r)).toEqual({ Bella: [7000, 0], Carlo: [4500, 0] })
+  })
+  it('the lines add up to Monthly Income every month, with a former member and a deleted account on one line', () => {
+    const r = run(inputs(
+      [inc('i1', 10001, 'A'), inc('i2', 700, 'C', '2026-10-20'), inc('i3', 5555, 'B', '2026-11-03'), inc('i4', 1234, null, '2026-11-09'), row('e1', 99999, 'A')],
+      [spi('i1', ['A', 3334], ['ghost', 3334], [null, 3333]), spi('i3', ['A', 1], ['C', 5554])],
+    ))
+    expect(sumIncome(r)).toEqual(r.months.map((m) => m.income))
+    expect(sumIncome(r)).toEqual([10701, 6789])
+    expect(byShare(r)['Former member']).toEqual([6667, 1234])
+    expect(sumLines(r)).toEqual(r.months.map((m) => m.spent)) // the expense lines are untouched
+  })
+  it('pending income splits count (an edit replaces the stored one); blocked and conflicted never do', () => {
+    const data = inputs([inc('i1', 3000, 'A')], [spi('i1', ['A', 1000], ['B', 2000])])
+    const create = (status: OutboxStatus) => outbox('n1', { type: 'income', category_id: 'pay', amount_minor: 1000, split: { method: 'exact', shares: [{ user_id: 'B', amount_minor: 1000 }] } }, { status })
+    for (const st of ['PENDING', 'SYNCING', 'FAILED'] as const) expect(byShare(run(data, [create(st)])), st).toEqual({ You: [1000, 0], Bella: [3000, 0] })
+    for (const st of ['BLOCKED', 'CONFLICT'] as const) expect(byShare(run(data, [create(st)])), st).toEqual({ You: [1000, 0], Bella: [2000, 0] })
+  })
+  it('an expense edited into an income without a split is unsplit, with a split it counts by share', () => {
+    const data = inputs([row('t1', 3000, 'A', '2026-10-05')], [sp('t1', ['A', 1000], ['B', 2000])])
+    const base = { ...row('t1', 3000, 'A', '2026-10-05'), version: 1 } as unknown as NonNullable<OutboxItem['base']>
+    const edit = (split?: NewTransaction['split']) => outbox('t1', { type: 'income', category_id: 'pay', amount_minor: 3000, ...(split ? { split } : {}) }, { op: 'UPDATE', expected_version: 1, mutation_id: 'm1', base })
+    expect(byShare(run(data, [edit()]))).toEqual({ You: [3000, 0] })
+    expect(byShare(run(data, [edit({ method: 'exact', shares: [{ user_id: 'C', amount_minor: 3000 }] })]))).toEqual({ Carlo: [3000, 0] })
+  })
+  it('a snapshot whose splits have no type is treated as one without splits in BOTH reports', () => {
+    const untyped = { id: 't1', method: 'exact', shares: [{ user_id: 'B', amount_minor: 1000 }] } as ReportSplit
+    const old = report(inputs([row('t1', 1000, 'A'), inc('i1', 500, 'A')], [untyped]), W2)
+    expect(projectReportSplits(inputs([], [untyped]), [], 'w1')).toBeUndefined()
+    const fresh = report(inputs([inc('i2', 3000, 'C')], []))
+    const r = ok(combineReports([fresh, old], 'A'))
+    expect(r.members.shareOmitted).toEqual(['Trip'])
+    expect(byShare(r)).toEqual({ Carlo: [3000, 0] })
+    expect(lines(r.members.expenseByShare)).toEqual({})
+    expect(lines(r.members.income)).toEqual({ Carlo: [3000, 0], You: [500, 0] }) // Who received still has it
+  })
+  it('the Income by member CSV follows the toggle; the transactions are untouched', () => {
+    const r = run(inputs([inc('i1', 6000, 'A')], [spi('i1', ['B', 4000], ['C', 2000])]))
+    const paid = reportFiles(r, null, false)
+    const whose = reportFiles(r, null, true)
+    expect(paid.incomeByMember.slug).toBe('income-by-member')
+    expect(fileText(paid.incomeByMember)).toContain('You,October 2026,60.00')
+    expect(whose.incomeByMember.slug).toBe('income-by-member-whose-share')
+    expect(fileText(whose.incomeByMember)).toContain('Bella,October 2026,40.00')
+    expect(fileText(whose.incomeByMember)).not.toContain('You,')
+    expect(fileText(whose.incomeByCategory)).toBe(fileText(paid.incomeByCategory))
   })
 })

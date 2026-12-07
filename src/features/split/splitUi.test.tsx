@@ -165,7 +165,7 @@ describe('Settle up', () => {
 
 describe('Balances view', () => {
   const baseline: SplitBaseline = {
-    expenses: [{ id: 't1', method: 'equal', payer: 'b', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] }, { id: 't2', method: 'exact', payer: 'me', shares: [{ user_id: 'c', amount_minor: 2000 }] }],
+    expenses: [{ id: 't1', type: 'expense', method: 'equal', payer: 'b', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] }, { id: 't2', type: 'expense', method: 'exact', payer: 'me', shares: [{ user_id: 'c', amount_minor: 2000 }] }],
     settlements: [{ id: 's1', payer_user_id: 'c', receiver_user_id: 'me', amount_minor: 500, date: '2026-11-03', note: 'lunch', created_by: 'c', created_at: 'x' }],
   }
   beforeEach(() => {
@@ -236,7 +236,7 @@ describe('Balances view', () => {
   })
   it('a former member is listed as Former member with their balance, a deleted account as Deleted account, and neither is suggested a payment from a deleted account', async () => {
     service.baseline.mockResolvedValue({
-      expenses: [{ id: 't1', method: 'exact', payer: 'me', shares: [{ user_id: 'gone', amount_minor: 4000 }, { user_id: null, amount_minor: 1000 }] }],
+      expenses: [{ id: 't1', type: 'expense', method: 'exact', payer: 'me', shares: [{ user_id: 'gone', amount_minor: 4000 }, { user_id: null, amount_minor: 1000 }] }],
       settlements: [],
     })
     open()
@@ -257,11 +257,11 @@ describe('Balances view', () => {
 describe('Balances view: pairwise debts', () => {
   const baseline: SplitBaseline = {
     expenses: [
-      { id: 't1', method: 'exact', payer: 'b', date: '2026-11-05', note: 'Groceries', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] },
-      { id: 't2', method: 'exact', payer: 'me', date: '2026-11-02', category_id: 'cat1', shares: [{ user_id: 'c', amount_minor: 2000 }] },
-      { id: 't3', method: 'exact', payer: 'me', date: '2026-11-01', shares: [{ user_id: 'b', amount_minor: 1000 }] },
-      { id: 't4', method: 'exact', payer: 'b', date: '2026-11-06', note: 'Taxi', shares: [{ user_id: 'c', amount_minor: 700 }] },
-      { id: 't5', method: 'exact', payer: 'c', date: '2026-11-07', note: 'Snacks', shares: [{ user_id: 'b', amount_minor: 300 }] },
+      { id: 't1', type: 'expense', method: 'exact', payer: 'b', date: '2026-11-05', note: 'Groceries', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] },
+      { id: 't2', type: 'expense', method: 'exact', payer: 'me', date: '2026-11-02', category_id: 'cat1', shares: [{ user_id: 'c', amount_minor: 2000 }] },
+      { id: 't3', type: 'expense', method: 'exact', payer: 'me', date: '2026-11-01', shares: [{ user_id: 'b', amount_minor: 1000 }] },
+      { id: 't4', type: 'expense', method: 'exact', payer: 'b', date: '2026-11-06', note: 'Taxi', shares: [{ user_id: 'c', amount_minor: 700 }] },
+      { id: 't5', type: 'expense', method: 'exact', payer: 'c', date: '2026-11-07', note: 'Snacks', shares: [{ user_id: 'b', amount_minor: 300 }] },
     ],
     settlements: [{ id: 's1', payer_user_id: 'c', receiver_user_id: 'me', amount_minor: 500, date: '2026-11-03', note: null, created_by: 'c', created_at: 'x' }],
   }
@@ -305,12 +305,12 @@ describe('Balances view: pairwise debts', () => {
     expect(within(rowOf('Charlie owes you ₱15.00')).getByRole('button', { name: 'Settle up' })).toBeTruthy()
     expect(within(rowOf('Charlie owes Bella ₱4.00')).queryByRole('button', { name: 'Settle up' })).toBeNull()
     cleanup()
-    open(wallet(), { expenses: [{ id: 'd1', method: 'exact', payer: 'me', shares: [{ user_id: null, amount_minor: 1000 }] }], settlements: [] })
+    open(wallet(), { expenses: [{ id: 'd1', type: 'expense', method: 'exact', payer: 'me', shares: [{ user_id: null, amount_minor: 1000 }] }], settlements: [] })
     expect(await screen.findByText('Deleted account owes you ₱10.00')).toBeTruthy()
     expect(within(rowOf('Deleted account owes you ₱10.00')).queryByRole('button', { name: 'Settle up' })).toBeNull()
   })
   it('labels a former member in a pair like the net list', async () => {
-    open(wallet(), { expenses: [{ id: 'g1', method: 'exact', payer: 'gone', shares: [{ user_id: 'me', amount_minor: 1200 }] }], settlements: [] })
+    open(wallet(), { expenses: [{ id: 'g1', type: 'expense', method: 'exact', payer: 'gone', shares: [{ user_id: 'me', amount_minor: 1200 }] }], settlements: [] })
     expect(await screen.findByText('You owe Former member ₱12.00')).toBeTruthy()
   })
   it('Settle up opens the dialog with the debtor paying the creditor the pair amount, and records it', async () => {
@@ -342,7 +342,7 @@ describe('Balances view: pairwise debts', () => {
   })
   it('without category names (or an old snapshot without notes) the detail says Split expense', async () => {
     catNames.current = null
-    const old: SplitBaseline = { expenses: [{ id: 't2', method: 'exact', payer: 'me', shares: [{ user_id: 'c', amount_minor: 2000 }] }], settlements: [] }
+    const old: SplitBaseline = { expenses: [{ id: 't2', type: 'expense', method: 'exact', payer: 'me', shares: [{ user_id: 'c', amount_minor: 2000 }] }], settlements: [] }
     open(wallet(), old)
     await screen.findByText('Charlie owes you ₱20.00')
     expect(within(rowOf('Charlie owes you ₱20.00')).getByText('Split expense')).toBeTruthy()
@@ -380,5 +380,56 @@ describe('Balances card', () => {
   it('renders nothing when hidden', () => {
     const { container } = render(<BalancesCard card={{ kind: 'hidden' }} onOpen={() => {}} />)
     expect(container.textContent).toBe('')
+  })
+})
+
+describe('Split income', () => {
+  const incomeBaseline: SplitBaseline = {
+    expenses: [
+      { id: 'i1', type: 'income', method: 'exact', payer: 'b', date: '2026-11-05', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'b', amount_minor: 5000 }] },
+      { id: 'i2', type: 'income', method: 'exact', payer: 'me', date: '2026-11-03', note: 'Rent share', shares: [{ user_id: 'b', amount_minor: 1000 }] },
+      { id: 'e1', type: 'expense', method: 'exact', payer: 'me', date: '2026-11-01', category_id: 'cat1', shares: [{ user_id: 'b', amount_minor: 300 }] },
+    ],
+    settlements: [],
+  }
+  const openView = (b: SplitBaseline) => {
+    offline.online = true
+    offline.items = []
+    members.current = [member('me', 'Alice', 'owner'), member('b', 'Bella'), member('c', 'Charlie')]
+    catNames.current = new Map([['cat1', 'Food']])
+    service.baseline.mockReset().mockResolvedValue(b)
+    return render(<BalancesView wallet={wallet()} userId="me" confirmed={[]} onBack={() => {}} />)
+  }
+  it('the pair detail marks an income and names it "Split income", with the income direction (the receiver owes)', async () => {
+    openView(incomeBaseline)
+    // Bella received 100 and Alice has 50 of it: Bella owes Alice 50. Alice received 100 with 10 for Bella: Alice owes Bella 10. Alice paid 3 for Bella: Bella owes Alice 3.
+    const pair = await screen.findByText('Bella owes you ₱43.00')
+    const lines = within(pair.closest('li')!).getAllByRole('listitem').map((li) => li.textContent)
+    expect(lines).toEqual(["5 Nov 2026 · Split income IncomeYour share · Bella owes you ₱50.00", "3 Nov 2026 · Rent share IncomeBella's share · You owe Bella ₱10.00", "1 Nov 2026 · FoodBella's share · Bella owes you ₱3.00"])
+    expect(within(pair.closest('li')!).getAllByText('Income')).toHaveLength(2)
+  })
+  it('the net list uses the opposite direction for an income: the receiver owes', async () => {
+    openView({ expenses: [incomeBaseline.expenses[0]!], settlements: [] })
+    expect(await screen.findByText('Bella owes you ₱50.00')).toBeTruthy()
+  })
+  it('a saved baseline without transaction types needs a connection offline, never a position', async () => {
+    offline.online = false
+    members.current = [member('me', 'Alice', 'owner')]
+    render(<BalancesView wallet={wallet()} userId="me" initial={{ expenses: [{ id: 'x', method: 'exact', payer: 'b', shares: [{ user_id: 'me', amount_minor: 100 }] }], settlements: [] }} confirmed={[]} onBack={() => {}} />)
+    expect(await screen.findByText(/Balances need a connection/)).toBeTruthy()
+    expect(screen.queryByText(/All settled up/)).toBeNull()
+  })
+  it('the Split section says the receiver owes the others, and takes the leftover', () => {
+    render(<Harness amount="100.01" payer="me" people={[A, B]} />)
+    expect(screen.queryByText(/The person who received this owes the others/)).toBeNull()
+    cleanup()
+    const Income = () => {
+      const [s, setS] = useState<SplitFormState>(initialSplitState({ defaultEqual: true, existing: null, people: [A, B] }))
+      return <SplitSection state={s} onChange={setS} amount={parseMinorStrict('100.01')} payerId="me" people={[A, B]} labels={labels} existing={null} income />
+    }
+    render(<Income />)
+    expect(screen.getByText('The person who received this owes the others their shares.')).toBeTruthy()
+    expect(screen.getByText(/Leftover centavos go to the person who received it/)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toMatch(/₱0\.01 left over goes to .+ \(who received it\)\./)
   })
 })
