@@ -46,7 +46,7 @@ export const SPLIT_SHARES_CODE = 'MW012'
 export const SPLIT_TYPE_CODE = 'MW013'
 export const SPLIT_MEMBER_MESSAGE = 'The split includes someone who is no longer a member'
 export const SPLIT_SHARES_MESSAGE = "The split's shares do not add up to the amount"
-export const SPLIT_TYPE_MESSAGE = 'Only an expense can be split'
+export const SPLIT_TYPE_MESSAGE = 'A transfer cannot be split'
 export class SplitRefusedError extends IntegrityError {}
 /** The refusal as an error with the spec's message, or null when this is not a split refusal. */
 export function splitRefusal(e: unknown): SplitRefusedError | null {

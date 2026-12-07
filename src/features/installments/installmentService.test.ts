@@ -84,7 +84,7 @@ describe('create', () => {
     const msg = (code: string) => createMessage({ code, message: 'x' })
     expect(msg('MW011')).toMatch(/^The split includes someone who is no longer a member\. Nothing was saved/)
     expect(msg('MW012')).toMatch(/shares do not add up/)
-    expect(msg('MW013')).toMatch(/Only an expense can be split/)
+    expect(msg('MW013')).toMatch(/A transfer cannot be split/)
   })
   it('a network failure says plans need a connection', async () => {
     const e = (await createInstallmentService(fakeClient({ rpc: { error: { message: 'TypeError: Failed to fetch' } } }).client).create(NEW).catch((x: unknown) => x)) as Error

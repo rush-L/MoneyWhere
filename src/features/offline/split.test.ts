@@ -110,7 +110,7 @@ describe('a split the server refuses', () => {
   it.each([
     ['MW011', SPLIT_MEMBER_MESSAGE, 'The split includes someone who is no longer a member'],
     ['MW012', SPLIT_SHARES_MESSAGE, "The split's shares do not add up to the amount"],
-    ['MW013', SPLIT_TYPE_MESSAGE, 'Only an expense can be split'],
+    ['MW013', SPLIT_TYPE_MESSAGE, 'A transfer cannot be split'],
   ])('%s makes the create BLOCKED with the message, never retried and never dropped', async (code, message, text) => {
     expect(message).toBe(text)
     const s = await freshStores()
