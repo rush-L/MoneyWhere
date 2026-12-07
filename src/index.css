@@ -446,6 +446,12 @@ button:disabled { opacity: 0.6; cursor: default; }
 .wl-work, .wl-note { margin: 0; overflow-wrap: anywhere; }
 .wl-count { color: var(--c-muted); font-weight: 400; }
 .wl-actions .btn, .wl-decide .btn { flex: 1 1 auto; }
+.wl-card { min-width: 0; }
+.wl-summary { margin: 0; overflow-wrap: anywhere; }
+.wl-card-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-4); }
+.wl-card-item { display: grid; gap: var(--s-2); min-width: 0; }
+.wl-card-item .wl-figures > span { white-space: normal; overflow-wrap: anywhere; }
+.wl-card .btn { justify-self: start; }
 .wl-tx { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .wl-tx li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding-bottom: var(--s-3); border-bottom: 1px solid var(--c-border); }
 .wl-tx li:last-child { padding-bottom: 0; border-bottom: 0; }
