@@ -161,7 +161,7 @@ A Purchase Budget should allow users to:
 
 Purchase Budgets should eventually share the broader **Reserved Funds** concept with Events and other financial goals.
 
-Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds (Income budgeting plans).
+Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section, and a Reserved funds report (reserved, released, spent from funds and Available to spend per month) into section 13.1. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, and allocating income to funds (Income budgeting plans).
 
 ---
 
