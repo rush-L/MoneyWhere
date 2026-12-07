@@ -22,6 +22,7 @@ import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
 import { csvFilename } from './csv'
+import { IncomePlansReport } from './IncomePlansSection'
 import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
 import {
@@ -108,6 +109,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const [endMonth, setEndMonth] = useState(() => (view.period === 'custom' && view.range ? view.range.to : currentMonth(now)))
   const period = view.period
   const customLength = view.range ? rangeMonths(view.range) : undefined
+  const [refreshTick, setRefreshTick] = useState(0) // raised by Refresh so the Income plans report reloads
   const [changed, setChanged] = useState(false) // another device or member changed a selected wallet: offer Refresh, never reload by itself
   const [pickedDetail, setPickedDetail] = useState<string | null>(null)
   const [open, setOpen] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 640px)').matches)
@@ -177,6 +179,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   }, [selectionKeyNow, online])
   const refresh = () => {
     setChanged(false)
+    setRefreshTick((n) => n + 1) // the Income plans report reloads its plans and funds too
     for (const id of idsRef.current) void load(id, false) // state (period, detail month, toggle) is untouched; the page keeps its scroll
   }
 
@@ -310,6 +313,7 @@ export function ReportsPage({ userId }: { userId: string }) {
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
           <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} />
+          <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
         </>
       )}
     </>
