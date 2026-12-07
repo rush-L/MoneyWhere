@@ -24,8 +24,9 @@ export interface ReportInputs {
    */
   members?: ReportMember[]
   /**
-   * The wallet's split expenses (spec 9.6) for *Whose share*, allowlisted: expense id, method and each share's participant, amount and percentage. Absent in
-   * a snapshot saved before Whose share existed: that view then names the wallet and leaves it out, never counting its split expenses as unsplit.
+   * The wallet's split expenses and incomes (spec 9.6) for *Whose share*, allowlisted: transaction id, its type, method and each share's participant, amount and
+   * percentage. Absent in a snapshot saved before Whose share existed, and a split without a type means one saved before incomes could be split: that view then
+   * names the wallet and leaves it out (projectReportSplits), never counting its split transactions as unsplit.
    */
   splits?: ReportSplit[]
   /** Unsynced outbox ids the server already has (counted once). */
@@ -314,6 +315,8 @@ export interface WalletMembers {
    * null when the wallet's saved data has no splits (it is then named and left out of that view, never counted as unsplit).
    */
   expenseByShare: RawMemberSeries[] | null
+  /** Income by *Whose share* (spec 13.1 report 12): split incomes counted per participant by stored share, unsplit ones under who received them. null like expenseByShare. */
+  incomeByShare: RawMemberSeries[] | null
 }
 
 /** One account over the window (spec 13.1 report 8). */
@@ -453,21 +456,21 @@ function buildWalletMembers(rows: readonly ReportRow[], categories: readonly Cat
     if (spent.some((v) => v !== 0)) expense.push({ payerId, byMonth: spent })
     if (received.some((v) => v !== 0)) income.push({ payerId, byMonth: received })
   }
-  return { current: [...current], expense, income, expenseByShare: splits ? buildShareSeries(rows, categories, months, splits) : null }
+  return { current: [...current], expense, income, expenseByShare: splits ? buildShareSeries(rows, categories, months, splits, 'expense') : null, incomeByShare: splits ? buildShareSeries(rows, categories, months, splits, 'income') : null }
 }
 
 /**
  * Spending by *Whose share* (spec 13.1 report 12). Each split expense is replaced by one synthetic row per share (same date and category, the
  * stored share amount, the participant as payer; a null participant is the Former member line); an unsplit expense stays under its payer. A
  * payer who is not a participant gets nothing. The rows go through the same spendingByBudgetCategory, so the lines add up to Total Spent every
- * month. `splits` are already projected with the outbox (projectSplits): blocked and conflicted items never count. Settlements are not in the data.
+ * month. The income equivalent does the same for incomes (who received them) through monthlyIncome, so its lines add up to Monthly Income. `splits` are already projected with the outbox (projectSplits): blocked and conflicted items never count. Settlements are not in the data.
  */
-function buildShareSeries(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], splits: readonly Pick<SplitExpense, 'id' | 'shares'>[]): RawMemberSeries[] {
+function buildShareSeries(rows: readonly ReportRow[], categories: readonly Category[], months: readonly string[], splits: readonly Pick<SplitExpense, 'id' | 'shares'>[], kind: 'expense' | 'income'): RawMemberSeries[] {
   const byId = new Map(splits.map((s) => [s.id, s]))
   const byPerson = new Map<string | null, ReportRow[]>()
   const put = (key: string | null, r: ReportRow) => byPerson.set(key, [...(byPerson.get(key) ?? []), r])
   for (const r of rows) {
-    if (r.type !== 'expense') continue
+    if (r.type !== kind) continue
     const split = byId.get(r.id)
     if (!split) {
       put(r.paid_by_user_id ?? null, r)
@@ -477,8 +480,8 @@ function buildShareSeries(rows: readonly ReportRow[], categories: readonly Categ
   }
   const out: RawMemberSeries[] = []
   for (const [payerId, list] of byPerson) {
-    const spent = months.map((m) => spentIn(list, categories, m))
-    if (spent.some((v) => v !== 0)) out.push({ payerId, byMonth: spent })
+    const figure = months.map((m) => (kind === 'expense' ? spentIn(list, categories, m) : monthlyIncome(list, m)))
+    if (figure.some((v) => v !== 0)) out.push({ payerId, byMonth: figure })
   }
   return out
 }
@@ -578,9 +581,11 @@ export interface MemberReport {
   income: Series[]
   /** Spending by *Whose share*: one line per person by stored split shares (report 12). */
   expenseByShare: Series[]
+  /** Income by *Whose share*: one line per person by stored split shares of incomes, unsplit ones under who received them (report 12). */
+  incomeByShare: Series[]
   /** Names of selected wallets left out because their saved data predates the member reports. Never counted as Former member. */
   omitted: string[]
-  /** Names of wallets that have member data but whose saved data has no splits: left out of *Whose share* only, never counted as unsplit. */
+  /** Names of wallets that have member data but whose saved data has no splits (or splits without a type): left out of *Whose share* in BOTH member reports, never counted as unsplit. */
   shareOmitted: string[]
 }
 export type Combined = { kind: 'none' } | { kind: 'mixed-currency'; currencies: Currency[] } | CombinedReport
@@ -660,6 +665,7 @@ function combineMembers(reports: readonly WalletReport[], userId: string): Membe
     expense: merge((m) => m.expense),
     income: merge((m) => m.income),
     expenseByShare: merge((m) => m.expenseByShare),
+    incomeByShare: merge((m) => m.incomeByShare),
     omitted: reports.filter((r) => r.members === null).map((r) => r.wallet.name),
     shareOmitted: included.filter((r) => r.members.expenseByShare === null).map((r) => r.wallet.name),
   }

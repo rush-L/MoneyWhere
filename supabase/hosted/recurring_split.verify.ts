@@ -73,11 +73,12 @@ afterAll(async () => {
 })
 
 describe('recurring split templates on the hosted DEV project', () => {
-  it('stores a valid template on an expense rule; refuses income, outsiders and bad sums', async () => {
+  it('stores a valid template on an expense or income rule; refuses a transfer, outsiders and bad sums', async () => {
     const ok = rule({ split_template: equal(9_000, [A.id, B.id, C.id]) })
     expect(await insertRule(A, ok)).toBeNull()
     expect((await templateOf(B, ok.id))?.shares.map((s) => s.amount_minor)).toEqual([3_000, 3_000, 3_000])
-    expect(await insertRule(A, rule({ type: 'income', category_id: null, split_template: equal(9_000, [A.id]) }))).toBe('MW013')
+    expect(await insertRule(A, rule({ type: 'income', category_id: null, split_template: equal(9_000, [A.id]) }))).toBeNull() // an income rule may carry one (spec 9.3)
+    expect(await insertRule(A, rule({ type: 'transfer', category_id: null, split_template: equal(9_000, [A.id]) }))).not.toBeNull() // a transfer never
     expect(await insertRule(A, rule({ split_template: equal(9_000, [A.id, D.id]) }))).toBe('MW011') // D is not a member here
     expect(await insertRule(A, rule({ split_template: { method: 'exact', shares: [{ user_id: A.id, amount_minor: 1 }] } }))).toBe('MW012')
     expect(await insertRule(D, rule({ split_template: equal(9_000, [D.id]) }))).not.toBeNull() // outsider cannot write into the wallet
@@ -90,7 +91,7 @@ describe('recurring split templates on the hosted DEV project', () => {
     const own = rule({ split_template: equal(9_000, [B.id, C.id]) })
     expect(await insertRule(B, own)).toBeNull()
     expect((await A.c.from('recurring_rules').update({ split_template: equal(9_000, [A.id, B.id, C.id]) }).eq('id', own.id).select('id')).data).toHaveLength(1) // owner manages all
-    expect((await A.c.from('recurring_rules').update({ type: 'income', category_id: null }).eq('id', mine.id)).error).toBeNull()
+    expect((await A.c.from('recurring_rules').update({ type: 'income', category_id: null, split_template: null }).eq('id', mine.id)).error).toBeNull() // the client clears it on an expense <-> income change
     expect(await templateOf(A, mine.id)).toBeNull()
   })
   it('a confirmation carries the split like any expense, and leaves the template unchanged', async () => {

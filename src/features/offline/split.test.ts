@@ -110,7 +110,7 @@ describe('a split the server refuses', () => {
   it.each([
     ['MW011', SPLIT_MEMBER_MESSAGE, 'The split includes someone who is no longer a member'],
     ['MW012', SPLIT_SHARES_MESSAGE, "The split's shares do not add up to the amount"],
-    ['MW013', SPLIT_TYPE_MESSAGE, 'Only an expense can be split'],
+    ['MW013', SPLIT_TYPE_MESSAGE, 'A transfer cannot be split'],
   ])('%s makes the create BLOCKED with the message, never retried and never dropped', async (code, message, text) => {
     expect(message).toBe(text)
     const s = await freshStores()
@@ -160,7 +160,7 @@ describe('pending splits in balances', () => {
     expect(projectBalances(baseline, [], items, 'w1').nets.size).toBe(0)
   })
   it('after it syncs into the baseline it is counted once', async () => {
-    const synced: SplitBaseline = { expenses: [{ id: 't1', method: 'equal', payer: 'A', shares: split.shares }], settlements: [] }
+    const synced: SplitBaseline = { expenses: [{ id: 't1', type: 'expense', method: 'equal', payer: 'A', shares: split.shares }], settlements: [] }
     expect(projectBalances(synced, [], [], 'w1').nets.get('A')).toBe(25000)
     const s = await freshStores()
     await s.outbox.enqueue(queued('t1', 'A', { ...splitExpense(), paid_by_user_id: 'A' }))
@@ -204,7 +204,7 @@ describe('snapshots', () => {
   })
   it('a snapshot that has the balances works offline and counts pending items', async () => {
     const s = await freshStores()
-    const withSplits = { month: '2026-11', accounts: [], budgets: [], spend: [], categories: [], confirmed: [], splits: { expenses: [{ id: 'e1', method: 'equal', payer: 'B', shares: split.shares }], settlements: [] } }
+    const withSplits = { month: '2026-11', accounts: [], budgets: [], spend: [], categories: [], confirmed: [], splits: { expenses: [{ id: 'e1', type: 'expense', method: 'equal', payer: 'B', shares: split.shares }], settlements: [] } }
     await s.cache.put(dashboardKey('A', 'w1', '2026-11'), withSplits)
     const saved = await s.cache.get<typeof withSplits>(dashboardKey('A', 'w1', '2026-11'))
     expect(balancesCard('split', saved!.splits as SplitBaseline, [], [], 'w1', 'A')).toMatchObject({ position: { state: 'owes', amount: 25000 }, pending: false })

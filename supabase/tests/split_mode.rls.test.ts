@@ -207,8 +207,7 @@ describe('split create (direct INSERT with split_input)', () => {
     expect(await code(add(A, { wallet: W, account: acct, amount: 10000, split: equal(10000, [A, L]) }))).toBe('MW011')
     expect(await code(add(A, { amount: 10000, split: { method: 'equal', shares: [{ user_id: null, amount_minor: 10000 }] } }))).toBe('MW011')
   })
-  it('refuses a split on income or a transfer (MW013)', async () => {
-    expect(await code(add(A, { type: 'income', amount: 10000, split: equal(10000, [A, B]) }))).toBe('MW013')
+  it('refuses a split on a transfer (MW013); an income may be split (split_income.rls.test.ts)', async () => {
     expect(await code(add(A, { type: 'transfer', amount: 10000, split: equal(10000, [A, B]) }))).toBe('MW013')
   })
   it('a replay of the same CREATE does not duplicate or overwrite the shares', async () => {
@@ -300,15 +299,13 @@ describe('split edit (apply_transaction_mutation)', () => {
     expect((await edit(A, id, p({ split: equal(10000, [A]) }))).status).toBe('APPLIED')
     expect(await shares(id)).toHaveLength(1)
   })
-  it('a type change away from expense removes the split; a split sent with it is refused (MW013)', async () => {
+  it('a type change removes the split; to a transfer a split sent with it is refused (MW013)', async () => {
     const id = await add(A, { amount: 10000, split: equal(10000, [A, B]) })
-    expect(await code(edit(A, id, payload({ type: 'income', category_id: salary, split: equal(10000, [A, B]) })))).toBe('MW013')
+    expect(await code(edit(A, id, payload({ type: 'transfer', category_id: null, destination_account_id: cash2, split: equal(10000, [A, B]) })))).toBe('MW013')
     expect(await method(id)).toBe('equal')
     expect((await edit(A, id, payload({ type: 'income', category_id: salary }))).status).toBe('APPLIED')
     expect(await method(id)).toBeNull()
     expect(await shares(id)).toEqual([])
-    // and an income cannot be given a split later
-    expect(await code(edit(A, id, payload({ type: 'income', category_id: salary, split: equal(10000, [A]) })))).toBe('MW013')
     // back to expense: no split comes back
     await edit(A, id, payload({}))
     expect(await method(id)).toBeNull()

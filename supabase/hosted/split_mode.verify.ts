@@ -107,7 +107,7 @@ describe('split mode on the hosted DEV project', () => {
     const bad = crypto.randomUUID()
     expect(await code(svc.send(bad, A.id, tx({ method: 'exact', shares: [{ user_id: A.id, amount_minor: 1 }] })))).toBe('MW012')
     expect(await code(svc.send(bad, A.id, tx(equal(10_000, [A.id, D.id]))))).toBe('MW011') // not a member of this wallet
-    expect(await code(svc.send(bad, A.id, tx(equal(10_000, [A.id]), 10_000, { type: 'income', category_id: null })))).toBe('MW013')
+    // a split on a transfer is refused (MW013) and an income may be split: see split_income.verify.ts
     expect((await A.c.from('transactions').select('id').eq('id', bad)).data).toEqual([])
   })
   it('edits set, change and remove the split through the versioned RPC; a split-only edit moves the version', async () => {

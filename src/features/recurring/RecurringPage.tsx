@@ -76,9 +76,10 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
 
   // Split template (spec 9.3): the Split section of the expense form. Shown for an expense in a Split wallet, or when the rule already has a template
   // (kept but unused in a Shared Log wallet, where it can be removed with Not split). A new rule starts equal among all current members; editing never adds one.
-  const existingTemplate = editing?.split_template ?? null
-  const splitVisible = form.type === 'expense' && (wallet.mode === 'split' || !!existingTemplate)
-  const splitEffective = splitState ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && !editing, existing: existingTemplate, people })
+  // An expense or income rule (spec 9.3). A new income rule starts Not split; changing the type drops the stored template and starts from the new type's default.
+  const existingTemplate = editing && form.type === editing.type ? (editing.split_template ?? null) : null
+  const splitVisible = (form.type === 'expense' || form.type === 'income') && (wallet.mode === 'split' || !!existingTemplate)
+  const splitEffective = splitState ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && form.type === 'expense' && !editing, existing: existingTemplate, people })
   const memberIdSet = useMemo(() => (labels ? new Set(labels.keys()) : null), [labels])
 
   function openNew() {
@@ -118,7 +119,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
     if (kindError) return setFormError(kindError)
     let value = parsed.value
-    if (value.type !== 'expense') value = { ...value, split_template: null } // a type change away from expense removes the template
+    if (value.type === 'transfer' || (editing && value.type !== editing.type && !splitVisible)) value = { ...value, split_template: null } // a type change removes the template (the server needs current members for a kept one)
     else if (splitVisible) {
       const b = buildSplit(splitEffective, value.amount_minor, value.paid_by_user_id, people ?? [], existingTemplate)
       if (!b.ok) return setFormError(b.error)
@@ -227,7 +228,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
             <legend>Type</legend>
             {(['expense', 'income', 'transfer'] as const).map((v) => (
               <label key={v} className={`seg-${v}`}>
-                <input type="radio" name="rule-type" value={v} checked={form.type === v} onChange={(e) => setForm({ ...form, type: e.target.value, categoryId: categoryAfterTypeChange(form.type, e.target.value, form.categoryId) })} />
+                <input type="radio" name="rule-type" value={v} checked={form.type === v} onChange={(e) => { setSplitState(null); setForm({ ...form, type: e.target.value, categoryId: categoryAfterTypeChange(form.type, e.target.value, form.categoryId) }) }} />
                 <span>{TYPE_LABEL[v]}</span>
               </label>
             ))}
@@ -275,7 +276,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
               </select>
             </Field>
           )}
-          {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={parseMinorStrict(form.amount)} payerId={form.paidByUserId || null} people={people} labels={labels} existing={existingTemplate} disabled={busy} />}
+          {splitVisible && <SplitSection state={splitEffective} onChange={setSplitState} amount={parseMinorStrict(form.amount)} payerId={form.paidByUserId || null} people={people} labels={labels} existing={existingTemplate} disabled={busy} income={form.type === 'income'} />}
           {formError && <p role="alert" className="error">{formError}</p>}
           <div className="sheet-actions">
             <Button type="submit" disabled={busy || !online}>{busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Rule'}</Button>

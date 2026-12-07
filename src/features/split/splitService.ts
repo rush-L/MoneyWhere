@@ -18,6 +18,7 @@ interface TxPart {
   date?: string
   note?: string | null
   category_id?: string | null
+  type?: 'expense' | 'income' | 'transfer'
 }
 
 interface SplitRow {
@@ -42,14 +43,15 @@ export function createSplitService(client: SupabaseClient) {
     }
   }
   return {
-    /** Every split expense of the wallet (RLS limits rows to current members), with its payer and shares. */
+    /** Every split expense and income of the wallet (RLS limits rows to current members), with its type, payer and shares. */
     async expenses(walletId: string): Promise<SplitExpense[]> {
       const rows = await pageAll<SplitRow>((a, b) =>
-        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id, date, note, category_id), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
+        client.from('transaction_splits').select('transaction_id, method, transactions(paid_by_user_id, date, note, category_id, type), shares:transaction_split_shares(user_id, amount_minor, percentage_bp)').eq('wallet_id', walletId).order('transaction_id').range(a, b).returns<SplitRow[]>())
       return rows.map((r) => ({
         id: r.transaction_id,
         method: r.method,
         payer: payerOf(r.transactions),
+        ...(txOf(r.transactions)?.type === 'expense' || txOf(r.transactions)?.type === 'income' ? { type: txOf(r.transactions)!.type as 'expense' | 'income' } : {}), // the direction of the debt (spec 9.6)
         ...(txOf(r.transactions)?.date ? { date: txOf(r.transactions)!.date } : {}), // the expense's date: the split notifications' open-since date (spec 16)
         ...(txOf(r.transactions)?.note ? { note: txOf(r.transactions)!.note } : {}), // the pairwise detail (spec 9.6)
         ...(txOf(r.transactions)?.category_id ? { category_id: txOf(r.transactions)!.category_id } : {}),

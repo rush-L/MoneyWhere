@@ -17,7 +17,7 @@ import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type Wis
 import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
 import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapshot'
 import { eventProgress } from '../events/events'
-import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits } from '../split/split'
+import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits, typedBaseline } from '../split/split'
 import { todayLocal } from '../transactions/transaction'
 import type { Member } from '../wallets/membership'
 import { activeWallets, type Wallet } from '../wallets/wallet'
@@ -271,8 +271,11 @@ export function eventNotices(snapshot: EventSnapshot, wallet: Wallet, items: rea
 export const SPLIT_REMINDER_DAYS = 30
 export const SETTLEMENT_NOTICE_DAYS = 7
 
-/** True when this wallet has no split data in its dashboard snapshot but is a Split wallet: it is named in the could-not-be-loaded note, never read as settled. */
-export const splitDataMissing = (w: WalletBaseline & { inputs: DashboardInputs }): boolean => w.wallet.mode === 'split' && !w.inputs.splits
+/**
+ * True when this wallet has no usable split data in its dashboard snapshot but is a Split wallet: it is named in the could-not-be-loaded note, never read as settled.
+ * Split data whose splits have no transaction type (saved before split incomes, spec 9.6) is unusable: its direction is unknown.
+ */
+export const splitDataMissing = (w: WalletBaseline & { inputs: DashboardInputs }): boolean => w.wallet.mode === 'split' && !typedBaseline(w.inputs.splits)
 
 /**
  * Splits (spec 9.6 and 16) for one covered wallet: the Dashboard's Balances card decides coverage and the user's position (balancesCard), the nets and suggested
@@ -281,7 +284,7 @@ export const splitDataMissing = (w: WalletBaseline & { inputs: DashboardInputs }
  */
 export function splitNotices(w: WalletBaseline & { inputs: DashboardInputs }, items: readonly OutboxItem[], today: string, userId: string): Notice[] {
   const { wallet } = w
-  const b = w.inputs.splits
+  const b = typedBaseline(w.inputs.splits)
   if (!b) return [] // a shared-log wallet without split data is not covered; a Split wallet is reported by splitDataMissing
   const server = w.inputs.confirmed.map((id) => ({ id }))
   const card = balancesCard(wallet.mode, b, server, items, wallet.id, userId)
@@ -293,7 +296,7 @@ export function splitNotices(w: WalletBaseline & { inputs: DashboardInputs }, it
   const label = partyLabeler([...nets.keys(), ...b.settlements.flatMap((s) => [s.payer_user_id, s.receiver_user_id, s.created_by])], current)
   const nameOf = (id: string) => (current?.get(id) ?? label(id))
 
-  // Open since: the earliest date of a split expense involving the user on or after their latest settlement; else that settlement's date.
+  // Open since: the earliest date of a split expense or income involving the user on or after their latest settlement; else that settlement's date.
   const position = card.position
   if (position.state !== 'settled') {
     const mine = b.settlements.filter((s) => s.payer_user_id === userId || s.receiver_user_id === userId)

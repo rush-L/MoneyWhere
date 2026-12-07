@@ -1,4 +1,5 @@
 import { formatPeso, pairDetail, type Minor, type PairBalance, type SplitExpense } from '../../domain/finance'
+import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { formatDate } from '../../ui/formatDate'
 import { Section } from '../../ui/Section'
@@ -65,8 +66,8 @@ function PairRow({ pair, pairs, expenses, settlements, userId, isOwner, canWrite
           {detail.map((x) =>
             x.kind === 'expense' ? (
               <li key={`e-${x.id}`} className="balance-name">
-                <span>{x.date ? `${formatDate(x.date)} · ` : ''}{splitExpenseTitle(x, categoryNames)}</span>
-                <small className="tx-meta">{`${possessive(x.debtor)} share · ${pairText({ debtor: x.debtor, creditor: x.creditor, amount: x.amount }, label, userId, fmt)}`}</small>
+                <span>{x.date ? `${formatDate(x.date)} · ` : ''}{splitExpenseTitle(x, categoryNames)}{x.type === 'income' && <> <Badge tone="info">Income</Badge></>}</span>
+                <small className="tx-meta">{`${possessive(x.type === 'income' ? x.creditor : x.debtor)} share · ${pairText({ debtor: x.debtor, creditor: x.creditor, amount: x.amount }, label, userId, fmt)}`}</small>
               </li>
             ) : (
               <li key={`s-${x.id}`} className="balance-name">

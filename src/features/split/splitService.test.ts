@@ -97,9 +97,23 @@ describe('pairwise detail columns', () => {
       error: null,
     }))
     const rows = await createSplitService(client).expenses('w1')
-    expect(calls).toContainEqual(['select', expect.stringContaining('transactions(paid_by_user_id, date, note, category_id)')])
+    expect(calls).toContainEqual(['select', expect.stringContaining('transactions(paid_by_user_id, date, note, category_id, type)')])
     expect(rows[0]).toMatchObject({ note: 'Dinner', category_id: 'c1' })
     expect(Object.keys(rows[1] ?? {})).not.toContain('note')
     expect(Object.keys(rows[1] ?? {})).not.toContain('category_id')
+  })
+  it('keeps the type of each split transaction (the direction of the debt, spec 9.6) and never invents one', async () => {
+    const { client } = fakeClient((t) => ({
+      data: t === 'transaction_splits'
+        ? [
+            { transaction_id: 't1', method: 'equal', transactions: { paid_by_user_id: 'a', type: 'income' }, shares: [] },
+            { transaction_id: 't2', method: 'equal', transactions: [{ paid_by_user_id: 'a', type: 'expense' }], shares: [] },
+            { transaction_id: 't3', method: 'equal', transactions: { paid_by_user_id: 'a' }, shares: [] },
+          ]
+        : [],
+      error: null,
+    }))
+    const rows = await createSplitService(client).expenses('w1')
+    expect(rows.map((r) => r.type)).toEqual(['income', 'expense', undefined])
   })
 })

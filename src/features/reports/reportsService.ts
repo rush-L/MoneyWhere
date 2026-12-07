@@ -50,9 +50,9 @@ export function createReportsService(d: Deps) {
           accounts: accounts.map(({ id, name, type, openingBalanceMinor }) => ({ id, name, type, openingBalanceMinor })),
           members: members.map(({ userId, displayName, role, joinedAt }) => ({ userId, displayName, role, joinedAt })),
           confirmed,
-          // Split shares for Whose share (spec 13.1 report 12): expense id, method and each share's participant, amount and percentage only (no payer, no creator).
+          // Split shares for Whose share (spec 13.1 report 12): transaction id, its type, method and each share's participant, amount and percentage only (no payer, no creator).
           // Part of the all-or-nothing load, so a failure falls back to the snapshot. Every member of the wallet can already read them.
-          ...(splits ? { splits: splits.map(({ id, method, shares }) => ({ id, method, shares: shares.map((s) => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(s.percentage_bp !== undefined ? { percentage_bp: s.percentage_bp } : {}) })) })) } : {}),
+          ...(splits ? { splits: splits.map(({ id, type, method, shares }) => ({ id, ...(type ? { type } : {}), method, shares: shares.map((s) => ({ user_id: s.user_id, amount_minor: s.amount_minor, ...(s.percentage_bp !== undefined ? { percentage_bp: s.percentage_bp } : {}) })) })) } : {}),
         }
       } catch (e) {
         console.error('[reports]', e)

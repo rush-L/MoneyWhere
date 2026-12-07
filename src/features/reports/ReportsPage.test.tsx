@@ -250,31 +250,62 @@ describe('Reports: CSV downloads', () => {
 })
 
 describe('Reports: Whose share', () => {
-  const withSplit = (): ReportInputs => ({ ...inputs(), splits: [{ id: 't1', method: 'exact', shares: [{ user_id: 'ben', amount_minor: 10000 }, { user_id: 'cy', amount_minor: 2345 }] }] })
+  const withSplit = (): ReportInputs => {
+    const base = inputs()
+    return {
+      ...base,
+      transactions: [...base.transactions, { id: 't2', type: 'income', amount_minor: 20000, category_id: 'pay', date: `${THIS.slice(0, 7)}-01`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: 'rent' }],
+      categories: [...base.categories, { id: 'pay', walletId: 'w1', parentId: null, name: 'Rent', kind: 'income' }],
+      splits: [
+        { id: 't1', type: 'expense', method: 'exact', shares: [{ user_id: 'ben', amount_minor: 10000 }, { user_id: 'cy', amount_minor: 2345 }] },
+        { id: 't2', type: 'income', method: 'exact', shares: [{ user_id: 'ben', amount_minor: 15000 }, { user_id: 'cy', amount_minor: 5000 }] },
+      ],
+    }
+  }
   const memberTable = () => screen.getByRole('region', { name: new RegExp('^Spending by member, ') })
+  const incomeTable = () => screen.getByRole('region', { name: new RegExp('^Income by member, ') })
+  const spendingToggle = () => within(screen.getByRole('group', { name: 'Spending by member view' }))
+  const incomeToggle = () => within(screen.getByRole('group', { name: 'Income by member view' }))
   it('switches Spending by member between Who paid and Whose share, follows it in the CSV and remembers it', async () => {
     wallets = [wallet('w1', 'Personal')]
     load.mockImplementation(async () => withSplit())
     await open()
-    expect(screen.getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
+    expect(spendingToggle().getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
     expect(within(memberTable()).getByText('You')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Whose share' }))
-    expect(screen.getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    await userEvent.click(spendingToggle().getByRole('button', { name: 'Whose share' }))
+    expect(spendingToggle().getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
     expect(within(memberTable()).getByText('Ben')).toBeTruthy()
     expect(within(memberTable()).getByText('Cy')).toBeTruthy()
     expect(within(memberTable()).queryByText('You')).toBeNull()
     expect(JSON.parse(localStorage.getItem('moneywhere.reportPeriod:me') ?? '{}').whoseShare).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: /^Download CSV: spending by member/ }))
     expect(vi.mocked(downloadCsv).mock.calls.at(-1)?.[0]).toMatch(/spending-by-member-whose-share/)
-    await userEvent.click(screen.getByRole('button', { name: 'Who paid' }))
+    await userEvent.click(spendingToggle().getByRole('button', { name: 'Who paid' }))
     expect(within(memberTable()).getByText('You')).toBeTruthy()
+  })
+  it('Income by member has the same toggle: one setting for both reports, and its CSV follows it', async () => {
+    wallets = [wallet('w1', 'Personal')]
+    load.mockImplementation(async () => withSplit())
+    await open()
+    expect(incomeToggle().getByRole('button', { name: 'Who received' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(incomeTable()).getByText('You')).toBeTruthy()
+    await userEvent.click(incomeToggle().getByRole('button', { name: 'Whose share' }))
+    expect(incomeToggle().getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(spendingToggle().getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true') // shared
+    expect(within(incomeTable()).getByText('Ben')).toBeTruthy()
+    expect(within(incomeTable()).getByText('Cy')).toBeTruthy()
+    expect(within(incomeTable()).queryByText('You')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: income by member/ }))
+    expect(vi.mocked(downloadCsv).mock.calls.at(-1)?.[0]).toMatch(/income-by-member-whose-share/)
+    await userEvent.click(spendingToggle().getByRole('button', { name: 'Who paid' })) // changing either changes both
+    expect(incomeToggle().getByRole('button', { name: 'Who received' }).getAttribute('aria-pressed')).toBe('true')
   })
   it('a wallet saved without splits is named and left out of Whose share only', async () => {
     wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family')]
     load.mockImplementation(async (id) => (id === 'w2' ? inputs() : withSplit()))
     await open()
     expect(screen.queryByText(/Whose share leaves out/)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Whose share' }))
+    await userEvent.click(spendingToggle().getByRole('button', { name: 'Whose share' }))
     expect(screen.getByText(/Whose share leaves out Family/)).toBeTruthy()
   })
   it('the remembered toggle is restored, and a stored view without it reads Who paid', async () => {
@@ -282,10 +313,11 @@ describe('Reports: Whose share', () => {
     load.mockImplementation(async () => withSplit())
     localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: false, whoseShare: true }))
     await open()
-    expect(screen.getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(spendingToggle().getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
+    expect(incomeToggle().getByRole('button', { name: 'Whose share' }).getAttribute('aria-pressed')).toBe('true')
     cleanup()
     localStorage.setItem('moneywhere.reportPeriod:me', JSON.stringify({ period: '6m', share: false }))
     await open()
-    expect(screen.getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
+    expect(spendingToggle().getByRole('button', { name: 'Who paid' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

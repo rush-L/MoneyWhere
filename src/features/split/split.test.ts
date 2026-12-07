@@ -7,7 +7,7 @@ import { pairBalances } from '../../domain/finance'
 import { asDebt, balanceRows, balancesCard, canDeleteSettlement, canSettlePair, openPairs, pairText, splitExpenseTitle, openBalanceNote, parseSettlement, partyLabeler, paymentText, positionText, projectBalances, projectSplits, type Settlement, type SplitBaseline } from './split'
 
 const W = 'w1'
-const exp = (id: string, payer: string | null, ...s: [string | null, number][]): SplitExpense => ({ id, method: 'exact', payer, shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
+const exp = (id: string, payer: string | null, ...s: [string | null, number][]): SplitExpense => ({ id, type: 'expense', method: 'exact', payer, shares: s.map(([user_id, amount_minor]) => ({ user_id, amount_minor })) })
 const settlement = (o: Partial<Settlement> & { id: string }): Settlement => ({ payer_user_id: 'b', receiver_user_id: 'a', amount_minor: 1000, date: '2026-11-01', note: null, created_by: 'b', created_at: 'x', ...o })
 const payload = (o: Partial<NewTransaction> = {}): NewTransaction => ({ type: 'expense', account_id: 'acc', destination_account_id: null, category_id: 'c', amount_minor: 3000, date: '2026-11-01', note: null, ...o })
 const base = (id: string, o: Partial<TransactionRow> = {}): TransactionRow => ({ id, type: 'expense', account_id: 'acc', destination_account_id: null, category_id: 'c', amount_minor: 3000, date: '2026-11-01', note: null, created_by: 'a', paid_by_user_id: 'a', version: 2, ...o })
@@ -199,9 +199,9 @@ describe('pairwise debts on the projected splits (spec 9.6)', () => {
   const label = (id: string | null) => ({ a: 'Alice', b: 'Bella', c: 'Carl', d: 'Dana' }[id ?? ''] ?? 'Deleted account')
   it('your pairs come first, largest first, ties by name; the rest are others', () => {
     const expenses: SplitExpense[] = [
-      { id: '1', method: 'exact', payer: 'a', shares: [{ user_id: 'b', amount_minor: 500 }, { user_id: 'c', amount_minor: 500 }, { user_id: 'd', amount_minor: 900 }] },
-      { id: '2', method: 'exact', payer: 'c', shares: [{ user_id: 'b', amount_minor: 700 }, { user_id: 'd', amount_minor: 700 }] },
-      { id: '3', method: 'exact', payer: 'b', shares: [{ user_id: 'd', amount_minor: 10 }] },
+      { id: '1', type: 'expense', method: 'exact', payer: 'a', shares: [{ user_id: 'b', amount_minor: 500 }, { user_id: 'c', amount_minor: 500 }, { user_id: 'd', amount_minor: 900 }] },
+      { id: '2', type: 'expense', method: 'exact', payer: 'c', shares: [{ user_id: 'b', amount_minor: 700 }, { user_id: 'd', amount_minor: 700 }] },
+      { id: '3', type: 'expense', method: 'exact', payer: 'b', shares: [{ user_id: 'd', amount_minor: 10 }] },
     ]
     const pairs = pairBalances(expenses, [])
     const { mine, others } = openPairs(pairs, 'a', label)
