@@ -86,8 +86,10 @@ describe('template on create', () => {
   it('a JSON null is stored as no template', async () => {
     expect(await template(await addRule(A, { template: null }))).toBeNull()
   })
-  it('an income or transfer rule with a template is refused (MW013)', async () => {
-    await expect(addRule(A, { type: 'income', template: equal2(100001, A, B) })).rejects.toMatchObject({ code: 'MW013' })
+  it('a transfer rule with a template is refused (MW013); an income rule may carry one', async () => {
+    await expect(addRule(A, { type: 'transfer', template: equal2(100001, A, B) })).rejects.toMatchObject({ code: 'MW013' })
+    const t = equal2(100001, A, B)
+    expect(await template(await addRule(A, { type: 'income', template: t }))).toEqual(t)
   })
   it('every participant must be a current member (MW011): a stranger and a former member', async () => {
     await expect(addRule(A, { template: equal2(100001, A, X) })).rejects.toMatchObject({ code: 'MW011' })
@@ -143,18 +145,18 @@ describe('template on edit', () => {
     const id = await addRule(A)
     expect(await update(A, id, 'amount_minor = 5')).toBe(1)
   })
-  it('changing the type to income or transfer clears the template instead of failing', async () => {
+  it('changing the type to a transfer clears the template instead of failing; to income the client clears it', async () => {
     const id = await addRule(A, { template: equal2(100001, A, B) })
-    expect(await update(A, id, `type = 'income', category_id = $2`, [salary])).toBe(1)
+    expect(await update(A, id, `type = 'income', category_id = $2, split_template = null`, [salary])).toBe(1)
     expect(await template(id)).toBeNull()
     const id2 = await addRule(A, { template: equal2(100001, A, B) })
     expect(await update(A, id2, `type = 'transfer', category_id = null, destination_account_id = $2, paid_by_user_id = null`, [await account(A, W, 'Bank')])).toBe(1)
     expect(await template(id2)).toBeNull()
-    // income -> expense does not bring one back, and an income rule cannot be given one by an UPDATE
+    // income -> expense does not bring one back; a transfer rule cannot be given one by an UPDATE (it is cleared)
     expect(await update(A, id, `type = 'expense', category_id = $2`, [food])).toBe(1)
     expect(await template(id)).toBeNull()
-    expect(await update(A, id, `type = 'income', category_id = $2, split_template = $3::jsonb`, [salary, JSON.stringify(equal2(100001, A, B))])).toBe(1)
-    expect(await template(id)).toBeNull()
+    expect(await update(A, id2, `split_template = $2::jsonb`, [JSON.stringify(equal2(100001, A, B))])).toBe(1)
+    expect(await template(id2)).toBeNull()
   })
 })
 
