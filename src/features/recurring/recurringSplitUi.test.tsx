@@ -164,9 +164,9 @@ describe('confirming an occurrence', () => {
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     expect((saveTransaction.mock.calls[0] as unknown as [string, { split?: unknown }])[1].split).toBeUndefined()
   })
-  it('a wishlist, installment or fund entry is still never split', async () => {
-    render(<TransactionsPage wallet={wallet()} userId="me" quickAdd confirm={{ wishlistItemId: 'i1', mode: 'buy', date: '2026-11-01', type: 'expense', accountId: 'a1', destinationAccountId: '', categoryId: 'c1', amount: '100.00', note: 'x', itemName: 'Laptop' } as never} />)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Transaction' })).toBeTruthy())
+  it('an installment payment (a transfer) is still never split', async () => {
+    render(<TransactionsPage wallet={wallet()} userId="me" quickAdd confirm={{ planId: 'p1', number: 1, count: 3, planName: 'Visa: Laptop', date: '2026-11-01', type: 'transfer', accountId: 'a1', destinationAccountId: 'a1', categoryId: '', amount: '100.00', note: '' } as never} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Transfer' })).toBeTruthy())
     expect(within(document.body).queryByRole('group', { name: 'Split' })).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CATEGORY_KIND_CODE, WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
+import { CATEGORY_KIND_CODE, splitRefusal, WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { inUseMessage, PLAN_COLUMNS, type InstallmentPlan, type InstallmentSnapshot, type NewPlan, type PaymentLink } from './installments'
 
@@ -23,6 +23,8 @@ export function createMessage(e: unknown): string {
   const m = text(e)
   if (c === WALLET_ARCHIVED_CODE) return ARCHIVED_MESSAGE
   if (c === CATEGORY_KIND_CODE) return 'That category cannot be used here. Choose an expense category.'
+  const split = splitRefusal(e)
+  if (split) return `${split.message}. Nothing was saved. Change the split and try again.`
   if (c === '42501') return 'Only members of the wallet can create installment plans, and Who Paid must be a current member.'
   if (c === 'MW006') {
     if (m.includes('already in an installment plan')) return 'This expense is already in an installment plan.'
@@ -89,6 +91,8 @@ export function createInstallmentService(client: SupabaseClient) {
         p_purchase_paid_by: a.newPurchase?.paidBy ?? null,
         p_fee_transaction_id: a.feeTransactionId,
         p_fee_category_id: a.feeCategoryId,
+        p_purchase_split: a.purchaseSplit,
+        p_fee_split: a.feeSplit,
       })
       if (error) fail(error.code === undefined || /fetch|network/i.test(error.message) ? CONNECTION : createMessage(error), error)
       return data as InstallmentPlan

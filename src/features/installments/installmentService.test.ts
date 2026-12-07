@@ -30,7 +30,7 @@ function fakeClient(script: { tables?: Record<string, Result | ((op: string) => 
 
 const NEW: NewPlan = {
   planId: 'plan-1', accountId: 'visa', payFromId: 'cash', principal: 1000000, fee: 30000, count: 3, firstDate: '2026-11-15', note: 'Laptop', existingPurchaseId: null,
-  newPurchase: { id: 'buy-1', categoryId: 'c1', date: '2026-10-20', note: 'Laptop', paidBy: 'me' }, feeTransactionId: 'fee-1', feeCategoryId: 'c2',
+  newPurchase: { id: 'buy-1', categoryId: 'c1', date: '2026-10-20', note: 'Laptop', paidBy: 'me' }, feeTransactionId: 'fee-1', feeCategoryId: 'c2', purchaseSplit: null, feeSplit: null,
 }
 const planRow = { id: 'plan-1', wallet_id: 'w1', account_id: 'visa', principal_minor: 1000000 }
 
@@ -44,7 +44,7 @@ describe('create', () => {
       fn: 'create_installment_plan',
       args: {
         p_plan_id: 'plan-1', p_account_id: 'visa', p_principal_minor: 1000000, p_payment_count: 3, p_first_payment_date: '2026-11-15', p_fee_minor: 30000, p_pay_from_account_id: 'cash', p_note: 'Laptop',
-        p_existing_purchase_id: null, p_new_purchase_id: 'buy-1', p_purchase_category_id: 'c1', p_purchase_date: '2026-10-20', p_purchase_note: 'Laptop', p_purchase_paid_by: 'me', p_fee_transaction_id: 'fee-1', p_fee_category_id: 'c2',
+        p_existing_purchase_id: null, p_new_purchase_id: 'buy-1', p_purchase_category_id: 'c1', p_purchase_date: '2026-10-20', p_purchase_note: 'Laptop', p_purchase_paid_by: 'me', p_fee_transaction_id: 'fee-1', p_fee_category_id: 'c2', p_purchase_split: null, p_fee_split: null,
       },
     })
     expect(log).toEqual([]) // nothing is written through the tables, and nothing goes through the outbox
@@ -68,6 +68,17 @@ describe('create', () => {
     expect(unknown).toBeInstanceOf(InstallmentError)
     expect(unknown.message).not.toContain('secret')
     expect(unknown.message).toMatch(/Nothing was saved/)
+  })
+  it('sends the purchase and fee splits as given, and a split refusal shows the split message with nothing saved', async () => {
+    const purchaseSplit = { method: 'equal' as const, shares: [{ user_id: 'me', amount_minor: 1000000 }] }
+    const feeSplit = { method: 'equal' as const, shares: [{ user_id: 'me', amount_minor: 30000 }] }
+    const ok = fakeClient({ rpc: { data: planRow } })
+    await createInstallmentService(ok.client).create({ ...NEW, purchaseSplit, feeSplit })
+    expect(ok.rpcCalls[0]!.args).toMatchObject({ p_purchase_split: purchaseSplit, p_fee_split: feeSplit })
+    const msg = (code: string) => createMessage({ code, message: 'x' })
+    expect(msg('MW011')).toMatch(/^The split includes someone who is no longer a member\. Nothing was saved/)
+    expect(msg('MW012')).toMatch(/shares do not add up/)
+    expect(msg('MW013')).toMatch(/Only an expense can be split/)
   })
   it('a network failure says plans need a connection', async () => {
     const e = (await createInstallmentService(fakeClient({ rpc: { error: { message: 'TypeError: Failed to fetch' } } }).client).create(NEW).catch((x: unknown) => x)) as Error

@@ -11,13 +11,15 @@ import { MAX_PAYMENTS, MIN_PAYMENTS, paymentDates, type PlanFormInput } from './
  * category, number of payments, first payment date, Pay from, and a preview of the payment amounts. `value` holds the
  * EFFECTIVE values (defaults filled in by the caller); `onChange` takes a patch. Phone layout first: one column.
  */
-export function InstallmentFields({ value, onChange, accounts, categories, preview, firstDateValid, disabled }: {
+export function InstallmentFields({ value, onChange, accounts, categories, preview, feeSplitNote = null, firstDateValid, disabled }: {
   value: PlanFormInput
   onChange: (patch: Partial<PlanFormInput>) => void
   accounts: readonly Account[]
   categories: readonly Category[]
   /** From previewText(); null while the inputs are not valid yet. */
   preview: string | null
+  /** The fee's split line (feeSplitPreview), shown under the preview in a Split wallet when there is a fee. */
+  feeSplitNote?: string | null
   /** The first payment date to preview from, when it is a valid date. */
   firstDateValid: string | null
   disabled: boolean
@@ -54,6 +56,7 @@ export function InstallmentFields({ value, onChange, accounts, categories, previ
           {dates && <> · <time dateTime={dates[0]}>{formatDay(dates[0]!)}</time> to <time dateTime={dates[dates.length - 1]}>{formatDay(dates[dates.length - 1]!)}</time></>}
         </p>
       )}
+      {preview && feeSplitNote && <p role="status" className="note info" data-testid="inst-fee-split">{feeSplitNote}</p>}
     </div>
   )
 }
