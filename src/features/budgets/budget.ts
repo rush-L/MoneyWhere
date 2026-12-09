@@ -8,6 +8,8 @@ export interface Budget {
   amountMinor: Minor
   /** Carry this month's leftover into next month's budget for the same category (spec 12.1). */
   rollover: boolean
+  /** Server version for offline changes (raised by every update). Missing on snapshots saved before offline budget writes. */
+  version?: number
 }
 
 export interface BudgetRow {
@@ -18,12 +20,14 @@ export interface BudgetRow {
   amount_minor: number
   /** Missing on rows or snapshots from before the setting existed: reads as off. */
   rollover?: boolean
+  version?: number
 }
 
-export const BUDGET_COLUMNS = 'id, wallet_id, category_id, month, amount_minor, rollover'
+export const BUDGET_COLUMNS = 'id, wallet_id, category_id, month, amount_minor, rollover, version'
 
 export const budgetFromRow = (r: BudgetRow): Budget => ({
   id: r.id, walletId: r.wallet_id, categoryId: r.category_id, month: r.month, amountMinor: r.amount_minor, rollover: r.rollover === true,
+  ...(r.version === undefined ? {} : { version: Number(r.version) }),
 })
 
 // Months are "YYYY-MM-01" strings; arithmetic is on the numbers, never on a Date in local time.

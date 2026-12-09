@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createBudgetService } from './budgetService'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { classifyFailure } from '../offline/sync/errors'
+import { BudgetConflictError, BudgetError, createBudgetService } from './budgetService'
 import { loadCarry } from './carry'
 
 type Call = [string, ...unknown[]]
@@ -40,20 +41,57 @@ describe('budget service rollover', () => {
     expect(calls.find((c) => c[0] === 'select')?.[1]).toMatch(/rollover/)
     expect(list.map((b) => b.rollover)).toEqual([false, true])
   })
-  it('create sends the rollover setting, off by default', async () => {
-    const { client, calls } = fakeClient(() => ({ data: null, error: null }))
-    await createBudgetService(client).create('w', { category_id: 'c', month: '2026-10-01', amount_minor: 5 })
-    await createBudgetService(client).create('w', { category_id: 'c', month: '2026-10-01', amount_minor: 5, rollover: true })
-    const inserts = calls.filter((c) => c[0] === 'insert').map((c) => c[1] as { rollover: boolean })
-    expect(inserts.map((i) => i.rollover)).toEqual([false, true])
+  it('budgets read with a version; a row without one has none', async () => {
+    const row = { id: 'b', wallet_id: 'w', category_id: 'c', month: '2026-10-01', amount_minor: 5 }
+    const { client, calls } = fakeClient(() => ({ data: [row, { ...row, id: 'b2', version: 3 }], error: null }))
+    const list = await createBudgetService(client).listAll('w')
+    expect(calls.find((c) => c[0] === 'select')?.[1]).toMatch(/version/)
+    expect(list.map((b) => b.version)).toEqual([undefined, 3])
   })
-  it('update saves amount and rollover; no row updated means no permission', async () => {
-    const ok = fakeClient(() => ({ data: [{ id: 'b' }], error: null }))
-    await createBudgetService(ok.client).update('b', { amount_minor: 7, rollover: true })
-    expect(ok.calls).toContainEqual(['update', { amount_minor: 7, rollover: true }])
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const denied = fakeClient(() => ({ data: [], error: null }))
-    await expect(createBudgetService(denied.client).update('b', { amount_minor: 7, rollover: true })).rejects.toThrow(/Only the wallet owner/)
+})
+
+/** A stand-in for the one RPC the write path uses. */
+function rpcClient(result: { data?: unknown; error?: { code?: string; message: string } | null; status?: number }) {
+  const rpc = vi.fn(async () => ({ data: null, error: null, status: 200, ...result }))
+  return { client: { rpc } as never, rpc }
+}
+
+describe('budget service writes (apply_budget_mutation)', () => {
+  beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}))
+  const v = { amount_minor: 7, rollover: true }
+  it('create sends the callers ids and the whitelisted payload, rollover off by default', async () => {
+    const { client, rpc } = rpcClient({ data: { status: 'APPLIED', version: 1 } })
+    await createBudgetService(client).create('w', { category_id: 'c', month: '2026-10-01', amount_minor: 5 }, 'bid', 'mid')
+    expect(rpc).toHaveBeenCalledWith('apply_budget_mutation', { p_mutation_id: 'mid', p_op: 'CREATE', p_budget_id: 'bid', p_wallet_id: 'w', p_expected_version: null, p_payload: { category_id: 'c', month: '2026-10-01', amount_minor: 5, rollover: false } })
+  })
+  it('update and remove send the expected version', async () => {
+    const { client, rpc } = rpcClient({ data: { status: 'APPLIED', version: 3 } })
+    await createBudgetService(client).update('w', 'b', 2, v, 'm1')
+    await createBudgetService(client).remove('w', 'b', 3, 'm2')
+    expect(rpc).toHaveBeenNthCalledWith(1, 'apply_budget_mutation', expect.objectContaining({ p_op: 'UPDATE', p_expected_version: 2, p_payload: v, p_mutation_id: 'm1' }))
+    expect(rpc).toHaveBeenNthCalledWith(2, 'apply_budget_mutation', expect.objectContaining({ p_op: 'DELETE', p_expected_version: 3, p_payload: null }))
+  })
+  it('maps outcomes to safe messages', async () => {
+    const svc = (data: unknown) => createBudgetService(rpcClient({ data }).client)
+    await expect(svc({ status: 'CONFLICT', reason: 'duplicate', id: 'x' }).create('w', { category_id: 'c', month: 'm', amount_minor: 1 })).rejects.toThrow('A budget for that category and month already exists.')
+    await expect(svc({ status: 'FORBIDDEN' }).create('w', { category_id: 'c', month: 'm', amount_minor: 1 })).rejects.toThrow('Only the wallet owner can change budgets.')
+    await expect(svc({ status: 'FORBIDDEN' }).update('w', 'b', 1, v)).rejects.toThrow('Only the wallet owner can change budgets.')
+    await expect(svc({ status: 'CONFLICT', reason: 'version_mismatch', version: 2 }).update('w', 'b', 1, v)).rejects.toBeInstanceOf(BudgetConflictError)
+    await expect(svc({ status: 'CONFLICT', reason: 'not_found' }).update('w', 'b', 1, v)).rejects.toThrow('Someone changed this budget first. Your change was not saved; the latest version is shown.')
+    await expect(svc({ status: 'CONFLICT', reason: 'version_mismatch' }).remove('w', 'b', 1)).rejects.toThrow('Someone changed this budget, so it was not deleted. The latest version is shown.')
+  })
+  it('a replay and an already-deleted budget are success', async () => {
+    await createBudgetService(rpcClient({ data: { status: 'ALREADY_APPLIED', version: 1 } }).client).update('w', 'b', 1, v)
+    await createBudgetService(rpcClient({ data: { status: 'ALREADY_GONE' } }).client).remove('w', 'b', 1)
+  })
+  it('mutate throws the raw failure, and the service keeps it as the cause so a network failure can be told apart', async () => {
+    const { client } = rpcClient({ error: { message: 'TypeError: Failed to fetch' }, status: 0 })
+    await expect(createBudgetService(client).mutate({ mutationId: 'm', op: 'DELETE', id: 'b', walletId: 'w', expectedVersion: 1, payload: null })).rejects.toMatchObject({ message: 'TypeError: Failed to fetch', status: 0 })
+    const e = await createBudgetService(client).remove('w', 'b', 1).catch((x) => x)
+    expect(e).toBeInstanceOf(BudgetError)
+    expect(classifyFailure(e.cause)).toBe('network')
+    const denied = await createBudgetService(rpcClient({ error: { code: '23514', message: 'check' }, status: 400 }).client).create('w', { category_id: 'c', month: 'm', amount_minor: 0 }).catch((x) => x)
+    expect(classifyFailure(denied.cause)).toBe('permanent')
   })
 })
 
