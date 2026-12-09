@@ -90,7 +90,7 @@ Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CH
 
 ## Offline Writes for Non-Transaction Data
 
-Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, funds, plans and rules).
+Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. Reserve and release entries of reserved funds were promoted too (section 14): they are queued and replayed like budgets. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, creating, editing and deleting funds and their schedules and skips, plans and allocations, rules, wishlist items and settlements).
 
 ## Notifications
 
