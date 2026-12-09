@@ -4,7 +4,7 @@ import type { CompareTotals, EventComparison } from './eventCompareMany'
 import { STATUS_LABEL } from './events'
 
 /**
- * CSVs of comparing events (spec 12.2) and of the Events report (spec 13.1 report 17). Pure: the text only, built from the same
+ * CSVs of comparing events (spec 12.2) and of the Events report (spec 13.1 report 19). Pure: the text only, built from the same
  * comparison figures the screen shows (report 10 format: byte-order mark, RFC 4180, amounts from minor units, formula guard).
  */
 
@@ -55,6 +55,6 @@ export function comparisonFilenames(totals: readonly CompareTotals[]): { totals:
   return { totals: `moneywhere-event-comparison-${from}-to-${to}.csv`, categories: `moneywhere-event-comparison-categories-${from}-to-${to}.csv` }
 }
 
-/** The Events report table (report 17): the totals columns with the wallet first. */
+/** The Events report table (report 19): the totals columns with the wallet first. */
 export const eventsReportCsv = (rows: readonly { walletName: string; totals: CompareTotals }[]): string =>
   buildCsv(REPORT_HEADER, rows.map((r) => [r.walletName, ...totalsCells(r.totals)]))

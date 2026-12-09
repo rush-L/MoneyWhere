@@ -29,7 +29,7 @@ const monthEnd = (m: string): string => {
   return `${m.slice(0, 8)}${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`
 }
 
-/** Report 17 (spec 13.1): the selected wallets' events that share a day with the period, with the Compare events totals. A table, no chart. */
+/** Report 19 (spec 13.1): the selected wallets' events that share a day with the period, with the Compare events totals. A table, no chart. */
 export function EventsReportSection({ wallets, months, events, items, choices, now, ui }: Props) {
   const { Table, CsvButton } = ui
   const from = months[0] ?? ''

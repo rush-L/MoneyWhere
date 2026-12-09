@@ -13,7 +13,7 @@ export interface ReportEvents {
 }
 
 /**
- * The events data of every selected wallet for the Events report (spec 13.1 report 17): the same read-through snapshot the Events
+ * The events data of every selected wallet for the Events report (spec 13.1 report 19): the same read-through snapshot the Events
  * view saves. Each wallet loads on its own (one failure never hides the others), the newest load of a wallet wins, and everything
  * reloads after a sync and when `reloadKey` changes (Refresh / Retry). Event changes are not broadcast. Mirrors useReportFunds.
  */

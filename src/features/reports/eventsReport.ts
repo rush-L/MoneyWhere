@@ -5,7 +5,7 @@ import { withPendingChoices, type EventChoiceOutboxItem } from '../offline/outbo
 import type { OutboxItem } from '../offline/outbox/outbox'
 import type { CsvFile } from './reportCsv'
 
-/** Report 17 (spec 13.1): the events of the selected wallets that share a day with the period, side by side. Pure. */
+/** Report 19 (spec 13.1): the events of the selected wallets that share a day with the period, side by side. Pure. */
 
 export interface EventsReportWallet {
   walletId: string
