@@ -8,6 +8,7 @@ import type { Wallet } from '../wallets/wallet'
 import type { ReservedSnapshot } from './reservedData'
 import type { NewEntry, ReservedFund } from './reserved'
 import { FUND_ENTRIES_PENDING } from './reserved'
+import { todayLocal } from '../transactions/transaction'
 
 const saveFundEntry = vi.fn()
 const discardItem = vi.fn().mockResolvedValue(undefined)
@@ -74,6 +75,15 @@ describe('fund page offline', () => {
     expect(issue.textContent).toContain('Only members of this wallet can reserve or release money.')
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(discardItem).toHaveBeenCalledWith('q2')
+  })
+  it('Release after a scheduled Reserve opens with today, not the occurrence date', async () => {
+    snapshot.funds = [{ ...fund, schedule_amount_minor: 10000, schedule_frequency: 'monthly', schedule_interval: 1, schedule_start_date: '2026-01-01', schedule_end_date: null }]
+    page()
+    await userEvent.click(screen.getAllByRole('button', { name: /^Reserve for / })[0]!)
+    expect((screen.getByLabelText('Date') as HTMLInputElement).value).not.toBe(todayLocal())
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Release' }))
+    expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe(todayLocal())
   })
   it('deleting the fund is refused while this device has an entry for it, in any status', async () => {
     offline.online = true

@@ -107,7 +107,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
       <FundCard view={view} accountName={account?.name ?? 'Unknown account'} creator={who(fund.created_by)} link={linkLabel(fund, itemNames, eventNames)}>
         <div className="actions rf-actions">
           <Button disabled={!canEnter || busy} onClick={() => { setActionError(null); setOccurrence(null); setEntryKind('reserve') }}>Reserve</Button>
-          <Button variant="secondary" disabled={!canEnter || busy || view.reserved <= 0} onClick={() => { setActionError(null); setEntryKind('release') }}>Release</Button>
+          <Button variant="secondary" disabled={!canEnter || busy || view.reserved <= 0} onClick={() => { setActionError(null); setOccurrence(null); setEntryKind('release') }}>Release</Button>
           <Button variant="secondary" disabled={!canSpendFrom(archived, view.reserved)} onClick={spend}>Spend from fund</Button>
         </div>
         {archived && <p className="note info">This wallet is archived, so nothing can be spent from the fund. Funds can still be changed.</p>}
