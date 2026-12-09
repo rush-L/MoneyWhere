@@ -257,6 +257,7 @@ export function buildExport(input: ExportInput) {
           created_by: by.id,
           created_by_label: by.label,
           created_at: st.created_at,
+          transfer_transaction_id: st.transfer_transaction_id ?? null, // the transfer recorded with it (spec 9.6); null for a plain settlement
         }
       }),
       // Income plans (spec 12.4): allowlisted field by field. A line's amount is a percentage (basis points) or a fixed minor amount; a null category_id /

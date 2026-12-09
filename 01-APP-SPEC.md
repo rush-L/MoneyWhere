@@ -185,7 +185,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
   - viewing everything, for all members
   - data export (17.1)
   - owner management of accounts, categories and budgets, and renaming
-  - recording and deleting split settlements (section 9.6); the mode itself cannot be changed while archived
+  - recording and deleting split settlements (section 9.6), except a settlement **with a transfer**, which is a transaction write and is refused like one (recording one, and deleting one that has a transfer); the mode itself cannot be changed while archived
   - managing income plans and allocations (section 12.4)
   - removing a member, leaving, transferring ownership (the new owner may unarchive) and deleting the wallet
   - unarchiving
@@ -237,6 +237,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Record a settlement between two other members, including a former member | Yes | No |
 | Delete **own** settlements | Yes | Yes |
 | Delete **another member's** or an anonymized settlement | Yes | No |
+| Record a settlement **with a transfer** between two accounts of the wallet (section 9.6) | Yes (whoever may record that settlement) | Yes (whoever may record that settlement) |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -247,7 +248,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 
 Members cannot modify another member's transactions unless a future permission system grants it.
 
-While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5), and the owner cannot change its mode. Settlements can still be recorded and deleted. Every other row of the table is unchanged.
+While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5), and the owner cannot change its mode. Settlements can still be recorded and deleted, except a settlement with a transfer (section 9.6). Every other row of the table is unchanged.
 
 ## 6.2 Invitations
 
@@ -779,10 +780,24 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 
 **Settlements**
 
-- A settlement records *payer → receiver, amount, date, optional note* (amount > 0, note up to 200 characters, payer ≠ receiver, both current or former members of the wallet). It changes only the two nets; no account, balance, budget, event or report changes, because the money changed hands outside the wallet's accounts.
+- A settlement records *payer → receiver, amount, date, optional note* (amount > 0, note up to 200 characters, payer ≠ receiver, both current or former members of the wallet). On its own it changes only the two nets; no account, balance, budget, event or report changes, because the money changed hands outside the wallet's accounts. A settlement can instead be recorded **with a transfer** (below) when the money moved between two of the wallet's accounts.
 - **Settle up** prefills from a suggested payment; amount and date can be changed. A settlement larger than the suggestion is allowed and turns the balance around.
 - **Who:** the payer or the receiver records it, or the owner for any two members (also when one of them has left). The recorder or the owner deletes it. There is no edit: delete and record again. Settlements need a connection and are never queued. They are allowed while the wallet is archived (section 5).
 - The server sets `created_by` and checks wallet membership, the parties and the amount.
+
+**Settlements with a transfer**
+
+When the repayment moved money between two accounts **of the same wallet** (for example Alice's GCash → Bella's BPI), the settlement can be recorded together with that transfer.
+
+- **Opt-in.** *Settle up* has *Also move money between accounts*, **off** by default. Turned on, it asks for **From account** and **To account**: two different accounts of this wallet, nothing pre-selected. The same account rules as an ordinary transfer apply (section 10); a transfer into a credit account is a *Payment* (section 7.1). Accounts of another wallet are never offered and the server refuses them.
+- **One record, one call.** The settlement and its transfer are written by **one server call**: both exist or neither does. The transfer has the settlement's amount, date and note, no category, no payer, is never split, and its `created_by` is the person who recorded the settlement. The settlement id is generated on the device, so a retry after a lost response records nothing twice; the same id with different inputs is refused.
+- **Who** is unchanged: whoever may record the settlement (payer, receiver, or the owner) may record it with a transfer. Any member may already record a transfer between the wallet's accounts, so no new permission is given.
+- **Figures.** The settlement changes the two nets, pairs and suggestions exactly like any settlement. The transfer counts exactly like any transfer: it moves the two account balances, the wallet's Net Worth does not change (both accounts are in the wallet; Total Balance and Owed move only when one of them is a credit account, section 8.1), and it is never spending or income. Budgets, events, reserved funds, income plans, Reports, notifications and the Dashboard otherwise count it as they count any transfer and settlement.
+- **Shown as.** The settlement history shows the accounts (*Alice paid Bella ₱500 · GCash → BPI*). In the transaction list and details the transfer is labelled *Settlement* (for example *Settlement · GCash → BPI*) and shows who paid whom.
+- **Locked together.** The transfer cannot be edited or deleted on its own: its details have no *Edit* or *Delete* and say *Delete the settlement in Balances to remove this transfer*. The server refuses a direct edit or delete with MW024. **Deleting the settlement deletes its transfer** in the same statement; the confirmation names the transfer (*This also deletes the transfer GCash → BPI ₱500*). There is still no edit: delete and record again.
+- **Archived wallet.** Recording a settlement with a transfer, or deleting a settlement that has one, is a transaction write and is refused while the wallet is archived (MW002). The toggle is not offered there; plain settlements stay allowed (section 5).
+- **Online only.** Like every settlement it needs a connection and is never queued. An edit or delete of the transfer queued earlier on a device that did not yet know it was linked becomes **BLOCKED** at sync with *"This transfer belongs to a settlement. Delete the settlement in Balances instead."*: never retried or dropped.
+- **Account deletion** anonymizes the settlement as today and the transfer's creator like any transaction (section 17.2); the link stays. A whole-wallet delete removes both.
 
 **Switching modes**
 
@@ -801,7 +816,7 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 
 **Old device snapshots.** The split data in the dashboard and reports snapshots now also keeps each split's transaction **type**. A snapshot saved before this change has no types: offline, it is treated like a snapshot without splits (the Balances card shows *Balances need a connection* for that wallet, the split notifications leave it out, and *Whose share* names it and leaves it out) until the next online load, never guessing a direction.
 
-**Not in this slice** (section 25): settlements recorded as transfers between accounts.
+**Not in this slice** (section 25): a settlement whose transfer crosses wallets, a transfer amount different from the settlement, linking an existing transfer to a settlement, and offline settlements.
 
 ---
 
@@ -824,7 +839,7 @@ A transfer:
 - Does NOT affect category spending totals
 - Has no payer
 
-A transfer into a credit account is labelled **Payment** (section 7.1). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
+A transfer into a credit account is labelled **Payment** (section 7.1). A transfer recorded with a split settlement is labelled **Settlement** and can only be removed by deleting that settlement (section 9.6). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
 
 The UI should clearly distinguish transfers from expenses.
 
@@ -1481,7 +1496,7 @@ Conflict handling must be deterministic and tested.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a transfer makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the transaction again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*. The same applies to a snapshot whose splits have no transaction type (saved before incomes could be split, section 9.6).
 - The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
-- Mode changes and settlements need a connection and are never queued.
+- Mode changes and settlements need a connection and are never queued, including a settlement with a transfer. A queued edit or delete of a settlement's transfer is BLOCKED at sync (section 9.6).
 - Reports' *Whose share* and *My share* views and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
 **Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
@@ -1611,7 +1626,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1906,6 +1921,7 @@ Test:
 - Other flows: wishlist *Mark bought*, *Spend from fund* (also from a wishlist fund), voice add and *Pay in installments* start *Split equally* in a Split wallet and save the split with their links; *Not split* and other methods work; none of them shows the section in a Shared Log wallet; funded, reserved, cap and plan figures use the full amount; offline replay of the linked expense with its split, BLOCKED when a participant left; installment fee follows the purchase (Equal and Percentage carried, Exact to Equal, Not split to Not split) with the leftover rule for the fee amount; server: purchase and fee splits validated, an invalid one refuses the whole call and records nothing, a retry with the same ids is idempotent
 - Split income: the receiver owes each other participant their share (nets and pairs with the opposite sign to an expense), receiver in and not in the split, leftover centavos to the receiver; nets add up to zero and each member's pairs add up to their net with expenses, incomes and settlements mixed; a new income starts *Not split*, a new expense *Split equally*; a type change between expense, income and transfer removes the split and a new one can be set in the same edit (server and form); pair detail shows *Split income* / *Income*; open-since date counts split incomes; an income rule's template prefills confirm (new income rule starts *Not split*); offline create and edit replay with the income, BLOCKED when a participant left; income plans and every other figure use the full amount; an old snapshot without transaction types is treated as one without splits (Balances need a connection, notifications and *Whose share* leave it out); export includes income splits
 - Converted-expense fee: in a Split wallet the fee starts from the expense's split (Equal and Percentage carried, Exact to Equal, unsplit to unsplit); a former or anonymized participant is dropped with the note (Equal recomputed, Percentage shows what is missing and blocks Save, none left gives *Not split*); the method can be changed before saving; no section in a Shared Log wallet or without a fee; the server records the fee split with the plan in one call and refuses the whole call when the split is invalid
+- Settlements with a transfer: payer, receiver and owner record one; another member, non-member, former member and anon are denied; the two accounts must be different accounts of the settlement's wallet (another wallet's account, same account, unknown account refused); settlement and transfer are created together or not at all (an invalid transfer records no settlement); a retry with the same id returns the same settlement and creates one transfer, the same id with other inputs is refused; the transfer has the settlement's amount, date and note, no category or payer, and the recorder as creator; a direct edit or delete of the transfer is refused (MW024) for the recorder and the owner; deleting the settlement deletes the transfer (recorder or owner) and another member cannot delete either; refused while archived (record with a transfer, delete one with a transfer), plain settlements still allowed; account deletion anonymizes both and keeps the link; a whole-wallet delete removes both; balances, pairs and suggestions unchanged compared with a plain settlement; account balances move like a transfer, budgets and reports unchanged; a queued edit of the transfer becomes BLOCKED; the form offers only this wallet's accounts, requires two different ones and is hidden while archived; export includes the link
 - Split notifications: owe and owed with the Balances card's figures, none when settled up; reminder at 29 and 30 days after the open-since date and again at 60, restarted by a settlement, replacing the plain line; creditor reminders one per suggested payment and none for a deleted account; settlement notice for 7 days, not for the user's own, not for settlements between two others, gone when deleted; keys without amounts; archived wallets and wallets without split data left out
 
 ### Income plans
@@ -1989,7 +2005,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: settlements as transfers | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
+| Split follow-ups: cross-wallet settlement transfers, a transfer amount different from the settlement, linking an existing transfer, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a transfer between two accounts of the wallet, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |

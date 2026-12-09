@@ -27,6 +27,7 @@ import { useWalletMembers } from '../wallets/membersSnapshot'
 import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/split'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
+import { linkMap, SETTLEMENT_LOCKED_NOTE, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -69,7 +70,7 @@ const SAVED = 'Saved'
 /** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
 /** `funds`: fund names of the wallet, to label expenses spent from a fund. Absent in a snapshot saved before reserved funds existed. */
 /** `splits`: the wallet's split expenses (spec 9.6), to mark them and to edit a split. Absent in a snapshot saved before Split mode: a split is then unknown, never "not split". */
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string>; splits?: SplitExpense[] }
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string>; splits?: SplitExpense[]; settlementLinks?: SettlementLink[] }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
@@ -90,6 +91,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [plans, setPlans] = useState<InstallmentPlan[] | undefined>(undefined)
   const [fundNames, setFundNames] = useState<Record<string, string> | undefined>(undefined)
   const [txSplits, setTxSplits] = useState<SplitExpense[] | undefined>(undefined)
+  const [settlementLinks, setSettlementLinks] = useState<SettlementLink[] | undefined>(undefined) // which transfers belong to a settlement (spec 9.6); unknown (old snapshot, load failed) = behave as before
   const [splitState, setSplitState] = useState<SplitFormState | null>(null) // null = untouched: the section shows its starting state, derived from the member list as it loads
   const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
   const [instRaw, setInstRaw] = useState<PlanFormInput>(emptyPlanForm)
@@ -143,13 +145,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setPlans(data.plans)
         setFundNames(data.funds)
         setTxSplits(data.splits && splitsTyped(data.splits) ? data.splits : undefined) // saved before split incomes (no type): unknown, never "not split"
+        setSettlementLinks(data.settlementLinks)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats, wishlist, planList, funds, splits] = await Promise.all([
+        const [list, accs, cats, wishlist, planList, funds, splits, settlementLinks] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
@@ -157,8 +160,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
           createInstallmentService(supabase!).list(wallet.id).catch(() => undefined), // labels and the convert action only
           createReservedFundService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
           createSplitService(supabase!).expenses(wallet.id).catch(() => undefined), // unknown splits are never shown as "not split"
+          (async () => createSplitService(supabase!).transferLinks(wallet.id))().catch(() => undefined), // only labels and the lock note: never fails the list (unknown = behave as before)
         ])
-        return { list, accs, cats, wishlist, plans: planList, funds, splits }
+        return { list, accs, cats, wishlist, plans: planList, funds, splits, settlementLinks }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -462,7 +466,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   // A transfer into a credit account reads as a Payment; it stays a transfer in every other respect (filters, figures, form).
   const creditIds = useMemo(() => new Set(accounts.filter((a) => isCreditType(a.type)).map((a) => a.id)), [accounts])
-  const typeLabel = (t: TransactionRow) => (isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
+  const settleLinks = useMemo(() => linkMap(settlementLinks), [settlementLinks])
+  const linkOf = (t: TransactionRow) => (t.type === 'transfer' ? settleLinks.get(t.id) : undefined)
+  const typeLabel = (t: TransactionRow) => (linkOf(t) ? 'Settlement' : isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
   const typeSign = (t: TransactionRow) => (t.type === 'transfer' ? '↔' : t.type === 'income' ? '+' : '−')
   const typeTone = (t: TransactionRow) => (t.type === 'transfer' ? 'info' : t.type === 'income' ? 'good' : 'neutral')
   const typeIcon = (t: TransactionRow) => (t.type === 'transfer' ? '⇄' : t.type === 'income' ? '↓' : '↑')
@@ -470,13 +476,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
   const marker = (t: TransactionRow) => wishlistMarker(t, wishlistNames)
   const fundMark = (t: TransactionRow) => fundMarker(t, fundNames)
-  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (marker(t) ?? (isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
+  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (marker(t) ?? (linkOf(t) ? `Settlement · ${route(t)}` : isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   // The swatch always sits beside the category's name: in the title when the title is the category, else in the meta line.
   const catOf = (t: TransactionRow) => (t.type !== 'transfer' && t.category_id ? categories.find((c) => c.id === t.category_id) : undefined)
   const catSwatch = (t: TransactionRow) => { const c = catOf(t); return c ? <Swatch color={colorOf(c, categories)} /> : null }
   const rowMeta = (t: TransactionRow): ReactNode =>
     t.type === 'transfer'
-      ? t.note?.trim() || marker(t) ? route(t) : null
+      ? linkOf(t) ? <>{route(t)} · {settlementPaidText(linkOf(t)!, (id) => participantLabel(id, userId, labels))}</> : t.note?.trim() || marker(t) ? route(t) : null
       : <>{accountName(t.account_id)}{t.category_id && t.note?.trim() ? <> · <span className="with-swatch">{catSwatch(t)}{categoryName(t.category_id)}</span></> : null} · {t.type === 'income' ? 'Received by' : 'Paid by'}: {paidBy(t)}</>
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
   const days: { date: string; rows: LocalTransaction[] }[] = []
@@ -552,7 +558,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     </>
                   )
                 })()}
-                {!archived && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
+                {linkOf(t) && <small className="note">{SETTLEMENT_LOCKED_NOTE}</small>}
+                {!archived && !linkOf(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
                     {confirmDelete === t.id ? (
