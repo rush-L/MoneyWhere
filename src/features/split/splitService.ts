@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SplitExpense, SplitShare, SplitMethod } from '../../domain/finance'
 import { SETTLEMENT_TRANSFER_MESSAGE } from '../offline/sync/errors'
 import { SETTLEMENT_COLUMNS, type Settlement, type SplitBaseline } from './split'
-import { ARCHIVED_TRANSFER_MESSAGE, type SettlementLink } from './settlementTransfer'
+import { ARCHIVED_TRANSFER_MESSAGE, type LinkableTransfer, type SettlementLink } from './settlementTransfer'
 
 /** Message is always safe to show to the user. */
 export class SplitError extends Error {}
@@ -83,22 +83,51 @@ export function createSplitService(client: SupabaseClient) {
       if (!error) return
       if (error.code === 'MW002') fail(ARCHIVED_TRANSFER_MESSAGE, error)
       if (error.code === 'MW024') fail(SETTLEMENT_TRANSFER_MESSAGE, error)
-      if (error.code === '22023' && /accounts/i.test(error.message ?? '')) fail('Choose two different accounts of this wallet.', error)
+      if (error.code === '22023' && /accounts/i.test(error.message ?? '')) fail('Choose two different accounts of one wallet you belong to.', error)
       fail(error.code === '42501' ? 'You can only record a settlement you pay or receive, unless you are the wallet owner.' : error.code === '22023' ? 'Check the settlement: two different people of this wallet, an amount above zero, and a note of up to 200 characters.' : 'Could not record the settlement. Please try again.', error)
     },
-    /** Each settlement's transfer (spec 9.6): which accounts it moved between. Ids only in, accounts out; a failure returns what it has so far as unknown (never throws). */
-    async transferRoutes(transferIds: readonly string[]): Promise<Record<string, { from: string; to: string }>> {
-      const out: Record<string, { from: string; to: string }> = {}
+    /**
+     * Link a transfer already recorded (spec 9.6, this wallet or another of the user's): the settlement takes the transfer's date. Same id and retry
+     * rules as `recordWithTransfer`. Online only, never queued.
+     */
+    async link(walletId: string, v: { id: string; payer: string; receiver: string; amount_minor: number; note: string | null; transfer_id: string }): Promise<void> {
+      const { error } = await client.rpc('link_settlement_transfer', { p_settlement_id: v.id, p_wallet_id: walletId, p_payer: v.payer, p_receiver: v.receiver, p_amount_minor: v.amount_minor, p_note: v.note, p_transfer_id: v.transfer_id })
+      if (!error) return
+      if (error.code === 'MW002') fail(ARCHIVED_TRANSFER_MESSAGE, error)
+      if (error.code === '42501' && /link/i.test(error.message ?? '')) fail('You can only link a transfer you recorded, unless you own its wallet.', error)
+      if (error.code === '22023' && /already belongs/i.test(error.message ?? '')) fail('This transfer already belongs to a settlement.', error)
+      if (error.code === '22023' && /transfer/i.test(error.message ?? '')) fail('This transfer cannot be linked. Choose a transfer of exactly the settlement amount that belongs to nothing else.', error)
+      fail(error.code === '42501' ? 'You can only record a settlement you pay or receive, unless you are the wallet owner.' : error.code === '22023' ? 'Check the settlement: two different people of this wallet, an amount above zero, and a note of up to 200 characters.' : 'Could not record the settlement. Please try again.', error)
+    },
+    /** Transfers of `walletId` with exactly this amount, newest first (the dialog filters them further, spec 9.6). Throws a SplitError on failure. */
+    async linkable(walletId: string, amount: number): Promise<{ rows: LinkableTransfer[]; linked: Set<string> }> {
+      const [tx, links] = await Promise.all([
+        client.from('transactions').select('id, account_id, destination_account_id, amount_minor, date, note, created_by, recurring_rule_id, installment_plan_id, wishlist_item_id, reserved_fund_id')
+          .eq('wallet_id', walletId).eq('type', 'transfer').eq('amount_minor', amount).order('date', { ascending: false }).order('id', { ascending: false }).limit(200).returns<LinkableTransfer[]>(),
+        this.transferLinks(walletId),
+      ])
+      if (tx.error || !tx.data) fail('Could not load the transfers. Please try again.', tx.error)
+      return { rows: tx.data, linked: new Set(links.map((l) => l.transfer_transaction_id)) }
+    },
+    /**
+     * Each settlement's transfer (spec 9.6): which accounts it moved between, in which wallet, and who recorded it. RLS returns only transfers of
+     * wallets the user belongs to. Ids only in; a failure returns nothing (unknown, never throws).
+     */
+    async transferRoutes(transferIds: readonly string[]): Promise<Record<string, { from: string; to: string; wallet_id?: string; created_by?: string | null }>> {
+      const out: Record<string, { from: string; to: string; wallet_id?: string; created_by?: string | null }> = {}
       for (let i = 0; i < transferIds.length; i += 100) {
-        const { data, error } = await client.from('transactions').select('id, account_id, destination_account_id').in('id', transferIds.slice(i, i + 100)).returns<{ id: string; account_id: string; destination_account_id: string | null }[]>()
+        const { data, error } = await client.from('transactions').select('id, wallet_id, account_id, destination_account_id, created_by').in('id', transferIds.slice(i, i + 100)).returns<{ id: string; wallet_id: string; account_id: string; destination_account_id: string | null; created_by: string | null }[]>()
         if (error || !data) return {}
-        for (const r of data) if (r.destination_account_id) out[r.id] = { from: r.account_id, to: r.destination_account_id }
+        for (const r of data) if (r.destination_account_id) out[r.id] = { from: r.account_id, to: r.destination_account_id, wallet_id: r.wallet_id, created_by: r.created_by }
       }
       return out
     },
-    /** Which transfers belong to a settlement (the transaction list labels and locks them). Only the ids and the two parties. */
+    /**
+     * Which transfers of this wallet belong to a settlement, of this or another wallet (the transaction list labels and locks them). Only the ids,
+     * the two parties (null when the settlement is in a wallet the user does not belong to) and whether it is another wallet.
+     */
     transferLinks(walletId: string): Promise<SettlementLink[]> {
-      return pageAll<SettlementLink>((a, b) => client.from('split_settlements').select('transfer_transaction_id, payer_user_id, receiver_user_id').eq('wallet_id', walletId).not('transfer_transaction_id', 'is', null).order('transfer_transaction_id').range(a, b).returns<SettlementLink[]>())
+      return pageAll<SettlementLink>((a, b) => client.rpc('settlement_transfer_links', { p_wallet_id: walletId }).range(a, b) as unknown as PromiseLike<{ data: SettlementLink[] | null; error: unknown }>)
     },
     /** The recorder or the wallet owner (the database decides). RLS hides other rows, so "no row deleted" is reported as not allowed. */
     async remove(id: string): Promise<void> {

@@ -85,7 +85,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
   if (!wallet) return <><PageHeader title="Dashboard" /><State kind="empty">No wallets yet.<br />Create a wallet to get started.</State></>
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
   if (eventOpen) return <EventPage wallet={wallet} userId={userId} eventId={eventOpen} onBack={() => setEventOpen(null)} backLabel="Dashboard" />
-  if (balancesOpen) return <BalancesView wallet={wallet} userId={userId} initial={balancesOpen.initial} confirmed={balancesOpen.confirmed} onBack={() => setBalancesOpen(null)} />
+  if (balancesOpen) return <BalancesView wallet={wallet} userId={userId} initial={balancesOpen.initial} confirmed={balancesOpen.confirmed} onBack={() => setBalancesOpen(null)} wallets={wallets} />
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
   if (reservedOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setReservedOpen(false)} initialView="reserved" onSpend={(p) => onQuickAdd(wallet, p)} />
 
