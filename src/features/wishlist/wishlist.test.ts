@@ -4,7 +4,7 @@ import type { Account } from '../accounts/account'
 import type { OutboxItem, OutboxStatus } from '../offline/outbox/outbox'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
 import {
-  blankItem, boughtIds, canManageItem, capabilities, coversLeft, FORMER_ITEM, fundingChoices, hasLinked, isWishlistPrefill, itemFigures, itemStatus, linkedTransferError, linkedView, parseItem,
+  ASK_LATER_DAYS, askLaterDate, wishlistCard, blankItem, boughtIds, canManageItem, capabilities, coversLeft, FORMER_ITEM, fundingChoices, hasLinked, isWishlistPrefill, itemFigures, itemStatus, linkedTransferError, linkedView, parseItem,
   prefillNote, prefillTitle, sectionItems, wishlistKey, wishlistMarker, wishlistPrefill, withWishlistLink, workTime, workTimeText, type IncomeDeclaration, type ItemInput, type WishlistItem,
 } from './wishlist'
 
@@ -282,4 +282,62 @@ describe('sections', () => {
 
 describe('snapshot key', () => {
   it('is per user, so sign-out removes it with the other snapshots', () => expect(wishlistKey('u1')).toBe('u1:wishlist'))
+})
+
+describe('Ask me later dates', () => {
+  it('offers Tomorrow, 7 and 30 days', () => expect([...ASK_LATER_DAYS]).toEqual([1, 7, 30]))
+  it('adds the days to the local date, across month and year ends', () => {
+    expect(askLaterDate('2026-12-07', 1)).toBe('2026-12-08')
+    expect(askLaterDate('2026-12-07', 7)).toBe('2026-12-14')
+    expect(askLaterDate('2026-12-07', 30)).toBe('2027-01-06')
+    expect(askLaterDate('2026-12-31', 1)).toBe('2027-01-01')
+    expect(askLaterDate('2026-01-30', 30)).toBe('2026-03-01')
+    expect(askLaterDate('2028-02-28', 1)).toBe('2028-02-29')
+  })
+})
+
+describe('Dashboard Wishlist card data', () => {
+  const TODAY = '2026-12-07'
+  const card = (items: WishlistItem[], linked: TransactionRow[] = [], outbox: OutboxItem[] = []) => wishlistCard({ items, linked }, outbox, 'w1', TODAY)
+  it('is null when the wallet has no open item: private, other wallet, bought and cancelled are left out', () => {
+    expect(card([])).toBeNull()
+    const items = [
+      item({ id: 'a', wallet_id: null }),
+      item({ id: 'b', wallet_id: 'w2' }),
+      item({ id: 'c', decision: 'cancelled' }),
+      item({ id: 'd' }),
+    ]
+    const purchase = row({ id: 'p', type: 'expense', account_id: FUND, destination_account_id: null, wishlist_item_id: 'd' })
+    expect(card(items, [purchase])).toBeNull()
+  })
+  it('counts only the open items of the selected wallet and sums what is left', () => {
+    const c = card([item({ id: 'a', target_minor: 100000 }), item({ id: 'b', name: 'Phone', target_minor: 50000 }), item({ id: 'x', wallet_id: 'w2' })], [row({ id: 't', amount_minor: 30000, wishlist_item_id: 'a' })])
+    expect(c).toMatchObject({ count: 2, totalLeft: 70000 + 50000, more: 0 })
+    expect(c?.shown).toHaveLength(2)
+  })
+  it('orders Still want it? first, then target date (none last), then name', () => {
+    const items = [
+      item({ id: 'p1', name: 'Zed', target_date: '2027-01-01' }),
+      item({ id: 'p2', name: 'Bag' }),
+      item({ id: 'p3', name: 'Ant' }),
+      item({ id: 'w', name: 'Wait', decision: 'waiting', wait_until: '2026-12-20', target_date: '2026-12-30' }),
+      item({ id: 's', name: 'Still', decision: 'waiting', wait_until: '2026-12-01', target_date: '2028-01-01' }),
+    ]
+    expect(card(items)?.shown.map((r) => r.item.id)).toEqual(['s', 'w', 'p1'])
+    expect(card(items)).toMatchObject({ count: 5, more: 2 })
+    expect(card(items.slice(0, 3))?.shown.map((r) => r.item.id)).toEqual(['p1', 'p3', 'p2'])
+  })
+  it('shows at most three items and counts the rest as more', () => {
+    const items = ['a', 'b', 'c', 'd', 'e'].map((id) => item({ id, name: id }))
+    expect(card(items)).toMatchObject({ count: 5, more: 2 })
+    expect(card(items)?.shown).toHaveLength(3)
+  })
+  it('a pending funding transfer raises Funded and lowers Left; a pending purchase removes the item', () => {
+    const before = card([item()])
+    const funded = card([item()], [], [queued('q1', { amount_minor: 25000 })])
+    expect(before?.shown[0]?.figures).toMatchObject({ funded: 0, left: 100000 })
+    expect(funded?.shown[0]?.figures).toMatchObject({ funded: 25000, left: 75000 })
+    expect(funded?.totalLeft).toBe(75000)
+    expect(card([item()], [], [queued('q2', { type: 'expense', account_id: FUND, destination_account_id: null })])).toBeNull()
+  })
 })

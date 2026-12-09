@@ -80,6 +80,12 @@ export function createWishlistService(client: SupabaseClient) {
       if (error) fail('Could not save your choice. Please try again.', error)
       if (data.length === 0) fail(DENIED, 'no rows updated')
     },
+    /** "Ask me later" (spec 9.4): Waiting until `waitUntil`, then it asks Still want it? again. Any member may. */
+    async askLater(id: string, waitUntil: string): Promise<void> {
+      const { data, error } = await client.from('wishlist_items').update({ decision: 'waiting', wait_until: waitUntil }).eq('id', id).select('id')
+      if (error) fail('Could not save your choice. Please try again.', error)
+      if (data.length === 0) fail(DENIED, 'no rows updated')
+    },
     /** Back to its creator as a private item. Creator or wallet owner only (the database decides). */
     async unassign(id: string): Promise<void> {
       const { error } = await client.rpc('unassign_wishlist_item', { p_item_id: id })

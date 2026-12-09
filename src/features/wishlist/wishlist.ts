@@ -407,3 +407,55 @@ export function sectionItems<T extends { item: Pick<WishlistItem, 'name' | 'targ
   const pick = (...s: ItemStatus[]) => rows.filter((r) => s.includes(r.status)).sort(cmp)
   return { stillWant: pick('still_want'), waiting: pick('waiting'), planned: pick('planned'), closed: pick('bought', 'cancelled') }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Ask me later (spec 9.4)
+// ---------------------------------------------------------------------------------------------------------
+export const ASK_LATER_DAYS = [1, 7, 30] as const
+export type AskLaterDays = (typeof ASK_LATER_DAYS)[number]
+export const ASK_LATER_LABEL: Record<AskLaterDays, string> = { 1: 'Tomorrow', 7: 'In 7 days', 30: 'In 30 days' }
+
+/** The date "Still want it?" asks again: `days` after the device's local `today`. */
+export const askLaterDate = (today: string, days: AskLaterDays): string => addDays(today, days)
+
+// ---------------------------------------------------------------------------------------------------------
+// Dashboard card (spec 13)
+// ---------------------------------------------------------------------------------------------------------
+export const CARD_MAX_ITEMS = 3
+
+export interface CardRow {
+  item: WishlistItem
+  status: ItemStatus
+  figures: ItemFigures
+}
+
+export interface WishlistCardData {
+  count: number
+  totalLeft: Minor
+  shown: CardRow[]
+  more: number
+}
+
+/**
+ * The selected wallet's open items (Still want it?, Waiting, Planned) for the Dashboard card: Still want it? first, then target
+ * date (none last), then name. Pending outbox items count like on the Wishlist tab. null when there are none.
+ */
+export function wishlistCard(snapshot: Pick<WishlistSnapshot, 'items' | 'linked'>, outbox: readonly OutboxItem[], walletId: string, today: string): WishlistCardData | null {
+  const view = linkedView(snapshot.linked, outbox)
+  const bought = boughtIds(view)
+  const open = snapshot.items
+    .filter((item) => item.wallet_id === walletId)
+    .map((item): CardRow => ({ item, status: itemStatus(item, bought.has(item.id), today), figures: itemFigures(item, view.counted) }))
+    .filter((r) => r.status === 'still_want' || r.status === 'waiting' || r.status === 'planned')
+  if (open.length === 0) return null
+  const date = (r: CardRow) => r.item.target_date ?? '9999-99-99'
+  open.sort((a, b) => {
+    if ((a.status === 'still_want') !== (b.status === 'still_want')) return a.status === 'still_want' ? -1 : 1
+    const da = date(a)
+    const db = date(b)
+    return da === db ? a.item.name.localeCompare(b.item.name) : da < db ? -1 : 1
+  })
+  let totalLeft = 0
+  for (const r of open) totalLeft = assertMinor(totalLeft + r.figures.left)
+  return { count: open.length, totalLeft, shown: open.slice(0, CARD_MAX_ITEMS), more: Math.max(0, open.length - CARD_MAX_ITEMS) }
+}
