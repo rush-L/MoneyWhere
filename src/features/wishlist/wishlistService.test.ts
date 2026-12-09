@@ -47,3 +47,17 @@ describe('wishlist service', () => {
     await expect(svc.unassign('i1')).resolves.toBeUndefined()
   })
 })
+
+describe('wishlist service: Ask me later', () => {
+  it('sends Waiting with the date', async () => {
+    const sent: Record<string, unknown>[] = []
+    await createWishlistService(client({ data: [{ id: 'i1' }] }, sent as unknown[])).askLater('i1', '2026-12-14')
+    expect(sent[0]).toEqual({ decision: 'waiting', wait_until: '2026-12-14' })
+  })
+  it('maps no updated row to the permission message and an error to a safe one', async () => {
+    const spy = quiet()
+    await expect(createWishlistService(client({ data: [] })).askLater('i1', '2026-12-14')).rejects.toThrow(/creator|owner|added/)
+    await expect(createWishlistService(client({ error: { code: 'XX' } })).askLater('i1', '2026-12-14')).rejects.toThrow('Could not save your choice. Please try again.')
+    spy.mockRestore()
+  })
+})

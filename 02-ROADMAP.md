@@ -142,7 +142,7 @@ Buy
 
 The feature should discourage impulsive purchases and unnecessary debt.
 
-Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Possible follow-ups, not requirements: reminders (with Notifications), a Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), actions on the Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 

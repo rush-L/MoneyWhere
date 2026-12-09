@@ -594,6 +594,7 @@ The status is computed from the stored decision and the linked purchase:
 
 - Adding an item offers a waiting period: *No wait* (decision planned), *1 day*, *7 days*, *30 days* or a custom date (decision waiting). "Today" is the device's local date.
 - *Still want it?* offers **Keep** (decision becomes planned) or **Drop** (decision becomes cancelled). A cancelled item can be reopened as planned.
+- *Still want it?* also offers **Ask me later**, a reminder to decide again: *Tomorrow*, *In 7 days* or *In 30 days*. It sets the wait-until date to today plus that many days and keeps the decision waiting, so the item is Waiting again and asks *Still want it?* on that date. Any member who may Keep or Drop the item may do it (in an archived wallet too, like other item edits). It needs a connection and changes no transaction, Funded or target. Its *Still want it?* notification (section 16) leaves the centre and comes back unread on the new date. Reminders outside the app (Web Push, email) stay deferred (section 25).
 - Funding is allowed while an item is waiting or planned. A cancelled or bought item can only be withdrawn from. This is a UI rule: the server accepts a queued funding transfer either way, so an offline replay never fails because the item was dropped meanwhile.
 
 **Funding with real transfers**
@@ -635,7 +636,9 @@ For an item with a wallet that is not yet funded, the item shows *"Your wallet's
 - **Wishlist tab:** sections for *Still want it?*, *Waiting*, *Planned* (sorted by target date, then name) and a collapsed *Bought & cancelled*. Each item shows name, status, target, funded and left with a progress bar, work time, target date, wallet (or *Private*) and creator.
 - The item view lists its linked transfers and purchase.
 - In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
-- The Dashboard does not show wishlist items in this slice. *Still want it?*, a near target date and *fully funded* appear in the notification centre (section 16).
+- **Dashboard card** (section 13): a *Wishlist* card for the selected wallet's open items (Still want it?, Waiting and Planned). Private items and other wallets' items are not on it. It shows the number of open items and the total Left to fund, then at most 3 items: *Still want it?* first, then the others by target date (none last), then name. Each shows name, status (or *Funded*), a progress bar, *Funded ₱X of ₱Y* and the target date. *+N more* names how many are not shown, and **View wishlist** opens the Wishlist tab. The card has no other actions and is hidden when the wallet has no open item.
+- The card uses the same status, Funded and Left as the Wishlist tab (pending outbox items included) and the same per-user wishlist snapshot, so it works offline. If the wishlist cannot be loaded and no snapshot exists, the card is left out silently; the rest of the Dashboard does not depend on it.
+- *Still want it?*, a near target date and *fully funded* also appear in the notification centre (section 16).
 
 ## 9.5 Installments and loan schedules
 
@@ -1287,7 +1290,7 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 - **Reserved** and **Available to spend** (Total Balance − Reserved), shown only when the wallet has at least one reserved fund, and *₱X reserved* on each asset account that holds a fund (section 12.3).
 
-Wishlist items have their own tab (section 9.4) and are not on the Dashboard.
+- **Wishlist** card with the selected wallet's open wishlist items and a link to the Wishlist tab (section 9.4), shown only when the wallet has an open item. Wishlist actions stay on the Wishlist tab.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -1452,7 +1455,8 @@ Transactions must not be silently lost.
 **Wishlist (section 9.4):**
 
 - *Add funds*, *Withdraw* and *Mark bought* work offline. They queue normal transaction CREATEs with a new client UUID and the `wishlist_item_id` link. Funded, Left, the Bought status and the Total Balance hint include pending outbox items at once.
-- Creating, editing and deleting items, Keep and Drop, and the Profile income declaration need a connection. They are never queued.
+- Creating, editing and deleting items, Keep, Drop and *Ask me later*, and the Profile income declaration need a connection. They are never queued.
+- The Dashboard's *Wishlist* card reads the same snapshot, so it shows offline and counts pending outbox items like the tab.
 - The Wishlist tab works from a per-user snapshot of the items the user can see, saved when it last loaded, plus server and outbox transactions. It is removed on sign-out like every other snapshot. The income declaration is kept in that user's snapshot so work time shows offline.
 - A replay that hits the one-purchase key becomes **BLOCKED** with *"This item was already bought."* It is never retried, dropped or turned into a different transaction. Outbox items in every status count as the purchase on this device, so the item is not bought twice here. Dismissing the blocked item lets the device show the server's state again.
 - A replay for an item that was deleted in the meantime is recorded without the link. A replay for a wallet that was archived meanwhile is BLOCKED, as for any transaction.
@@ -1831,6 +1835,8 @@ Test:
 ### Wishlist
 
 - Status: waiting, still want it (wait-until today and earlier), planned, bought (server or outbox purchase), cancelled; Keep, Drop and reopen
+- Ask me later: tomorrow, 7 and 30 days set wait-until from today and keep the decision waiting; the item is Waiting until that date and Still want it? on it; offered only for Still want it?; disabled offline; by a member who did not create the item; the notification leaves and returns unread
+- Dashboard card: only the selected wallet's open items (private, other wallets', bought and cancelled left out); hidden with none; count and total Left; Still want it? first, then target date (none last), then name; at most 3 and *+N more*; Funded and Left equal the Wishlist tab, including a pending funding transfer and a pending purchase (the item leaves the card); offline from the snapshot; no snapshot and a failed load leave the card out without an error
 - Funded = linked transfers in − linked transfers out of the funding account; never below zero; Left and progress at 0%, partial, exactly 100% and over; editing or deleting a linked transfer changes Funded
 - Funding transfers leave Total Balance, Net Worth, income and spending unchanged; the purchase counts as spending
 - One purchase per item: a second (another member, device or replay) is rejected and becomes BLOCKED, never a second expense; deleting the purchase reopens the item; replay of the same UUID stays idempotent
@@ -2006,7 +2012,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
-| Wishlist follow-ups: reminders, dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase is built (section 9.4) |
+| Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, adjustments from the transaction form, multi-event reports | Events with a budget, summary, cover, adjustments, repeat with *Create next*, comparison and notifications are in section 12.2 |
 | Offline writes for non-transaction data | Offline writes are transactions only |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
