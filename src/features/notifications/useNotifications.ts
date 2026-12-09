@@ -3,7 +3,9 @@ import { supabase } from '../../lib/supabase'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { loadBaseline } from './notificationData'
 import { activityOnOpen, createNotificationService, loadReadState, saveReadState } from './notificationService'
-import { buildNotifications, settleRead, unreadNotices, type ActivityState, type Baseline, type ReadState } from './notifications'
+import { deliverAlert } from './deviceAlertService'
+import { newForAlert, settleAlerts } from './deviceAlerts'
+import { buildNotifications, settleRead, unreadNotices, type ActivityState, type Baseline, type Notice, type ReadState } from './notifications'
 
 /** Visibility returns inside this window do not reload (the data was just loaded); opening the centre and syncs always do. */
 const MIN_RELOAD_MS = 10_000
@@ -49,11 +51,21 @@ export function useNotifications(userId: string) {
 
   // Prune cleared keys, start last seen on a first look and, while the centre is open, mark what is shown as read. Runs
   // from loads and open / close (never from an effect), so the read record only changes when something was computed.
+  // Device alerts (spec 16): every newly listed key is considered once on this device and recorded as alerted whatever
+  // happens next; deliverAlert shows one only while the app is hidden, alerts are on and the group is not muted.
+  const alert = useCallback((fresh: readonly Notice[]) => {
+    if (fresh.length === 0) return
+    const scope = scopeRef.current
+    deliverAlert(cache, userId, fresh, () => scope.live).catch((e) => console.error('[notifications] could not show a device alert', e))
+  }, [cache, userId])
+
   const settle = useCallback((b: Baseline, isOpen: boolean) => {
     const c = buildNotifications(b, itemsRef.current)
     const now = new Date().toISOString()
-    setRead((prev) => (prev ? settleRead(prev, c, isOpen, now) : prev))
-  }, [])
+    const cur = readRef.current
+    setRead((prev) => (prev ? settleAlerts(settleRead(prev, c, isOpen, now), c.notices) : prev))
+    if (cur && !isOpen) alert(newForAlert(cur, c.notices))
+  }, [alert])
 
   useEffect(() => {
     let live = true
@@ -61,12 +73,15 @@ export function useNotifications(userId: string) {
       if (!live) return
       persisted.current = s
       const b = baselineRef.current // a load that finished before the record was read is settled now
-      setRead(b ? settleRead(s, buildNotifications(b, itemsRef.current), openRef.current, new Date().toISOString()) : s)
+      if (!b) return setRead(s)
+      const c = buildNotifications(b, itemsRef.current)
+      setRead(settleAlerts(settleRead(s, c, openRef.current, new Date().toISOString()), c.notices))
+      if (!openRef.current) alert(newForAlert(s, c.notices))
     })
     return () => {
       live = false
     }
-  }, [cache, userId])
+  }, [cache, userId, alert])
 
   const refresh = useCallback(async (): Promise<Baseline | null> => {
     if (!supabase) return null

@@ -400,6 +400,8 @@ export interface ReadState {
   readKeys: string[]
   /** ISO time this device last looked at co-member activity; null = never (the first compute starts it at now). */
   lastSeen: string | null
+  /** Keys already alerted (or deliberately not alerted) on this device as a device alert (spec 16, Device alerts). Absent in records saved before them. */
+  alertedKeys?: string[]
 }
 export const EMPTY_READ: ReadState = { readKeys: [], lastSeen: null }
 
@@ -425,8 +427,11 @@ export const bellLabel = (unread: number): string => (unread > 0 ? `Notification
 export function reconcileRead(read: ReadState, notices: readonly Notice[], retain: Retain): ReadState {
   const listed = new Set(notices.map((n) => n.key))
   const keep = new Set(retain.scopes)
-  const next = read.readKeys.filter((k) => retain.all || listed.has(k) || keep.has(scopeOf(k)))
-  return next.length === read.readKeys.length ? read : { ...read, readKeys: next }
+  const kept = (k: string) => retain.all || listed.has(k) || keep.has(scopeOf(k))
+  const next = read.readKeys.filter(kept)
+  const alerted = read.alertedKeys?.filter(kept)
+  if (next.length === read.readKeys.length && alerted?.length === read.alertedKeys?.length) return read
+  return alerted ? { ...read, readKeys: next, alertedKeys: alerted } : { ...read, readKeys: next }
 }
 
 /** Opening the centre marks every notification shown as read. Returns the same object when nothing changes. */
@@ -449,9 +454,10 @@ export function settleRead(read: ReadState, c: Computed, open: boolean, now: str
 /** Accepts only what this module wrote; anything else is a fresh state. */
 export function parseReadState(v: unknown): ReadState {
   if (!v || typeof v !== 'object') return EMPTY_READ
-  const o = v as { readKeys?: unknown; lastSeen?: unknown }
-  const readKeys = Array.isArray(o.readKeys) ? o.readKeys.filter((k): k is string => typeof k === 'string') : []
-  return { readKeys, lastSeen: typeof o.lastSeen === 'string' ? o.lastSeen : null }
+  const o = v as { readKeys?: unknown; lastSeen?: unknown; alertedKeys?: unknown }
+  const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((k): k is string => typeof k === 'string') : [])
+  const base: ReadState = { readKeys: strings(o.readKeys), lastSeen: typeof o.lastSeen === 'string' ? o.lastSeen : null }
+  return Array.isArray(o.alertedKeys) ? { ...base, alertedKeys: strings(o.alertedKeys) } : base
 }
 
 // ---------------------------------------------------------------------------------------------------------
