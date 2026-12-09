@@ -40,7 +40,7 @@ async function join(owner: U, w: string, u: U) {
   if (r.error) throw r.error
 }
 const account = async (u: U, w: string) => {
-  const { data, error } = await u.c.from('accounts').insert({ wallet_id: w, name: 'Cash', type: 'cash' }).select('id').single()
+  const { data, error } = await u.c.from('accounts').insert({ id: crypto.randomUUID(), wallet_id: w, name: 'Cash', type: 'cash' }).select('id').single()
   if (error) throw error
   return (data as { id: string }).id
 }
