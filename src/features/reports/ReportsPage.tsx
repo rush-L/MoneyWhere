@@ -22,6 +22,7 @@ import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
 import { csvFilename } from './csv'
+import { ForecastSection } from './ForecastSection'
 import { IncomePlansReport } from './IncomePlansSection'
 import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
@@ -40,6 +41,7 @@ const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in it
 const LOAD_FAILED = "We couldn't load your wallets. Please try again."
 const NOT_OFFLINE = "Your wallets aren't saved on this device yet. Connect to the internet to load them."
 const MY_SHARE_RULE = 'a split expense or income counts by your stored share (nothing if you are not in it); an unsplit one counts fully when you paid or received it. Settlements are not included.'
+const MY_PART_RULE = "My part is your share of the spending against each budget: a split expense by your stored share, an unsplit one fully when you paid it. Budgets, limits and Remaining stay the whole wallet's. Settlements are not included."
 
 const readSaved = (userId: string): string[] | null => {
   try {
@@ -209,8 +211,9 @@ export function ReportsPage({ userId }: { userId: string }) {
           return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members, projectReportSplits(l.data, items, w.id), userId, l.data.settlements)] : []
         }),
         userId,
+        now,
       ),
-    [selected, loaded, items, months, userId],
+    [selected, loaded, items, months, userId, now],
   )
 
   if (walletsError) return <State kind="error" action={<Button onClick={loadWallets}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
@@ -363,7 +366,8 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
   const flowMonths = share ? r.mine.months : r.months // My share swaps the figures of Income vs spending and the two category reports; the toggle is one setting with Net Worth's
   const flowRows = useMemo(() => flowMonths.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [flowMonths])
   const shareToggle = (label: string) => <Segmented label={label} value={share ? 'share' : 'whole'} options={[['whole', 'Whole wallets'], ['share', 'My share']] as const} onChange={(v) => onShare(v === 'share')} />
-  const budgetRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent })), [r.months])
+  const budgetRows = useMemo(() => r.months.map((m, i) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent, ...(share ? { myPart: r.mine.budgeted[i] ?? 0 } : {}) })), [r.months, r.mine.budgeted, share])
+  const budgetBars = [{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }, ...(share ? [{ dataKey: 'myPart', label: 'My part', color: COLOR.netWorth }] : [])]
   const detailBudgets = r.budgets[detailIndex] ?? []
   const row = (m: string) => (m === detail ? 'is-detail' : undefined)
 
@@ -399,24 +403,27 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
       )}
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
+      <ForecastSection r={r} ui={{ Table, CsvButton }} />
       <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
       {reserved}
 
       <div className="card">
         <Section title="Budget performance" actions={<CsvButton file={files.budgetPerformance} months={months} />}>
+          {r.hasBudgets && shareToggle('Budget performance view')}
           {r.hasBudgets ? (
             <>
-              <Chart rows={budgetRows} bars={[{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
-              <Table label="Budget performance by month" head={['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded']}>
-                {r.months.map((m) => (
+              <Chart rows={budgetRows} bars={budgetBars} selectedMonth={detail} onSelectMonth={onDetail} />
+              <Table label="Budget performance by month" head={share ? ['Month', 'Budgeted', 'Budgeted spent', 'My part', 'Remaining', 'Exceeded'] : ['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded']}>
+                {r.months.map((m, i) => (
                   <tr key={m.month} className={row(m.month)}>
                     <th scope="row">{monthLabel(m.month)}</th>
                     {m.budgetCount === 0 ? (
-                      <td colSpan={4} className="muted">No budgets</td>
+                      <td colSpan={share ? 5 : 4} className="muted">No budgets</td>
                     ) : (
                       <>
                         <td><Money minor={m.totalBudgeted} /></td>
                         <td><Money minor={m.budgetedSpent} /></td>
+                        {share && <td><Money minor={r.mine.budgeted[i] ?? 0} /></td>}
                         <td className={m.totalRemaining < 0 ? 'neg' : undefined}><Money minor={m.totalRemaining} /></td>
                         <td>{exceededLabel(m)}</td>
                       </>
@@ -431,11 +438,15 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
                 <ul className="attention">
                   {detailBudgets.map((b) => (
                     <li key={`${b.walletId}:${b.categoryId}`}>
-                      <BudgetProgress name={r.multiWallet ? `${b.name} · ${b.walletName}` : b.name} line={b.line} />
+                      <BudgetProgress name={r.multiWallet ? `${b.name} · ${b.walletName}` : b.name} line={b.line}>
+                        {share && <span className="bp-remaining">My part {b.mine === null ? '—' : <Money minor={b.mine} />}</span>}
+                      </BudgetProgress>
                     </li>
                   ))}
                 </ul>
               )}
+              {share && <p className="muted report-hint">My share: {MY_PART_RULE}</p>}
+              {share && r.mine.omitted.length > 0 && <p role="status" className="note">My part leaves out {r.mine.omitted.join(', ')}: its saved data has no payers or no usable splits, so its spending isn&apos;t counted as yours. Connect to the internet to refresh it.</p>}
             </>
           ) : (
             <State kind="empty">No budgets were set in this period.</State>
