@@ -357,7 +357,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 **Due day.**
 
 - The next due date is the due day in the current month if that date is today or later. Otherwise it is the due day in the next month. Day 29-31 falls on the month's last day, as for recurring rules (section 9.3). "Today" is the device's local date.
-- The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. The app does not track statements, so it never claims a payment is late or paid.
+- The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. This label never claims a payment is late or paid; a card with card terms also shows its statement status (section 7.2).
 
 **Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days, and so does the notification centre (section 16). Reminders by push or email stay deferred.
 
@@ -365,7 +365,83 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Installments and loan schedules** are in section 9.5.
 
-**Not in this slice:** interest, minimum payments and statement cycles (all in `02-ROADMAP.md`).
+**Statements, minimum payment and interest** for credit cards are in section 7.2. Interest and amortization on loans are not in this slice (section 25).
+
+## 7.2 Card statements, minimum payment and interest
+
+A Credit Card can have **card terms**. With them the app computes each monthly **statement**, its **minimum payment**, whether it was **paid in full**, and the **interest charge** that follows a statement not paid in full. Like a recurring occurrence (section 9.3), an interest charge is **never recorded by itself**: it falls due and a person confirms it, which records a normal expense on the card, or marks it *Not charged*. Everything here is an estimate from the transactions in the app; the card's real statement may differ, so every amount can be changed before saving.
+
+**Card terms** (owner-managed, like the account's other fields; section 6.1)
+
+```text
+Statement day      1 to 31; the day the statement closes. 29-31 fall on the month's last day (section 9.3)
+Track from         a date; the first statement date counted. Default: the latest statement date on or before today
+Interest rate      optional; per month, 0.01% to 10.00%, up to two decimals (stored as basis points, 1 to 1000)
+Minimum payment    optional; a percentage, 0.01% to 100.00%, up to two decimals (basis points, 1 to 10000),
+                   and/or a minimum amount, 0 or more, integer minor units
+```
+
+- Card terms need the account's **due day** (section 7.1), which becomes the statement's due date. They are allowed on a Credit Card only; a Loan never has them. The due day cannot be removed while the card has terms. Turning them off removes them. A type change away from Credit Card (only possible before the account has transactions) removes them. The database enforces all of this.
+- They can be changed at any time, also after the account has transactions. A change applies to every statement whose interest charge is not yet handled; recorded interest charges are never changed. Changing the statement day resets *Track from* in the form to the latest statement date on or before today for the new day (the owner can change it).
+- They need a connection, like every account change.
+
+**Statement**
+
+- The **statement dates** are the statement day in every month (day 29-31 rule of section 9.3), from *Track from* (inclusive) to today (inclusive). *Track from* itself is moved to the first statement date on or after it.
+- The **period** of a statement is the day after the previous statement date through the statement date, both inclusive.
+- The **due date** is the first date after the statement date that falls on the due day (day 29-31 rule). With statement day 15 and due day 5, the Nov 15 statement is due Dec 5; with statement day 5 and due day 25, the Nov 5 statement is due Nov 25.
+- The **statement balance** is what the card owed at the end of the statement date: the account's balance (section 8) counting only transactions dated on or before it, shown as owed. When that balance is zero or positive the statement balance is **₱0** and there is nothing to pay.
+- **Paid toward it** = the sum of the money into the card dated after the statement date up to and including the due date: transfers into the card (payments, section 7.1) and incomes on the card (refunds). Expenses in that time are the next statement's and are never subtracted.
+- **Left to pay in full** = statement balance − paid toward it, or ₱0 when that is below zero.
+- **Status:** *Nothing to pay* (statement balance ₱0), *Paid in full* (left is ₱0), *Minimum paid* (paid toward it ≥ the minimum payment, and something is left), or *₱X left to pay in full*. Before the due date it is shown as progress; after the due date a statement with something left shows *Not paid in full*. The app never says a payment is late beyond this.
+
+**Minimum payment**
+
+- When the card has neither a percentage nor a minimum amount, no minimum is shown.
+- Otherwise: percentage part = statement balance × percentage, **rounded half up** to a whole minor unit (see *Rounding*); minimum payment = the larger of that and the minimum amount, but **never more than the statement balance**. A statement balance of ₱0 has a minimum of ₱0.
+- Example: statement ₱12,345.67, 3% and ₱500.00 minimum → 3% = ₱370.3701 → ₱370.37; the minimum payment is ₱500.00. Statement ₱300.00 with the same terms → ₱300.00.
+
+**Interest**
+
+- A statement is charged interest only when it has an interest rate and **something is left to pay in full after its due date** (the grace rule: paying the statement in full by the due date means no interest).
+- **Interest** = left to pay in full (after the due date) × monthly rate, rounded half up to a whole minor unit. Example: ₱10,000.00 left at 3.00% → ₱300.00; ₱1,234.56 left at 2.50% → ₱30.864 → ₱30.86. When the result is ₱0 there is no charge.
+- This is a deliberately **simple model**: it does not compute average daily balances, interest on new purchases, fees or the bank's own rounding. The person confirms the amount from their real statement.
+- The **interest charge** of a statement is dated the **next statement date**, so a confirmed charge counts in the next statement, as on a real card. When the due date is on or after the next statement date (possible with some day combinations, for example statement day 29 and due day 30 after a short February), it is dated the day after the due date instead, so a payment on the due date still counts.
+- A charge is known, and listed, only once its due date has passed. Interest that is confirmed and then left unpaid is itself charged interest in the following statement; nothing else compounds.
+
+**Rounding and overflow**
+
+- All amounts are integer minor units. Percentages and rates are integers in basis points (1% = 100). A product amount × basis points is computed exactly (as a big integer) and divided by 10,000 with **round half up** (₱0.005 → ₱0.01, ₱0.0049 → ₱0.00). There is no other rounding.
+- Every result must be a safe integer (the range every amount already uses); an input or result outside it is refused and shown as *Can't compute*, never as a wrong or clamped number.
+
+**Interest charge occurrences**
+
+- One per statement that is charged interest, keyed by the card and the **statement date**. Its date is the charge date above.
+- States as in section 9.3: **handled** (a linked expense exists on the server or in this device's outbox, or it was marked *Not charged*), **due** (not handled, date today or earlier), **upcoming** (not handled, date within the next 7 days). At most 12 due charges are listed per card; older ones stay due and are counted (*"and 3 earlier"*).
+- Before the next statement date (and before the due date) the account shows the estimate: *If not paid in full by Dec 5, interest of about ₱X will be charged on Dec 15.*
+
+**Confirm**
+
+- Confirm opens the add-expense form pre-filled: account = the card, amount = the computed interest, date = the charge's date, note *Interest · Visa · Nov 15 statement*, no category (the person picks one; an expense needs one), payer = the person confirming. In a **Split** wallet the *Split* section starts as *Split equally* among all current members, like any new expense (section 9.6). The person can change amount, date, category, payer, note and split; the account cannot be changed.
+- Saving records a **normal expense** through the offline outbox, so it works offline (section 14), with one immutable link field, `interest_statement_date`, on the card's expense. At most one interest expense per card and statement: the server enforces it with a unique key on (account, statement date). A second confirmation (another member or device) is rejected and its outbox item becomes **BLOCKED** with *"This interest charge was already recorded."*
+- The server accepts the link only on an **expense** whose account is a **Credit Card with card terms**. An interest expense keeps its account and type: changing either is refused. Amount, date, category, payer, note and split change like any expense, with the same permissions (section 6.1).
+- Deleting the interest expense makes the charge due again (unless marked *Not charged*).
+
+**Not charged**
+
+- *Not charged* (for example when the bank waived it, or the charge is already included in another expense) marks one charge as handled without recording money. It is stored on the server, needs a connection, and can be undone (*Undo*) while no linked expense exists. It is refused when a linked expense exists. If a confirmation still reaches the server for a charge marked *Not charged* (queued offline before), the server removes the mark, so the recorded expense wins.
+- Any current member can mark and undo it. Refused while the wallet is archived.
+
+**Permissions** (section 6.1): only the Owner sets, changes or removes card terms. Every current member sees them, the statements and the charges. Any current member can confirm an interest charge (it is a normal expense) or mark it *Not charged*. The server enforces all of this. While a wallet is archived nothing can be confirmed or marked, and card terms follow the account rules for an archived wallet.
+
+**Where it appears**
+
+- **Accounts page**, on a card with terms: the latest statement (*Statement Nov 15 · ₱12,345.67 · Minimum ₱500.00 · Due Dec 5*), its status, and the interest estimate or the charge. *Statements* opens the list of the card's statements since *Track from* (at most the 12 most recent), each with balance, minimum, due date, paid toward it, status and interest charge.
+- **Dashboard *Upcoming & due*** lists due and upcoming interest charges with the recurring occurrences, as *Visa: interest · Nov 15 statement*, with *Confirm* and *Not charged* (section 13).
+- **Notifications** (section 16): due and upcoming interest charges, in *Bills & dues*.
+- **Transaction list:** a linked expense is marked *Interest · Nov 15 statement*.
+
+**Not in this slice:** interest or amortization on loans, average-daily-balance or per-purchase interest, fees, statement-based due reminders (the due label and the due notification of section 7.1 stay based on what is owed), importing statements, and push or email reminders.
 
 ---
 
@@ -736,7 +812,7 @@ In a **Split** wallet (section 5) an expense or an income can be divided between
 
 - The add and edit **transaction form** has a *Split* section in a Split wallet for an expense or an income: *Split equally*, *Exact amounts*, *Percentages* and *Not split*. A **new expense** starts as *Split equally* among all current members; a **new income** starts as *Not split*. The section shows each participant's share as it will be stored, and the leftover rule; for an income it says that the person receiving it owes the others their shares.
 - **Recurring confirm** pre-fills the *Split* section from the rule's split template (section 9.3); a rule without one starts as *Not split*.
-- **Other flows** that record a new expense through the add-expense form show the same *Split* section in a Split wallet, starting as *Split equally* among all current members: wishlist *Mark bought* (section 9.4), *Spend from fund* (section 12.3, including a wishlist purchase from a fund), **voice add** (what was heard pre-fills the amount; the split follows the amount in the form) and *Pay in installments* on a new card purchase (section 9.5, where the fee follows the purchase's split). Each can be changed to another method or *Not split* before saving. The links, caps and checks of those flows are unchanged, and each counts the full amount wherever it did before.
+- **Other flows** that record a new expense through the add-expense form show the same *Split* section in a Split wallet, starting as *Split equally* among all current members: wishlist *Mark bought* (section 9.4), *Spend from fund* (section 12.3, including a wishlist purchase from a fund), **voice add** (what was heard pre-fills the amount; the split follows the amount in the form) and *Pay in installments* on a new card purchase (section 9.5, where the fee follows the purchase's split) and confirming a card **interest charge** (section 7.2). Each can be changed to another method or *Not split* before saving. The links, caps and checks of those flows are unchanged, and each counts the full amount wherever it did before.
 - **Convert to installments** (section 9.5, path 2) has a *Split* section for the fee that starts from the converted expense's split.
 - Incomes recorded by **voice add** start as *Not split* like any new income; a recurring income rule's confirm pre-fills from its template (section 9.3).
 - Never split: installment and loan payments and wishlist funding and withdrawals (they are transfers).
@@ -1304,7 +1380,7 @@ Transfers are excluded from both income and spending.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
-- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), installment payments, with Confirm (section 9.5), and scheduled reserves, with Reserve and Skip (section 12.3)
+- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), installment payments, with Confirm (section 9.5), card interest charges, with Confirm and Not charged (section 7.2), and scheduled reserves, with Reserve and Skip (section 12.3)
 
 - **Needs attention** also lists cards over their limit, credit accounts with something owed whose payment is due within 7 days (section 7.1), and over-reserved accounts (section 12.3).
 
@@ -1520,6 +1596,13 @@ Transactions must not be silently lost.
 - Payments are computed on the device from a per-user, per-wallet snapshot of the wallet's plans, saved with the recurring snapshot, plus server and outbox transactions. It is removed on sign-out like every other snapshot.
 - A replay that hits the (plan, number) key becomes **BLOCKED** with *"This payment was already recorded."* It is never retried, dropped or turned into a different transaction. A replay for a deleted plan is recorded without the link; for an archived wallet it is BLOCKED, as for any transaction.
 
+**Card statements and interest (section 7.2):**
+
+- *Confirm* of an interest charge works offline. It queues a normal expense CREATE with a new client UUID and `interest_statement_date`; the charge counts as handled on this device at once. Outbox items in every status count as handling it, as for recurring occurrences.
+- Card terms and *Not charged* / *Undo* need a connection and are never queued.
+- Statements, minimum payments, interest and charges are computed on the device from the card terms and *Not charged* marks (saved with the recurring snapshot, per user and wallet) plus the card's server and outbox transactions, so pending payments and expenses move them at once. Without a snapshot the statement is not shown, never shown as ₱0.
+- A replay that hits the (account, statement date) key becomes **BLOCKED** with *"This interest charge was already recorded."* It is never retried, dropped or turned into a different transaction. A replay whose card lost its terms meanwhile, or whose account is no longer a Credit Card, is BLOCKED with *"This card no longer has card terms."*; for an archived wallet it is BLOCKED, as for any transaction.
+
 **Notifications (section 16):** the centre is computed on the device from the snapshots the Dashboard, the Upcoming & due card and the Wishlist already save (the current month's dashboard data and the recurring rules and skips per wallet, and the wishlist), plus outbox items counted as those pages count them, so it works offline. A wallet without a snapshot is named in a note and left out. Co-member activity needs a connection. Read keys and *last seen* are a per-user record in the same IndexedDB store, removed on sign-out. Opening the centre never queues anything.
 
 **Archived wallets (section 5):** the server rejects a queued transaction for a wallet that was archived after it was queued, for example from another device. The outbox item becomes **BLOCKED**: never retried, never dropped and never rewritten, and it stays visible with the archived-wallet message. The user can dismiss it, or ask the owner to unarchive and then re-enter it. Archiving is itself refused while this device has any outbox item for that wallet.
@@ -1586,6 +1669,7 @@ Server-side authorization remains authoritative.
 | Bills & dues | *Visa: Laptop · payment 3 of 12 is due* / *on Dec 9* | an installment payment is Due or Upcoming (section 9.5) |
 | Bills & dues | *Visa: ₱12,000 owed. Due in 3 days.* | a credit account with something owed whose next due date is within 7 days (section 7.1) |
 | Bills & dues | *Visa is over its credit limit* | a card's limit status is Over limit (section 7.1) |
+| Bills & dues | *Visa: interest · Nov 15 statement is due* / *on Dec 15* | a card interest charge is Due or Upcoming (section 7.2) |
 | Budgets | *Food reached 80% of its budget* | a budget of the **current month** is Warning (section 12) |
 | Budgets | *Food is over budget* | a budget of the current month is Exceeded, including a limit of zero or below (section 12.1) |
 | Wishlist | *Still want the Bike?* | the item's status is Still want it? (section 9.4) |
@@ -1631,7 +1715,7 @@ Server-side authorization remains authoritative.
 
 **Read state**
 
-- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*), or for splits the wallet and *owe* or *owed*, the reminder's open-since date and 30-day period (plus the payer for a creditor's reminder), or the settlement id. Amounts are never part of a key, so a balance that grows stays read until its state changes or the next reminder. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the card and statement date plus *due* or *upcoming* for an interest charge, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*), or for splits the wallet and *owe* or *owed*, the reminder's open-since date and 30-day period (plus the payer for a creditor's reminder), or the settlement id. Amounts are never part of a key, so a balance that grows stays read until its state changes or the next reminder. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
 - **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
 - Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
 - Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
@@ -1678,7 +1762,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1918,6 +2002,16 @@ Test:
 - Creating from the form records purchase, fee and plan atomically (a failure leaves nothing); converting an expense records fee and plan; an expense in two plans, an income, a transfer, an expense of another account type or wallet, and a pending expense are refused; a retried call with the same ids is idempotent; loan schedules have no purchase or fee; archived wallet refuses creation
 - Confirm records a normal transfer with the link fields (server path and outbox replay); the link cannot be changed by an edit; a second confirmation is rejected and becomes BLOCKED; a confirmation for another wallet's plan, a wrong destination or a number outside 1..N is refused; a deleted plan records without the link; deleting a payment makes it due again
 - Owed, Net Worth, Total Spent and budgets: the purchase and fee are spending at purchase; payments are transfers and never spending
+
+### Card statements and interest
+
+- Statement dates: statement day 1, 15, 28 and 29-31 in short months and Feb 29; Track from on and between statement days; December to January; due date after the statement date (due day before, after and equal to the statement day)
+- Statement balance counts transactions dated on or before the statement date only; a card in credit gives ₱0; paid toward it counts transfers in and incomes from the day after the statement date through the due date, never expenses; status Nothing to pay, Paid in full, Minimum paid, left to pay, Not paid in full after the due date
+- Minimum payment: percentage only, amount only, both (larger wins), capped at the statement balance, none without terms; round half up at .5 and just below
+- Interest: none when paid in full by the due date, none without a rate, rounded half up, ₱0 result gives no charge; dated the next statement date; a confirmed charge counts in the next statement; overflow guard on amount × rate (Can't compute, never a clamped figure)
+- Charges: due, upcoming, handled by server link, outbox item in any status or Not charged; cap of 12 due with the earlier count; a change of terms affects only unhandled charges
+- Confirm records a normal expense with the link (server path and outbox replay); a second confirmation is rejected and becomes BLOCKED; the link cannot be changed and the account and type of a linked expense cannot change; a link on an income, a transfer, a non-card account or a card without terms is refused; deleting the expense makes the charge due again; a confirmation for a charge marked Not charged removes the mark
+- RLS: the owner sets, changes and removes card terms; a member, a non-member, a former member and anon cannot; a Loan or asset account and a card without a due day refuse terms; a type change away from Credit Card removes them and removing the due day is refused while they exist; any current member marks and undoes Not charged, a non-member, a former member and another wallet's member cannot; Not charged is refused while a linked expense exists and in an archived wallet
 - RLS: owner and member create; member changes/ends/deletes own only; owner manages all including anonymized; any member confirms; non-member, former member, other wallet and anon denied on plans and linked inserts; the plan's fixed fields cannot be updated; an account used by a plan cannot be deleted
 - Account deletion anonymizes plans; export includes plans and link fields
 
@@ -2064,7 +2158,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split follow-ups: cross-wallet settlement transfers, a transfer amount different from the settlement, linking an existing transfer, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a transfer between two accounts of the wallet, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
-| Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
+| Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
