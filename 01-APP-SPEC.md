@@ -229,7 +229,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
 | Create, edit, end, delete events and create the next one (section 12.2) | Yes | No |
-| Add or exclude expenses for events (section 12.2) | Yes | Only when the owner allowed it for that member |
+| Add or exclude expenses for events, on the event page or in the transaction form (section 12.2) | Yes | Only when the owner allowed it for that member |
 | Allow or stop a member adjusting event expenses | Yes | No |
 | Switch the wallet between Shared Log and Split (section 5) | Yes | No |
 | Set or change the split of an expense or income they may edit (section 9.6) | Yes | Yes (own transactions) |
@@ -1032,6 +1032,15 @@ So an expense counts toward **at most one** event. Only expenses count: an adjus
 - An adjustment needs a transaction saved on the server: an expense with a pending outbox item is shown with *Syncing… adjust it once it is saved* and offers no action.
 - Each event keeps its adjustments as a list of (transaction, *added* or *excluded*). The server refuses an adjustment for a transaction of another wallet, an income or a transfer, a second add of an expense that is already added to this event, and an exclusion of an expense that is added to an event. Adding an expense that is already added to another event moves the add in the same call.
 - Deleting a transaction or the event removes its adjustments. Changing a transaction never removes them.
+- **From the transaction form:** the form also has an **Event** choice for an expense (see *Event in the transaction form* below). It makes the same adjustments with the same server checks.
+
+**Event in the transaction form**
+
+- When adding or editing an **expense**, the form shows an **Event** choice to those allowed to adjust (the owner, or a member the owner allowed), while online, with the wallet's events loaded from the server (not a saved snapshot), in an active wallet and when the wallet has at least one event. It is not shown for income or a transfer, for a purchase paid in installments (section 9.5), or when editing an expense that has a pending outbox item. Everyone else sees no choice; the expense follows its date and its existing adjustments as before.
+- The choices are: **By date** (no add or exclusion; a hint names the event the expense's date, account and category give, *Counts toward Trip by its date*, or *No event by its date*), **Add to** each event of the wallet (newest start first, with its dates), and **No event**, offered only when the date rule gives an event (it excludes the expense from that event). The hint updates as the date, account and category change.
+- Editing starts from the expense's current state: *Add to Trip* when it was added to Trip, *No event* when it was excluded from the event its date gives, else *By date*. When the chosen event differs from the one the expense counts toward now, the hint names that one (*Counts toward Christmas now; saving moves it to Trip*); there is no extra confirmation.
+- Saving keeps the transaction first: it is saved exactly as today (through the outbox), and the event change is sent **only after the transaction reached the server**. *By date* removes an add and the exclusion from the event its date gives; *Add to* adds (moving an add from another event in the same call); *No event* removes an add, then excludes it from the event its date gives. Nothing is sent when the choice did not change.
+- If the transaction was **queued** instead (offline, or the outbox was not empty), the event change is **not made and never queued**: the notice says *Saved to device · Pending sync. The event choice needs the expense on the server: set it on the event page once it syncs.* If the event change is refused after the transaction was saved, the transaction stays saved and the notice gives the reason (for example *Saved. The event choice was not changed: Only the wallet owner, or a member the owner allowed, can adjust event expenses.*).
 
 **Repeating events**
 
@@ -1065,6 +1074,7 @@ The summary of an Active or Ended event adds **Compared with normal**:
 - The Budgets tab has two views: *Monthly* (sections 12 and 12.1) and *Events*. The Events view lists the wallet's events grouped Active, Upcoming, Ended (newest first), each with its dates, status, budget progress, its cover (*All accounts and categories* or the chosen names), *Repeats every year* / *every N months*, and *Create next* where offered.
 - **Event page:** besides the summary, an **Expenses** list of every expense that counts (newest first, *Added* marked), the **Excluded** list, and *Add expense* (a picker of the wallet's expenses month by month, default the month before the start, with search by note and category; each one that counts toward another event names it). Exclude, Remove and Include again are on each row for those allowed to adjust.
 - **Transaction details** of an expense show *Event: Trip* (*added* when added) or nothing.
+- **Compare events:** the Events view offers **Compare events** when the wallet has at least two events, and an event page offers **Compare the series** when the event has a previous or a next event. It opens a read-only page for that wallet (see *Comparing events* below).
 - **Active-event indicator:** while a wallet has an Active event, the Dashboard shows a card for it with its name, *N days left* (*Last day* on the end date), and its budget progress. Tapping it opens the event.
 
 **Summary.** Each event has a summary page, titled *So far* while Active and *Summary* once Ended (an Upcoming event shows its budget only). It contains:
@@ -1078,9 +1088,17 @@ The summary of an Active or Ended event adds **Compared with normal**:
 
 The summary is computed from the same figures as the event's progress, in integer minor units with no rounding except the displayed percentage.
 
+**Comparing events**
+
+- A checklist of the wallet's events, newest start first, with each one's dates and status. From *Compare events* the newest six Active or Ended events are selected; from *Compare the series* every event of that series (following previous and next links both ways). Upcoming events can be chosen too. The selection is not remembered. With nothing selected it asks the user to choose an event.
+- **Totals:** for each selected event, newest first: its name, dates, number of days, status, budget, spent, *Left* or *Over by*, the percentage used, and the daily average, exactly as in its summary.
+- **By category:** a table with one row per top-level expense category that has spending or a category limit in any selected event, and a column per selected event with its spent there (and the limit where one is set); expenses of an unknown category on an *Uncategorized* row. Rows are ordered by their total over the selected events, highest first. The table scrolls inside its own container on a narrow screen; the page never scrolls sideways.
+- Every figure comes from the same functions as each event's summary and progress, with the wallet-wide linking (adjustments included) and pending outbox items counted the same way. Integer minor units; nothing is summed across events.
+- It needs nothing new from the server: it reads the events data the Events view already loads, so it works offline from the saved snapshot with the same stale note. Every current member sees it; it offers no writes.
+
 **Notifications** for events are in section 16.
 
-**Not in this version** (section 25): automatic creation of the next event, overlapping events with different covers, income or transfers counting toward an event, adjustments from the transaction form, comparing with more than the previous event, and event reports across several events. Money can be set aside for an event with a linked reserved fund (section 12.3).
+**Not in this version** (section 25): automatic creation of the next event, overlapping events with different covers, income or transfers counting toward an event, an event choice that is queued with an offline transaction, event comparisons across wallets or in the Reports tab, comparing payers across events, and a CSV of the comparison. Money can be set aside for an event with a linked reserved fund (section 12.3).
 
 ## 12.3 Reserved funds
 
@@ -1517,6 +1535,8 @@ Conflict handling must be deterministic and tested.
 
 **Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
 
+**Event choice and comparing events (section 12.2):** the transaction form's *Event* choice is shown only online with server-loaded event data; the transaction itself is queued as before, and the event change is sent only after the transaction reached the server, never queued. *Compare events* reads the events snapshot and works offline.
+
 **Income plans (section 12.4):** creating, editing and deleting plans, and applying, editing and removing allocations, need a connection and are never queued. *Plan this income* is offered only for an income saved on the server with no pending outbox item. The Plans view works from a per-user, per-wallet snapshot of the wallet's plans and allocations, saved with the dashboard snapshot and removed on sign-out like every other snapshot; Spent and Reserved this month include pending outbox items as on the Budgets view. A queued edit that changes an allocated income's amount or date is replayed like any edit and the allocation follows it; one that changes its type deletes the allocation on the server. A snapshot saved before this change has no plans: the view then says *Plans need a connection* for that wallet, never *No plans yet*.
 
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
@@ -1899,6 +1919,8 @@ Test:
 - Repeat: next dates for every year and every N months, Feb 29 and day 31, same length; *Create next* only once Ended and only until a next exists; one next per event; deleting either end removes the link
 - Comparison: 90-day window, days of other events and before the wallet left out, expenses counted in any event left out, under 7 days says not enough history, rounding down, previous event figures
 - Notifications: starts within 7 days (day 8 not, day 0 Active), 79%/80%/99%/100% for an Active event only, category limit over only when Exceeded
+- Event in the transaction form: shown only for an expense, to the owner or an allowed member, online with server data, active wallet, not for installments or a pending expense; starting state for added, excluded and by-date; the by-date hint follows date, account and category; By date / Add to / No event send exactly the needed adjustments in order (remove before exclude) and nothing when unchanged; a queued save sends nothing; a refused adjustment keeps the transaction
+- Comparing events: default selection (newest six Active or Ended) and series selection both ways; totals equal each event's summary; by-category rows and order, limits, Uncategorized; adjustments and pending items counted; offline from the snapshot
 
 ### Reserved funds
 
@@ -2030,7 +2052,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
-| Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, adjustments from the transaction form, multi-event reports | Events with a budget, summary, cover, adjustments, repeat with *Create next*, comparison and notifications are in section 12.2 |
+| Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, event choice queued offline, event comparisons across wallets, in Reports or by payer, comparison CSV | Events with a budget, summary, cover, adjustments (also from the transaction form), repeat with *Create next*, comparison, *Compare events* and notifications are in section 12.2 |
 | Offline writes for other non-transaction data (wallets, accounts, categories, membership, events, funds, plans, rules) | Offline writes cover transactions and monthly budgets (section 14) |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions; plans in Reports | Advisory income plans with starters, allocations per income and a monthly planned-vs-actual view are built (section 12.4) |
 | Report follow-ups: forecasting, ownership-percentage shares, shares in Budget performance and Account analysis | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share (also from split shares), CSV export and live updates are in section 13.1 |

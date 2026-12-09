@@ -16,6 +16,7 @@ import { BudgetConflictError, createBudgetService, type SpendRow } from './budge
 import { carryAvailable, projectBudgets } from './budgetProjection'
 import { budgetsOfMonth, loadCarry, type CarryData } from './carry'
 import { RolloverCheck } from './RolloverCheck'
+import { CompareEventsPage, type CompareStart } from '../events/CompareEventsPage'
 import { EventPage } from '../events/EventPage'
 import { EventsView } from '../events/EventsView'
 import { FundPage } from '../reserved/FundPage'
@@ -43,14 +44,16 @@ type BudgetSnapshot = { cats: Category[]; budgets: Budget[]; spend: SpendRow[]; 
 export function BudgetsPage({ wallet, userId, onBack, initialView = 'monthly', onSpend }: { wallet: Wallet; userId: string; onBack?: () => void; initialView?: 'monthly' | 'events' | 'reserved' | 'plans'; onSpend?: (p: QuickPrefill) => void }) {
   const [view, setView] = useState<'monthly' | 'events' | 'reserved' | 'plans'>(initialView)
   const [openEvent, setOpenEvent] = useState<string | null>(null)
+  const [compare, setCompare] = useState<{ start: CompareStart; from: string | null } | null>(null) // Compare events (spec 12.2); `from` = the event page it was opened from, where Back returns
   const [openFund, setOpenFund] = useState<string | null>(null)
-  if (openEvent) return <EventPage wallet={wallet} userId={userId} eventId={openEvent} onBack={() => setOpenEvent(null)} level={onBack ? 1 : 2} />
+  if (compare) return <CompareEventsPage wallet={wallet} userId={userId} start={compare.start} onBack={() => setCompare(null)} backLabel={compare.from ? 'Event' : 'Events'} level={onBack ? 1 : 2} />
+  if (openEvent) return <EventPage wallet={wallet} userId={userId} eventId={openEvent} onBack={() => setOpenEvent(null)} level={onBack ? 1 : 2} onCompareSeries={(id) => setCompare({ start: { kind: 'series', eventId: id }, from: id })} />
   if (openFund) return <FundPage wallet={wallet} userId={userId} fundId={openFund} onBack={() => setOpenFund(null)} onSpend={(p) => onSpend?.(p)} level={onBack ? 1 : 2} />
   const viewSwitch = <Segmented label="Budget view" value={view} options={[['monthly', 'Monthly'], ['events', 'Events'], ['reserved', 'Reserved'], ['plans', 'Plans']] as const} onChange={setView} />
   if (view === 'plans') return <PlansView wallet={wallet} userId={userId} viewSwitch={viewSwitch} onBack={onBack} />
   if (view === 'reserved') return <ReservedView wallet={wallet} userId={userId} onOpen={setOpenFund} viewSwitch={viewSwitch} onBack={onBack} />
   return view === 'events'
-    ? <EventsView wallet={wallet} userId={userId} onOpen={setOpenEvent} viewSwitch={viewSwitch} onBack={onBack} />
+    ? <EventsView wallet={wallet} userId={userId} onOpen={setOpenEvent} viewSwitch={viewSwitch} onBack={onBack} onCompare={() => setCompare({ start: { kind: 'default' }, from: null })} />
     : <MonthlyBudgets wallet={wallet} userId={userId} onBack={onBack} viewSwitch={viewSwitch} />
 }
 
