@@ -1573,7 +1573,7 @@ Server-side authorization remains authoritative.
 
 # 16. Notifications
 
-**In-app notification centre.** A bell button in the app header, next to the sync status, shows the number of unread notifications (none shown at 0, *9+* above 9). It opens the notification centre: a full-screen panel on phones, a side panel on tablet and desktop. Nothing is sent outside the app: web push and email stay deferred (section 25).
+**In-app notification centre.** A bell button in the app header, next to the sync status, shows the number of unread notifications (none shown at 0, *9+* above 9). It opens the notification centre: a full-screen panel on phones, a side panel on tablet and desktop. Nothing is sent from a server: the only alerts outside the app are the optional *device alerts* below, shown by the app itself while it is running. Web push and email stay deferred (section 25).
 
 **What it covers.** Every **active** wallet the user is a current member of (including its reserved funds), plus the user's private wishlist items. Archived wallets and their items are left out. Each notification names its wallet (or *Private* for a private wishlist item).
 
@@ -1644,7 +1644,17 @@ Server-side authorization remains authoritative.
 
 Event notifications are computed from the events snapshot (section 14) with the same functions as the event page.
 
-**Deferred** (section 25): web push notifications and reminders by email, notification settings (muting a group or a wallet), a read state shared across devices, and notifications for edits or deletions by others. iOS PWA installation requirements apply when push is promoted.
+**Device alerts**
+
+The app can show the device's own notification (in the phone's notification shade or the desktop's notification area) when the centre gets something new while the app is open in the background. It is shown by the running app, never sent from a server: nothing is alerted while the app is fully closed. It needs no connection of its own, no server data, no migration and no secret.
+
+- **Setting.** Profile has a *Notifications on this device* section with **Device alerts** (off by default) and, when on, one switch per group: *Bills & dues*, *Budgets*, *Wishlist*, *Reserved funds*, *Events* and *Splits*, all on at first. Activity is not alerted (it is fetched only when the centre opens). Turning alerts on asks the browser for permission. The section shows one of: *Off*, *On*, *Blocked by the browser* (with how to allow it in the browser's site settings; the switch is off and turning it on asks again where the browser allows) or *Not available on this browser* (on iPhone and iPad: add MoneyWhere to the Home Screen first, iOS 16.4 or later). The setting is per user and per device, kept in IndexedDB with the read state and removed on sign-out (section 14); it is not exported and another device has its own. Changing it needs no connection.
+- **When.** Only at the moments the centre is already computed (section 16, *When it is computed*); there is no new timer, polling or background job. An alert is shown only while the app is **not visible** (another tab or app is in front, or the screen is off with the app still running), for notifications that are **unread** and have **not been alerted on this device before**. Every notification computed while the app is visible, while alerts are off, or in a muted group counts as alerted, so turning alerts or a group on, or returning to the background, never brings a burst of old ones. Alerted keys are kept and dropped exactly like read keys.
+- **What it says.** One alert per computation, replacing the previous MoneyWhere alert: title *MoneyWhere*, body the new count per group in group order, for example *2 new in Bills & dues · 1 in Splits*. It never names a wallet, account, category, member, item or amount, because device notifications can show on a locked screen.
+- **Tap.** Tapping the alert brings the open app to the front (or opens it) and opens the notification centre, which then marks what it shows as read as usual. Opening it changes no data.
+- **Service worker.** It only gains a handler for that tap; its app-shell caching (section 14) is unchanged and it still caches no data.
+
+**Deferred** (section 25): web push notifications (alerts while the app is closed) and reminders by email, muting a group or a wallet in the centre itself, a read state shared across devices, and notifications for edits or deletions by others. iOS PWA installation requirements apply when push is promoted.
 
 ---
 
@@ -1909,6 +1919,7 @@ Test:
 - Co-member activity: only others' creations after last seen, grouped per member and wallet, own transactions never; first look starts from now; opening moves last seen; offline shows the note; the query selects only id, wallet_id, created_by and created_at
 - Read keys and last seen are per user and removed on sign-out; another user on the same device never sees them
 - A wallet with no snapshot offline is named and left out, never shown as having nothing due
+- Device alerts: none while visible, off, muted or for an already alerted or read key; one alert for new unread keys while hidden, body = counts per group in order with no names or amounts; turning on / unmuting / returning to the background brings no old ones; alerted keys pruned like read keys and kept for a wallet that failed to load; permission granted, denied and unsupported states; setting per user, removed on sign-out; tapping opens the centre; the service worker still precaches the app shell only
 
 ### Installments and loan schedules
 
@@ -2066,7 +2077,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Split follow-ups: cross-wallet settlement transfers, a transfer amount different from the settlement, linking an existing transfer, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a transfer between two accounts of the wallet, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
-| Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
+| Web push and email reminders (alerts while the app is closed), muting in the centre, cross-device read state | The in-app notification centre and device alerts while the app is running, with a per-group setting on Profile, are built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, event choice queued offline, event comparisons across wallets, in Reports or by payer, comparison CSV | Events with a budget, summary, cover, adjustments (also from the transaction form), repeat with *Create next*, comparison, *Compare events* and notifications are in section 12.2 |
