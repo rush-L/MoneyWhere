@@ -151,6 +151,7 @@ export function buildExport(input: ExportInput) {
                 }),
               }
             : null,
+          income_plan_id: r.income_plan_id ?? null, // the plan applied automatically to confirmed incomes (spec 9.3); null = none
         }
       }),
       recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
@@ -220,7 +221,7 @@ export function buildExport(input: ExportInput) {
             .filter((e) => e.fund_id === f.id)
             .map((e) => {
               const who = person(e.created_by, names)
-              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, occurrence_date: e.occurrence_date ?? null, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
+              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, occurrence_date: e.occurrence_date ?? null, allocation_id: e.allocation_id ?? null, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
             }),
         }
       }),
@@ -268,7 +269,7 @@ export function buildExport(input: ExportInput) {
       }),
       income_allocations: incomeAllocations.map((a) => {
         const by = person(a.created_by, names)
-        return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
+        return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, auto_applied: a.auto_applied === true, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
       }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)

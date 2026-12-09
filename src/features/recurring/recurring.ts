@@ -28,9 +28,11 @@ export interface RecurringRule {
    * that means "not known on this device yet", never "no template".
    */
   split_template?: SplitData | null
+  /** The income plan applied automatically to each confirmed occurrence (spec 9.3, income only). null = none; ABSENT in an older snapshot (unknown). */
+  income_plan_id?: string | null
 }
 
-export const RULE_COLUMNS = 'id, wallet_id, type, amount_minor, account_id, destination_account_id, category_id, paid_by_user_id, note, frequency, interval_count, start_date, end_date, paused_at, created_by, split_template'
+export const RULE_COLUMNS = 'id, wallet_id, type, amount_minor, account_id, destination_account_id, category_id, paid_by_user_id, note, frequency, interval_count, start_date, end_date, paused_at, created_by, split_template, income_plan_id'
 
 export interface RecurringSkip {
   rule_id: string
@@ -171,6 +173,8 @@ export interface NewRule {
   end_date: string | null
   /** Set by the rule form: the template for an expense, null to remove it (also what a type change away from expense sends). Absent = leave as it is. */
   split_template?: SplitData | null
+  /** Set by the rule form: the income plan of an income rule, null for none. Absent = leave as it is (the plans were not loaded). */
+  income_plan_id?: string | null
 }
 
 /** Mirrors the DB CHECKs, reusing the transaction rules (type, accounts, category, amount, note). The server enforces all of it again. */
@@ -214,11 +218,13 @@ export interface ConfirmPrefill {
   rulePayer: string | null
   /** The rule's split template. undefined = the rule came from a snapshot saved before templates existed (unknown, not "none"). */
   splitTemplate?: SplitData | null
+  /** The rule's income plan, applied by the server when the confirmed income is saved (spec 9.3). For the form's hint only. */
+  incomePlanId?: string | null
 }
 
 export const confirmPrefill = (r: RecurringRule, date: string): ConfirmPrefill => {
   const f = ruleToInput(r)
-  return { ruleId: r.id, date, type: r.type, accountId: f.accountId, destinationAccountId: f.destinationAccountId, categoryId: f.categoryId, amount: f.amount, note: f.note, rulePayer: r.paid_by_user_id, splitTemplate: r.split_template }
+  return { ruleId: r.id, date, type: r.type, accountId: f.accountId, destinationAccountId: f.destinationAccountId, categoryId: f.categoryId, amount: f.amount, note: f.note, rulePayer: r.paid_by_user_id, splitTemplate: r.split_template, incomePlanId: r.type === 'income' ? (r.income_plan_id ?? null) : null }
 }
 
 /** The transaction a confirmation records: the parsed form plus the link (set at creation only). */
