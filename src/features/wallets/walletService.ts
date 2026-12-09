@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { RECEIPTS_ADDED_CODE, RECEIPTS_ADDED_MESSAGE } from '../receipts/receiptService'
 import { MODE_ARCHIVED_MESSAGE, walletFromRow, type Wallet, type WalletMode, type WalletRow } from './wallet'
 
 /** Message is always safe to show to the user. */
@@ -54,6 +55,7 @@ export function createWalletService(client: SupabaseClient) {
      */
     async remove(walletId: string): Promise<void> {
       const { data, error } = await client.from('wallets').delete().eq('id', walletId).select('id')
+      if (error?.code === RECEIPTS_ADDED_CODE) fail(RECEIPTS_ADDED_MESSAGE, error) // receipt records remain (spec 9.7): the caller clears them first
       if (error) fail('Could not delete the wallet. Nothing was deleted. Please try again.', error)
       if (data.length === 0) fail('Could not delete the wallet. Only the wallet owner can delete it, and it may already be deleted.', 'no rows deleted')
     },

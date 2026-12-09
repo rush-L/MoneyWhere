@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MSG } from './receipts'
+import { createReceiptService, ReceiptError } from './receiptService'
+
+type Res = { data: unknown; error: unknown }
+interface Script {
+  list?: Res
+  rpc?: Res
+  upload?: Res
+  remove?: Res
+  rowDelete?: (ids: string[]) => Res
+  sign?: Res
+}
+
+/** A stand-in for supabase-js: the receipts table, the add_receipt rpc and the Storage bucket. Records every call in order. */
+function fake(s: Script) {
+  const calls: unknown[][] = []
+  const table = () => {
+    let op = 'select'
+    let ids: string[] = []
+    const b: Record<string, unknown> = {
+      select: (...a: unknown[]) => { calls.push([op === 'delete' ? 'delete.select' : 'select', ...a]); return b },
+      eq: (...a: unknown[]) => { calls.push(['eq', ...a]); if (a[0] === 'id') ids = [a[1] as string]; return b },
+      in: (...a: unknown[]) => { calls.push(['in', ...a]); ids = a[1] as string[]; return b },
+      order: () => b,
+      delete: () => { op = 'delete'; calls.push(['row.delete']); return b },
+      then: (res: (v: Res) => unknown, rej?: (e: unknown) => unknown) =>
+        Promise.resolve(op === 'delete' ? (s.rowDelete?.(ids) ?? { data: ids.map((id) => ({ id })), error: null }) : (s.list ?? { data: [], error: null })).then(res, rej),
+    }
+    return b
+  }
+  const client = {
+    from: (t: string) => { calls.push(['from', t]); return table() },
+    rpc: (fn: string, args: unknown) => { calls.push(['rpc', fn, args]); return Promise.resolve(s.rpc ?? { data: { path: 'w/r.jpg' }, error: null }) },
+    storage: {
+      from: (bucket: string) => ({
+        upload: (path: string, _b: Blob, o: unknown) => { calls.push(['upload', bucket, path, o]); return Promise.resolve(s.upload ?? { data: {}, error: null }) },
+        remove: (paths: string[]) => { calls.push(['remove', bucket, paths]); return Promise.resolve(s.remove ?? { data: [], error: null }) },
+        createSignedUrl: (path: string, secs: number) => { calls.push(['sign', bucket, path, secs]); return Promise.resolve(s.sign ?? { data: { signedUrl: 'https://x.supabase.co/s' }, error: null }) },
+      }),
+    },
+  }
+  return { client: client as never, calls }
+}
+const row = (id: string, tx: string | null) => ({ id, transaction_id: tx, path: `w/${id}.jpg`, mime_type: 'image/jpeg', size_bytes: 10, created_at: '2026-12-09T00:00:00Z' })
+
+beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+describe('add', () => {
+  it('creates the record, then uploads to the path the server chose, never overwriting', async () => {
+    const { client, calls } = fake({})
+    await createReceiptService(client).add('t1', new Blob(['abc']), 'image/jpeg')
+    const rpc = calls.find((c) => c[0] === 'rpc')!
+    expect(rpc[1]).toBe('add_receipt')
+    expect(rpc[2]).toMatchObject({ p_transaction_id: 't1', p_mime_type: 'image/jpeg', p_size_bytes: 3 })
+    expect(calls.find((c) => c[0] === 'upload')).toEqual(['upload', 'receipts', 'w/r.jpg', { contentType: 'image/jpeg', upsert: false, cacheControl: '3600' }])
+  })
+  it('maps the server refusals to plain messages and uploads nothing', async () => {
+    const cases: [string, string][] = [['MWR01', MSG.type], ['MWR02', MSG.size], ['MWR03', MSG.perTx], ['MWR04', MSG.perWallet], ['MW002', MSG.archived], ['42501', MSG.notAllowed]]
+    for (const [code, message] of cases) {
+      const { client, calls } = fake({ rpc: { data: null, error: { code, message: 'internal' } } })
+      await expect(createReceiptService(client).add('t', new Blob(['a']), 'image/jpeg')).rejects.toThrow(message)
+      expect(calls.some((c) => c[0] === 'upload')).toBe(false)
+    }
+  })
+  it('a failed upload removes the empty record again and says nothing was added', async () => {
+    const { client, calls } = fake({ upload: { data: null, error: { statusCode: '500', message: 'boom' } } })
+    await expect(createReceiptService(client).add('t', new Blob(['a']), 'application/pdf')).rejects.toThrow(/Nothing was added/)
+    expect(calls).toContainEqual(['row.delete'])
+  })
+  it('a 413 from Storage is the size message', async () => {
+    const { client } = fake({ upload: { data: null, error: { statusCode: '413', message: 'The object exceeded the maximum allowed size' } } })
+    await expect(createReceiptService(client).add('t', new Blob(['a']), 'application/pdf')).rejects.toThrow(MSG.size)
+  })
+})
+
+describe('remove', () => {
+  it('deletes the file before the record', async () => {
+    const { client, calls } = fake({})
+    const r = { id: 'r', transactionId: 't', path: 'w/r.jpg', mimeType: 'image/jpeg' as const, sizeBytes: 1, createdAt: '' }
+    await createReceiptService(client).remove(r)
+    const order = calls.map((c) => c[0]).filter((k) => k === 'remove' || k === 'row.delete')
+    expect(order).toEqual(['remove', 'row.delete'])
+  })
+  it('no record deleted = not allowed, never success', async () => {
+    const { client } = fake({ rowDelete: () => ({ data: [], error: null }) })
+    const r = { id: 'r', transactionId: 't', path: 'w/r.jpg', mimeType: 'image/jpeg' as const, sizeBytes: 1, createdAt: '' }
+    await expect(createReceiptService(client).remove(r)).rejects.toThrow(MSG.notAllowed)
+  })
+  it('a Storage failure stops before the record', async () => {
+    const { client, calls } = fake({ remove: { data: null, error: { statusCode: '500', message: 'x' } } })
+    const r = { id: 'r', transactionId: 't', path: 'w/r.jpg', mimeType: 'image/jpeg' as const, sizeBytes: 1, createdAt: '' }
+    await expect(createReceiptService(client).remove(r)).rejects.toBeInstanceOf(ReceiptError)
+    expect(calls).not.toContainEqual(['row.delete'])
+  })
+})
+
+describe('clean-up and wallet delete', () => {
+  it('cleans up only detached receipts and never throws', async () => {
+    const { client, calls } = fake({ list: { data: [row('a', 't'), row('b', null)], error: null } })
+    expect(await createReceiptService(client).cleanUpDetached('w')).toBe(1)
+    expect(calls).toContainEqual(['remove', 'receipts', ['w/b.jpg']])
+    const broken = fake({ list: { data: null, error: { message: 'down' } } })
+    expect(await createReceiptService(broken.client).cleanUpDetached('w')).toBe(0)
+  })
+  it('clearWallet removes every file and record and fails unless all are gone', async () => {
+    const all = fake({ list: { data: [row('a', 't'), row('b', null)], error: null } })
+    await createReceiptService(all.client).clearWallet('w')
+    expect(all.calls).toContainEqual(['remove', 'receipts', ['w/a.jpg', 'w/b.jpg']])
+    const partial = fake({ list: { data: [row('a', 't'), row('b', null)], error: null }, rowDelete: () => ({ data: [{ id: 'a' }], error: null }) })
+    await expect(createReceiptService(partial.client).clearWallet('w')).rejects.toBeInstanceOf(ReceiptError)
+    const none = fake({ list: { data: [], error: null } })
+    await createReceiptService(none.client).clearWallet('w')
+    expect(none.calls.some((c) => c[0] === 'remove')).toBe(false)
+  })
+  it('opens a receipt with a 60-second signed link', async () => {
+    const { client, calls } = fake({})
+    expect(await createReceiptService(client).link('w/a.jpg')).toBe('https://x.supabase.co/s')
+    expect(calls).toContainEqual(['sign', 'receipts', 'w/a.jpg', 60])
+  })
+})

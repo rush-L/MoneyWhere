@@ -9,6 +9,7 @@ import { loadExport } from '../export/exportService'
 import { walletKey } from '../offline/db/cache'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { DELETE_CONFIRM_WORD, DELETE_PENDING_MESSAGE, hasPendingForWallet, type Wallet } from './wallet'
+import { createReceiptService } from '../receipts/receiptService'
 import { createWalletService } from './walletService'
 
 const OFFLINE_MESSAGE = 'Deleting a wallet needs an internet connection.'
@@ -60,6 +61,7 @@ export function DeleteWalletSection({ wallet, userId, otherMembers, onDeleted }:
     if (hasPendingForWallet(itemsRef.current, wallet.id)) return setNote({ kind: 'error', text: DELETE_PENDING_MESSAGE })
     setBusy(true)
     try {
+      if (supabase) await createReceiptService(supabase).clearWallet(wallet.id) // files first: the server refuses a wallet with receipts (spec 9.7)
       await service.remove(wallet.id)
     } catch (e) {
       setNote({ kind: 'error', text: e instanceof Error ? e.message : 'Could not delete the wallet. Nothing was deleted.' })
@@ -76,7 +78,7 @@ export function DeleteWalletSection({ wallet, userId, otherMembers, onDeleted }:
     <div className="card">
       <Section title="Delete wallet">
         <p className="group-note">
-          Permanently deletes this wallet and all its accounts, categories, budgets and transactions
+          Permanently deletes this wallet and all its accounts, categories, budgets, transactions and receipts
           {otherMembers > 0 ? `, for you and ${otherMembers} other member${otherMembers === 1 ? '' : 's'}` : ''}. This cannot be undone.
         </p>
         {blocked && <p role="status" className="note">{blocked}</p>}
@@ -85,9 +87,9 @@ export function DeleteWalletSection({ wallet, userId, otherMembers, onDeleted }:
         </div>
       </Section>
       <Dialog open={open} onClose={close} title={`Delete “${wallet.name}”?`} dismissible={!busy && !exporting}>
-        <p><strong>This permanently deletes the wallet with all its accounts, categories, budgets and transactions.</strong></p>
+        <p><strong>This permanently deletes the wallet with all its accounts, categories, budgets, transactions and receipts.</strong></p>
         {otherMembers > 0 && <p>{otherMembers} other member{otherMembers === 1 ? '' : 's'} will lose access immediately and keep nothing. Transactions they have not synced yet may not be saved.</p>}
-        <p className="note">Export your data first if you want a copy.</p>
+        <p className="note">Export your data first if you want a copy. Receipt files are not part of the export: open and save any you want to keep first.</p>
         <div className="actions">
           <Button variant="secondary" onClick={exportFirst} disabled={busy || exporting || !online}>{exporting ? 'Exporting…' : 'Export my data first'}</Button>
         </div>
