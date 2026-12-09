@@ -555,6 +555,29 @@ button:disabled { opacity: 0.6; cursor: default; }
 }
 @media (min-width: 640px) { .ev-actions .btn { flex: 0 0 auto; } }
 
+/* Compare events (spec 12.2). Phone layout first: a checklist, one card per event, and a table that scrolls inside its own wrapper only. */
+.ev-cmp-pick { margin: 0; min-width: 0; display: grid; gap: var(--s-2); }
+.ev-cmp-pick legend { padding: 0 var(--s-2); font-size: var(--t-sm); color: var(--c-muted); }
+.ev-cmp-list { list-style: none; margin: 0; padding: 0; display: grid; max-height: 18rem; overflow-y: auto; overscroll-behavior: contain; }
+.ev-cmp-list .check { min-width: 0; }
+.ev-cmp-name { display: grid; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ev-cmp-name small, .ev-cmp-dates { color: var(--c-muted); }
+.ev-cmp-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+.ev-cmp-card { display: grid; gap: var(--s-2); min-width: 0; }
+.ev-cmp-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-width: 0; overflow-wrap: anywhere; }
+.ev-cmp-figs { display: grid; gap: var(--s-1); margin: 0; }
+.ev-cmp-figs > div { display: flex; justify-content: space-between; gap: var(--s-3); min-width: 0; }
+.ev-cmp-figs dt { color: var(--c-muted); }
+.ev-cmp-figs dd { margin: 0; text-align: right; }
+.ev-cmp-scroll { -webkit-overflow-scrolling: touch; }
+.ev-cmp-table { min-width: max-content; }
+.ev-cmp-table th[scope="row"], .ev-cmp-table thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--c-surface); }
+.ev-cmp-table thead th:first-child { background: var(--c-surface-2); }
+.ev-cmp-table td { vertical-align: top; }
+.ev-cmp-limit { display: block; color: var(--c-muted); }
+@media (min-width: 640px) { .ev-cmp-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { .ev-cmp-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 /* Reserved funds (spec 12.3). Phone layout first; wider layouts only add columns. */
 .rf-fund { display: grid; gap: var(--s-2); min-width: 0; }
 .rf-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-2); min-width: 0; }
