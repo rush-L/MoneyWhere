@@ -76,7 +76,7 @@ const wallet: WalletExportInput = {
     { id: 't2', method: 'percentage', payer: GONE, shares: [{ user_id: BELLA, amount_minor: 3000, percentage_bp: 3000 }, { user_id: GONE, amount_minor: 3500, percentage_bp: 3500 }, { user_id: null, amount_minor: 3500, percentage_bp: 3500 }] },
   ],
   settlements: [
-    { id: 's1', payer_user_id: BELLA, receiver_user_id: ME, amount_minor: 2500, date: '2026-10-05', note: 'cash', created_by: BELLA, created_at: '2026-10-05T01:00:00Z' },
+    { id: 's1', payer_user_id: BELLA, receiver_user_id: ME, amount_minor: 2500, date: '2026-10-05', note: 'cash', created_by: BELLA, created_at: '2026-10-05T01:00:00Z', transfer_transaction_id: 'tr1' },
     { id: 's2', payer_user_id: GONE, receiver_user_id: null, amount_minor: 100, date: '2026-10-06', note: null, created_by: null, created_at: '2026-10-06T01:00:00Z' },
   ],
   reservedFundEntries: [entryRow({ id: 'e1', fund_id: 'f1', occurrence_date: '2026-11-01' }), entryRow({ id: 'e2', fund_id: 'f1', kind: 'release', amount_minor: 100000, created_by: BELLA, note: 'oops' }), entryRow({ id: 'e3', fund_id: 'f2', created_by: null })],
@@ -380,9 +380,9 @@ describe('split mode (spec 9.6)', () => {
   it('exports each settlement field by field, anonymized parties as null + Former member', () => {
     expect(w.settlements[0]).toEqual({
       id: 's1', payer_user_id: BELLA, payer_label: 'Bella', receiver_user_id: ME, receiver_label: 'Me Myself', amount_minor: 2500, currency: 'PHP', date: '2026-10-05', note: 'cash',
-      created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-05T01:00:00Z',
+      created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-05T01:00:00Z', transfer_transaction_id: 'tr1',
     })
-    expect(w.settlements[1]).toMatchObject({ payer_user_id: null, payer_label: 'Former member', receiver_user_id: null, created_by: null })
+    expect(w.settlements[1]).toMatchObject({ payer_user_id: null, payer_label: 'Former member', receiver_user_id: null, created_by: null, transfer_transaction_id: null })
   })
   it('only the named fields can reach the file, whatever the input carries', () => {
     const noisy = { id: 't1', method: 'equal' as const, payer: ME, email: 'x@y.z', shares: [{ user_id: ME, amount_minor: 1, secret: 'x' }] }
