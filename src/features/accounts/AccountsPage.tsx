@@ -14,6 +14,9 @@ import { createTransactionService } from '../transactions/transactionService'
 import type { Wallet } from '../wallets/wallet'
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, accountLock, allowsCreditLimit, allowsDueDay, canManageAccounts, creditFormValues, CREDIT_GROUP_NOTE, DELETE_NOTE, lockNote, ACCOUNT_GROUP_LABELS, groupAccounts, isCreditType, parseNewAccount, type Account, type AccountType } from './account'
 import { AccountCard } from './AccountCard'
+import { CardStatementPanel } from '../cards/CardStatementPanel'
+import { cardViews } from '../cards/cards'
+import { todayLocal } from '../transactions/transaction'
 import { createAccountService } from './accountService'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -26,10 +29,11 @@ const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '', creditLi
 export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
   const service = useMemo(() => (supabase ? createAccountService(supabase) : null), [])
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
-  const { items, syncedTick, cache } = useOffline()
+  const { items, syncedTick, cache, online } = useOffline()
   useWatchWallet(wallet.id)
   // "Installments: ₱X left" under a credit account with an active plan (spec 9.5): the recurring snapshot, plus this device's outbox. Nothing shown while plans are unknown.
-  const { data: recurring } = useRecurringData(wallet.id, userId)
+  const { data: recurring, reload: reloadRecurring } = useRecurringData(wallet.id, userId)
+  const today = useMemo(() => todayLocal(), [])
   const installmentsLeft = useMemo(() => {
     const s = recurring ? planSnapshot(recurring) : null
     return s ? installmentsLeftByAccount(s.plans, handledPayments(s.planLinks, items.filter((i) => i.wallet_id === wallet.id))) : new Map<string, number>()
@@ -82,6 +86,9 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   }, [load, syncedTick]) // syncedTick: a queued transaction just synced, so the server is the baseline now
   // Server baseline + pending outbox items (the same projection the Dashboard and Transactions use).
   const accounts = useMemo(() => (snap ? projectAccounts(snap, items, wallet.id) : null), [snap, items, wallet.id])
+
+  // Card statements (spec 7.2): the card terms from the recurring snapshot, the cards' server rows plus this device's outbox. Unknown until loaded.
+  const views = useMemo(() => (recurring?.cards && accounts ? cardViews(recurring.cards, accounts, items, wallet.id, today) : []), [recurring, accounts, items, wallet.id, today])
 
   // Accounts that queued transactions use. They count as used, so type/opening balance stay locked and delete is off.
   const pendingUse = useMemo(() => (snap ? pendingAccountUse(snap, items, wallet.id) : new Set<string>()), [snap, items, wallet.id])
@@ -154,6 +161,18 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
     const l = accountLock(a, pendingUse)
     return (
       <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)} reserved={reservedOn.get(a.id)}>
+        {a.type === 'credit_card' && (
+          <CardStatementPanel
+            account={a}
+            dueDay={a.dueDay ?? null}
+            view={views.find((v) => v.account.id === a.id)}
+            known={!!recurring?.cards}
+            isOwner={isOwner}
+            online={online}
+            today={today}
+            onChanged={() => void reloadRecurring()}
+          />
+        )}
         {isOwner && l.locked && (
           <small>{lockNote(l.pendingOnly)} {l.pendingOnly ? DELETE_NOTE.pending : DELETE_NOTE.server}</small>
         )}

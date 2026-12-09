@@ -6,6 +6,7 @@
  */
 import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
+import type { CardTermsRow, InterestSkip } from '../cards/cards'
 import type { InstallmentPlan } from '../installments/installments'
 import { kindOf, type Category } from '../categories/category'
 import type { EventAdjustment, WalletEvent } from '../events/events'
@@ -52,6 +53,9 @@ export interface WalletExportInput {
   /** The wallet's income plans and allocations with their lines (spec 12.4). Optional so callers without them still build a file. */
   incomePlans?: readonly IncomePlan[]
   incomeAllocations?: readonly Allocation[]
+  /** Card terms and Not charged marks (spec 7.2). Optional so callers without them still build a file. */
+  cardTerms?: readonly CardTermsRow[]
+  cardInterestSkips?: readonly InterestSkip[]
 }
 
 export interface ExportInput {
@@ -93,7 +97,7 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [] }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [], cardTerms = [], cardInterestSkips = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -154,6 +158,9 @@ export function buildExport(input: ExportInput) {
         }
       }),
       recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
+      // Card terms and Not charged marks (spec 7.2), field by field. Additive: schema_version stays 1. Rates are basis points (1% = 100).
+      card_terms: cardTerms.map((c) => ({ account_id: c.account_id, statement_day: c.statement_day, track_from: c.track_from, rate_bps: c.rate_bps, min_pct_bps: c.min_pct_bps, min_amount_minor: c.min_amount_minor === null ? null : Number(c.min_amount_minor), currency: wallet.currency })),
+      card_interest_skips: cardInterestSkips.map((s) => ({ account_id: s.account_id, statement_date: s.statement_date })),
       // Wishlist items of this wallet (spec 9.4), field by field. Additive: schema_version stays 1.
       wishlist_items: wishlistItems.map((i) => {
         const by = person(i.created_by, names)
@@ -293,6 +300,7 @@ export function buildExport(input: ExportInput) {
           installment_plan_id: t.installment_plan_id ?? null, // null with a number = from a deleted installment plan
           installment_number: t.installment_number ?? null,
           reserved_fund_id: t.reserved_fund_id ?? null, // null with no fund = not linked; an id with no fund in this file = from a deleted fund
+          interest_statement_date: t.interest_statement_date ?? null, // set on a confirmed card interest charge (spec 7.2)
         }
       }),
     }

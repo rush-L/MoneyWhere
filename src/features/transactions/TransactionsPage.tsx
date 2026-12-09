@@ -20,6 +20,7 @@ import { createInstallmentService } from '../installments/installmentService'
 import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
 import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
 import { createWishlistService } from '../wishlist/wishlistService'
+import { interestLinkError, interestMarker, interestPrefillNote, isInterestLocked, isInterestPrefill, withInterestLink } from '../cards/cards'
 import { capMessage, fundMarker, fundPrefillNote, fundSpendError, isFundLocked, isFundPrefill, withFundLink } from '../reserved/reserved'
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
@@ -294,7 +295,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   // Split (spec 9.6): only for an expense or an income, in a Split wallet or when editing one that already has a split. Changing the type drops the stored split: the form then starts from the new type's default (a new expense equal, anything else Not split). Of the linked entries a recurring confirmation (spec 9.3), Mark bought and Spend from fund show it (wishlist funding and installment payments are transfers); a new card purchase paid in installments shows it too (its fee follows the purchase).
   const existingSplit = editing && form.type === editing.type ? (splitById.get(editing.id) ?? null) : null
-  const splitVisible = (form.type === 'expense' || form.type === 'income') && (!link || isRecurringPrefill(link) || isWishlistPrefill(link) || isFundPrefill(link)) && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
+  const splitVisible = (form.type === 'expense' || form.type === 'income') && (!link || isRecurringPrefill(link) || isWishlistPrefill(link) || isFundPrefill(link) || isInterestPrefill(link)) && (wallet.mode === 'split' || !!existingSplit) && (!editing || splitsKnown)
   // Confirming a rule: the split starts from the rule's template against the current members (a participant who left is dropped, with a note).
   const templateStart = !editing && link && isRecurringPrefill(link) ? templateSplitState(link.splitTemplate, people) : null
   const splitEffective = splitState ?? templateStart?.state ?? initialSplitState({ defaultEqual: wallet.mode === 'split' && form.type === 'expense' && !editing && !(link && isRecurringPrefill(link)), existing: existingSplit, people })
@@ -355,9 +356,10 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     const wishlistLink = !editing && link && isWishlistPrefill(link) ? link : null
     const installmentLink = !editing && link && isInstallmentPrefill(link) ? link : null
     const fundLink = !editing && link && isFundPrefill(link) ? link : null
+    const interestLink = !editing && link && isInterestPrefill(link) ? link : null
     // Mark bought on an item with a fund: the expense carries the fund link when it is on the fund's account. "Spend from fund" of such a fund also caps the amount.
     const itemFundId = wishlistLink?.reservedFundId && wishlistLink.mode === 'buy' && parsed.value.type === 'expense' && parsed.value.account_id === wishlistLink.fundAccountId ? wishlistLink.reservedFundId : null
-    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : installmentLink ? installmentLinkError(installmentLink, parsed.value) : fundLink ? fundSpendError(fundLink, parsed.value) : null
+    const linkError = wishlistLink ? linkedTransferError(wishlistLink, parsed.value) : installmentLink ? installmentLinkError(installmentLink, parsed.value) : fundLink ? fundSpendError(fundLink, parsed.value) : interestLink ? interestLinkError(interestLink, parsed.value) : null
     if (linkError) return setFormError(linkError)
     if (wishlistLink?.capMinor !== undefined) {
       if (!itemFundId) return setFormError(`Spending from "${wishlistLink.fundName ?? 'the fund'}" records an expense from the fund's account.`)
@@ -388,7 +390,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setForm(blank(lastType.current))
       } else {
         // Not an optimistic row: the server stays the source of truth and load() below reconciles. A queued item already shows via `shown`.
-        await afterSave(await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value, newId), newId)
+        await afterSave(await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : interestLink ? withInterestLink(value, interestLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value, newId), newId)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
         setSplitState(null)
@@ -475,6 +477,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
   const fundLocked = !!editing && isFundLocked(editing) // type and account of an expense spent from a fund are locked (spec 12.3)
+  const interestLocked = !!editing && isInterestLocked(editing) // and of an interest charge (spec 7.2)
   // The other side's account is left out so the same account cannot be picked twice.
   const accountOptions = (exclude: string) =>
     localAccounts.filter((a) => !transfer || a.id !== exclude).map((a) => (
@@ -562,7 +565,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
                     {eventTagById.get(t.id) && <small className="tx-meta tx-event">Event: {eventTagById.get(t.id)!.name}{eventTagById.get(t.id)!.added ? ' (added)' : ''}</small>}
-                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
+                    <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{interestMarker(t) && <Badge tone="info">{interestMarker(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
                   </div>
                   <strong className="tx-amount"><Money minor={t.amount_minor} prefix={typeSign(t)} /></strong>
                 </div>
@@ -610,7 +613,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {accounts.length === 0 ? (
         txs && <State kind="empty">Add an account first (owner), then record transactions here.</State>
       ) : (
-        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isFundPrefill(link) ? 'Spend from fund' : link && isWishlistPrefill(link) ? prefillTitle(link) : link && isInstallmentPrefill(link) ? 'Confirm installment payment' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
+        <Dialog open={formOpen} onClose={closeForm} dismissible={!busy} sheet initialFocusRef={editing ? undefined : amountRef} title={editing ? 'Edit transaction' : link && isFundPrefill(link) ? 'Spend from fund' : link && isWishlistPrefill(link) ? prefillTitle(link) : link && isInstallmentPrefill(link) ? 'Confirm installment payment' : link && isInterestPrefill(link) ? 'Confirm interest charge' : link ? 'Confirm recurring transaction' : transfer ? 'New transfer' : 'New transaction'}>
           <form onSubmit={(e) => void save(e)} noValidate>
             {!editing && !link && speech.supported && (
               <div className="actions">
@@ -630,9 +633,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {link && isFundPrefill(link) && <p role="status" className="note">{fundPrefillNote(link)}</p>}
             {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
             {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
+            {link && isInterestPrefill(link) && <p role="status" className="note">{interestPrefillNote(link)}</p>}
+            {interestLocked && <p role="status" className="note">This expense is an interest charge, so its account and type can&apos;t change.</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
             {splitVisible && templateStart?.notes.map((n) => <p key={n} role="status" className="note">{n}</p>)}
-            <fieldset className="segmented" disabled={busy || !!link || fundLocked}>
+            <fieldset className="segmented" disabled={busy || !!link || fundLocked || interestLocked}>
               <legend>Type</legend>
               {(['expense', 'income', 'transfer'] as const).map((v) => (
                 <label key={v} className={`seg-${v}`}>
@@ -645,7 +650,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
               <input ref={amountRef} className="amount-input" inputMode="decimal" enterKeyHint="done" value={form.amount} placeholder="0.00" onChange={set('amount')} disabled={busy} />
             </Field>
             <Field label={transfer ? 'From Account' : 'Account'}>
-              <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked || (!editing && !!link && isFundPrefill(link))}>
+              <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked || interestLocked || (!editing && !!link && (isFundPrefill(link) || isInterestPrefill(link)))}>
                 <option value="">Choose…</option>
                 {accountOptions(form.destinationAccountId)}
               </select>

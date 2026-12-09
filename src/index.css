@@ -279,6 +279,18 @@ button:disabled { opacity: 0.6; cursor: default; }
 .account-limit { display: grid; gap: var(--s-1); width: 100%; justify-items: start; }
 .account-limit .meter { width: 100%; }
 .account-available, .account-due { color: var(--c-muted); }
+/* Card statements (spec 7.2): phone first, one column; long lines wrap instead of overflowing. */
+.card-statement { display: grid; gap: var(--s-1); width: 100%; min-width: 0; padding-top: var(--s-2); border-top: 1px solid var(--c-border); }
+.card-statement small { overflow-wrap: anywhere; }
+.card-statement .actions .btn { flex: 1 1 auto; }
+.statement-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.statement-item { display: grid; gap: var(--s-1); padding-bottom: var(--s-3); border-bottom: 1px solid var(--c-border); min-width: 0; }
+.statement-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.statement-item small { overflow-wrap: anywhere; }
+.statement-head { display: flex; justify-content: space-between; gap: var(--s-3); }
+@media (min-width: 640px) {
+  .card-statement .actions .btn { flex: 0 0 auto; }
+}
 @media (min-width: 640px) { .account-list { grid-template-columns: 1fr 1fr; align-items: start; } }
 @media (min-width: 1024px) { .account-groups { padding-bottom: 0; } }
 
