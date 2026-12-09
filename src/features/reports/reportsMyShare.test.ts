@@ -179,7 +179,7 @@ describe('Reports: My share in Income vs spending and the categories (spec 13.1 
     expect(none.mine.omitted).toEqual(['Family'])
     expect(none.months).toEqual(run(data).months)
   })
-  it('the CSVs of the three reports follow the toggle with My income, My spending and Net; the other files do not', () => {
+  it('the CSVs of the three reports follow the toggle with My income, My spending and Net; Budget performance adds My part; the other files do not', () => {
     const r = run(inputs([row('t1', 6000, 'B'), inc('i1', 9000, 'A')], [sp('t1', ['A', 2000], ['B', 4000])], []))
     const whole = reportFiles(r, null)
     const mine = reportFiles(r, shareReport(r.netWorth, 0))
@@ -193,7 +193,8 @@ describe('Reports: My share in Income vs spending and the categories (spec 13.1 
     expect(mine.incomeByCategory.slug).toBe('income-by-category-my-share')
     expect(fileText(mine.incomeByCategory)).toContain('Family,Pay,October 2026,90.00')
     expect(fileText(whole.spendingByCategory)).toContain('Family,Food,October 2026,60.00')
-    expect(mine.budgetPerformance).toEqual(whole.budgetPerformance)
+    expect(mine.budgetPerformance.slug).toBe('budget-performance-my-share') // report 17 adds My part
+    expect(whole.budgetPerformance.slug).toBe('budget-performance')
     expect(mine.accountAnalysis).toEqual(whole.accountAnalysis)
     expect(mine.spendingByMember).toEqual(whole.spendingByMember)
   })
