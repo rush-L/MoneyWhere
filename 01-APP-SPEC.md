@@ -365,7 +365,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Installments and loan schedules** are in section 9.5.
 
-**Not in this slice:** interest, minimum payments and statement cycles (all in `02-ROADMAP.md`).
+**Not in this slice:** credit-card interest, minimum payments and statement cycles (all in `02-ROADMAP.md`). Interest on loan schedules is in section 9.5.
 
 ---
 
@@ -714,7 +714,51 @@ All three need a connection and are never queued. They are refused while the wal
 - **Transaction list:** the purchase and fee are marked *Installment · Laptop*; a payment is labelled *Payment 3/12 · Laptop*.
 - **Notifications** (section 16): due and upcoming payments, in *Bills & dues*.
 
-**Not in this slice:** interest and amortization, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
+### Loan interest and amortization
+
+A **loan schedule** may carry an **interest rate**. Its payments are then an **amortized** schedule: equal monthly payments, each covering that month's interest on what is still owed and repaying part of the principal. Card installments stay without interest (their flat fee is unchanged; card interest is in section 25).
+
+**Extra plan fields** (loan schedules only)
+
+```text
+Interest rate        optional; % per year, 0.01 to 100.00, at most two decimals; stored as an integer in basis points
+                     (12.5% = 1250). Empty or 0 = no interest: the schedule is exactly the one above. Fixed once the plan exists
+Interest category    required when there is a rate, never without one; an expense category of the wallet (archived ones are
+                     left out of the picker, section 11.2). Can be changed later, like Note and Pay from
+```
+
+With a rate, **Principal** is the amount still owed when the schedule starts (not principal + interest). Plans without a rate, including every plan that exists today, are unchanged.
+
+**Calculation** (integer minor units only; no floating point anywhere, on the device or the server)
+
+- The rate is a nominal yearly rate compounded monthly: the **monthly rate** is *rate ÷ 12*, so in basis points *i = r ÷ 120,000*. Each payment covers one month of interest, whatever the gap between the plan's creation and the first payment date.
+- **Level payment** *A* = *P × i × (1 + i)ᴺ ÷ ((1 + i)ᴺ − 1)*, computed as an exact fraction of whole numbers and **rounded half up** to a whole minor unit.
+- For payment *k* = 1 … N, with *B₀ = P*: **interest** *Iₖ* = *Bₖ₋₁ × i* rounded half up; payments 1 … N − 1 are *A* with **principal part** *A − Iₖ*; the **last payment** repays the whole rest: principal part *Bₙ₋₁*, payment *Bₙ₋₁ + Iₙ*. *Bₖ* = *Bₖ₋₁* − principal part. So every rounding remainder lands in the **last payment**, the principal parts add up to *P* exactly and the balance after the last payment is exactly 0.
+- Example: ₱100,000.00 at 12% a year in 12 payments: monthly rate 1%, payment 1 is ₱8,884.88 (₱1,000.00 interest + ₱7,884.88 principal), payments 2 to 11 are ₱8,884.88, the last is ₱8,884.85; total interest ₱6,618.53.
+- **Refused** (on the device and by the server, same rule): a schedule where any principal part before the last is below one minor unit or the balance before the last payment is not above zero (*"The amount is too small for this rate and number of payments."*), and one whose total of payments is above the largest safe amount (9,007,199,254,740,991 minor units). Intermediate products use arbitrary-precision integers (BigInt on the device, `numeric` on the server), so they never overflow.
+- The device and the server compute the same schedule from the same three numbers (principal, rate, number of payments); nothing per-payment is stored.
+
+**Interest is recorded when a payment is confirmed**
+
+- Confirming payment *k* of a plan with a rate records the payment transfer as today (offline outbox, link fields, one per payment). When the server inserts that linked transfer, it also records, **in the same statement**, an **interest expense** on the loan account: amount *Iₖ* from the schedule, the plan's interest category, the payment's date, note *"Interest · payment k of N"*, recorded by and paid by the person who confirmed, not split. A replay of the same transfer (same id) never records a second one. An interest of 0 records nothing.
+- So the loan's balance moves by the principal part only: the transfer brings it toward zero by the payment, the interest expense moves it back by the interest (section 8). Owed, Net Worth and the account still come from the balance only. The interest is **spending** in the month it is paid (budgets, Total Spent, Reports); the transfer is never spending.
+- The interest is always the **scheduled** *Iₖ*, also when the person changes the payment's amount or date at confirm. The schedule is not recalculated from the actual balance; to settle early, record the payment and **End plan**.
+- The interest expense carries a server-set link to its payment (`interest_for_transaction_id`, never settable or changeable by a client). **Deleting the payment deletes its interest expense in the same statement**; the delete confirmation says so (*"Its interest expense of ₱X is deleted with it."*). The interest expense is otherwise a normal expense: it can be edited (amount, category, date, note, payer, split) or deleted on its own by the normal permissions, and it is labelled *Loan interest* in the transaction list.
+- No interest is recorded for a confirmation recorded without a link (plan deleted meanwhile). A confirmation after *End plan* is recorded with its link and its interest.
+- **Offline:** the payment is queued as today; the interest expense appears once the payment has synced (until then the loan shows the payment without its interest, and the confirm dialog says *"The interest of ₱X is recorded when this payment syncs."*).
+
+**Where it shows**
+
+- The loan-schedule form shows the rate and interest category, and its preview adds the interest: *11 payments of ₱8,884.88, then ₱8,884.85 (total ₱106,618.53, interest ₱6,618.53)*.
+- The plan view shows the rate and, for a plan with a rate, the **amortization schedule**: for each payment its date, amount and status, with its interest, principal part and balance after in three small columns under it (the same stacked row on a phone and on wider screens), plus the total interest.
+- The confirm dialog note adds *"₱1,000.00 interest + ₱7,884.88 principal."*
+- *Remaining* (*₱X left*) stays the sum of the scheduled payments not yet handled, interest included.
+
+**Permissions:** as for any plan. Creating a schedule with a rate is open to the Owner and Members; changing the interest category follows *change Note and Pay from* (creator while a member, or the Owner). The interest expense needs no extra right: it is written by the server as part of a confirmation any current member may make. A category used by a plan as its interest category cannot be deleted until the plan is changed or deleted; the error names the plan.
+
+**Export:** each plan's rate (basis points) and interest category id, and each transaction's `interest_for_transaction_id`.
+
+**Not in this slice:** interest and amortization on card installments (card interest is its own item, section 25), add-on (flat) interest, other compounding or day-count methods, a rate that changes over time, recalculating the schedule after an extra or missed payment, more than 60 payments, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
 
 ## 9.6 Split mode
 
@@ -1678,7 +1722,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1920,6 +1964,8 @@ Test:
 - Owed, Net Worth, Total Spent and budgets: the purchase and fee are spending at purchase; payments are transfers and never spending
 - RLS: owner and member create; member changes/ends/deletes own only; owner manages all including anonymized; any member confirms; non-member, former member, other wallet and anon denied on plans and linked inserts; the plan's fixed fields cannot be updated; an account used by a plan cannot be deleted
 - Account deletion anonymizes plans; export includes plans and link fields
+- Loan interest: level payment and each interest rounded half up, remainder on the last payment, principal parts sum to the principal and the final balance is 0 (worked example; 1 bp and 100%; N = 2 and 60; large principal near the safe limit; refused too-small and over-limit schedules); a rate of 0 gives exactly the plain schedule; rate parsing (two decimals, bounds, no floats); device and server compute identical schedules for a grid of inputs
+- Loan interest recording: confirming a linked payment records the interest expense in the same insert (online and outbox replay), a replay records it once, an unlinked or deleted-plan payment records none, deleting the payment deletes it, editing the payment leaves it; a card plan with a rate, a rate without a category, a category of another wallet or an income category, and changing the rate are refused; RLS: owner and member create schedules with a rate; member changes the interest category of own plans only, owner of all; non-member, former member, other wallet and anon denied; a category used by a plan cannot be deleted
 
 ### Events
 
@@ -2064,7 +2110,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split follow-ups: cross-wallet settlement transfers, a transfer amount different from the settlement, linking an existing transfer, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a transfer between two accounts of the wallet, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
-| Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
+| Credit-card interest, minimum payments, statements; loan follow-ups: add-on (flat) interest, variable or changing rates, recalculating after extra payments, more than 60 payments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, and amortized loan schedules with an interest rate (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |

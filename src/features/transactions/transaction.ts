@@ -19,11 +19,13 @@ export interface TransactionRow extends Transaction {
   /** Set only on a payment confirmed from an installment plan (spec 9.5); never changed. The plan id goes null when the plan is deleted, the number stays ("From a deleted installment plan"). Absent in older snapshots. */
   installment_plan_id?: string | null
   installment_number?: number | null
+  /** Set only by the server on the interest expense it records with a payment of a loan schedule with a rate (spec 9.5): the payment's id. Deleting the payment deletes this expense. Absent in older snapshots. */
+  interest_for_transaction_id?: string | null
   /** Set only on an expense spent from a reserved fund (spec 12.3); never changed, and the expense's type and account stay locked. The id stays when the fund is deleted ("From a deleted fund"). Absent in older snapshots. */
   reserved_fund_id?: string | null
 }
 
-export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id, installment_plan_id, installment_number, reserved_fund_id'
+export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id, installment_plan_id, installment_number, reserved_fund_id, interest_for_transaction_id'
 
 export interface TransactionInput {
   type: string
