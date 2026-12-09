@@ -22,6 +22,7 @@ describe('helpers', () => {
     const who = (id: string | null) => (id === 'a' ? 'Alice' : id === null ? 'Former member' : 'Bella')
     expect(settlementPaidText({ transfer_transaction_id: 't', payer_user_id: 'a', receiver_user_id: 'b' }, who)).toBe('Alice paid Bella')
     expect(settlementPaidText({ transfer_transaction_id: 't', payer_user_id: null, receiver_user_id: 'b' }, who)).toBe('Former member paid Bella')
+    expect(settlementPaidText({ transfer_transaction_id: 't', payer_user_id: 'b', receiver_user_id: 'me' }, (id) => (id === 'me' ? 'You' : 'Bella'))).toBe('Bella paid you')
   })
   it('blocks a missing or repeated account', () => {
     expect(parseTransferAccounts('', 'b').ok).toBe(false)

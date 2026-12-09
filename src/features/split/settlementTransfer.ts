@@ -24,7 +24,10 @@ export function transferRoute(r: { from: string; to: string } | undefined, name:
 }
 
 /** Who paid whom, for the transaction list: "Alice paid Bella". */
-export const settlementPaidText = (l: SettlementLink, who: (id: string | null) => string): string => `${who(l.payer_user_id)} paid ${who(l.receiver_user_id)}`
+export const settlementPaidText = (l: SettlementLink, who: (id: string | null) => string): string => {
+  const to = who(l.receiver_user_id)
+  return `${who(l.payer_user_id)} paid ${to === 'You' ? 'you' : to}`
+}
 
 /** The same account twice, or one missing: what the dialog blocks before saving. */
 export function parseTransferAccounts(from: string, to: string): { ok: true } | { ok: false; error: string } {

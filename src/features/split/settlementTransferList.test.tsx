@@ -57,7 +57,7 @@ describe('a transfer that belongs to a settlement', () => {
     render(<TransactionsPage wallet={wallet()} userId="me" />)
     expect(await screen.findByText('Settlement · GCash → BPI')).toBeTruthy()
     expect(screen.getByText('Settlement', { selector: 'span' })).toBeTruthy() // the badge
-    expect(screen.getByText(/Bella paid You/)).toBeTruthy()
+    expect(screen.getByText(/Bella paid you/)).toBeTruthy()
   })
   it('has no Edit or Delete and says where to delete it', async () => {
     render(<TransactionsPage wallet={wallet()} userId="me" />)
