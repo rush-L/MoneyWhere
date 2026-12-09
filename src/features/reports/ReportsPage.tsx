@@ -31,6 +31,8 @@ import {
 import { fileText, reportFiles, transactionsFile, type CsvFile } from './reportCsv'
 import { createReportsServiceFor } from './reportsService'
 import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, type ShareReport } from './share'
+import { ReservedFundsSection } from './ReservedFundsSection'
+import { useReportFunds } from './useReportFunds'
 
 const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
 
@@ -175,14 +177,18 @@ export function ReportsPage({ userId }: { userId: string }) {
     const offs = selectionKeyNow.split(',').map((id) => subscribeWalletChanges(client, id, () => setChanged(true)))
     return () => offs.forEach((off) => off())
   }, [selectionKeyNow, online])
+  const [fundsReload, setFundsReload] = useState(0) // Refresh and Retry also reload the Reserved funds report's fund data
+  const reportFunds = useReportFunds(selectedIds, userId, fundsReload)
   const refresh = () => {
     setChanged(false)
+    setFundsReload((n) => n + 1)
     for (const id of idsRef.current) void load(id, false) // state (period, detail month, toggle) is untouched; the page keeps its scroll
   }
 
   const retry = () => {
     const ids = Object.keys(failed)
     setFailed({})
+    setFundsReload((n) => n + 1)
     for (const id of ids) void load(id, false)
   }
 
@@ -309,7 +315,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       ) : (
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
-          <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} />
+          <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
         </>
       )}
     </>
@@ -346,7 +352,7 @@ function TransactionsDownload({ months, wallets, loaded, items, userId }: { mont
   )
 }
 
-function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void }) {
+function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
   const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
   const files = useMemo(() => reportFiles(r, shareView, whoseShare), [r, shareView, whoseShare])
@@ -390,6 +396,7 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
       <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
+      {reserved}
 
       <div className="card">
         <Section title="Budget performance" actions={<CsvButton file={files.budgetPerformance} months={months} />}>

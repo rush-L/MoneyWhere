@@ -1123,7 +1123,7 @@ created_by          system-set
 
 **Reserve and release**
 
-- **Reserve** adds money to the fund and **Release** takes it back. Each is an **entry** with an amount greater than zero, a date (today by default), an optional note and its creator. Entries are never transactions: they move no money, and income, spending, balances, Total Balance, Owed, Net Worth, Budgets, Events and Reports are unchanged by them.
+- **Reserve** adds money to the fund and **Release** takes it back. Each is an **entry** with an amount greater than zero, a date (today by default), an optional note and its creator. Entries are never transactions: they move no money, and income, spending, balances, Total Balance, Owed, Net Worth, Budgets, Events and the other Reports are unchanged by them; the Reserved funds report (section 13.1, report 16) shows them.
 - Entries cannot be edited. A mistake is corrected by an opposite entry, and the fund lists every entry with its date and creator.
 - **Reserved** (per fund) = reserve entries − release entries − linked expenses, never shown below zero. When it would be below zero (for example two devices spent from the fund at the same time), the fund shows ₱0 reserved and *Overspent by ₱X*; reserving more covers that first.
 - **Progress** (only when a target is set) = Reserved ÷ target, shown as *Fully reserved* at 100% or more, with *Left to reserve* = target − Reserved, never below zero.
@@ -1204,7 +1204,7 @@ End date        optional, on or after the start date; the last possible occurren
 
 The notification centre (section 16) has a **Reserved funds** group for the wallet's funds: scheduled reserves due or upcoming, *Fully reserved*, a target date within 7 days or passed while not fully reserved, an overspent fund, and an over-reserved account.
 
-**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, funds in Reports, and reserving automatically from income (income plans are advisory, section 12.4).
+**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, and reserving automatically from income (income plans are advisory, section 12.4).
 
 ## 12.4 Income plans
 
@@ -1396,6 +1396,18 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - A snapshot saved before this change has no settlements, and one without usable splits cannot give the balance either: offline, *My share* of Net Worth **names that wallet and leaves it out**, never showing the equal share without the balance. *Whole wallets* is unaffected.
    - The Net Worth CSV in *My share* adds a *Split balance* column.
 
+**Reserved funds** (added to the reports above)
+
+16. **Reserved funds.** A **Reserved funds** report shows how the selected wallets' reserved funds (section 12.3) changed over the period, from the fund entries and linked expenses that already exist. It writes nothing and changes no other report.
+   - **Per month:** *Reserved* = the reserve entries dated in the month, *Released* = the release entries dated in the month, *Spent from funds* = the linked expenses dated in the month, *Reserved at month end* and *Available to spend* at month end. The chart shows *Reserved at month end* and *Available to spend*; the table has every figure.
+   - **Reserved at month end** = for each fund, its reserve entries − release entries − linked expenses dated on or before the month's last day, never below zero (the same rule as section 12.3), summed over the funds. **Available to spend** = the Net Worth report's month-end Total Balance (report 5) − Reserved at month end, negative when over-reserved. For the current month every entry and linked expense counts, as today's balance does (report 5), so for one wallet in the current month both equal the Dashboard's *Reserved* and *Available to spend*.
+   - **Detail month:** each fund with its account, Reserved, Released, Spent from funds and Reserved at month end, labelled with its wallet when several are selected, and *Overspent by ₱X* when its entries and expenses fall below zero. A fund is listed when it had an entry or a linked expense in that month or holds money at its end.
+   - **Deleted funds** are not shown: deleting a fund deletes its entries, so its history is gone. Their linked expenses (*From a deleted fund*) still count as spending in every other report, but not as *Spent from funds*. A note says so.
+   - **Wallet-wide only:** the *Whole wallets / My share* toggle does not apply here, like Budget performance. Without any fund in the selected wallets the report shows *No reserved funds in the selected wallets.*
+   - Pending, syncing and failed linked expenses count, as on the Dashboard; blocked and conflicted ones do not. Fund entries are never queued.
+   - **Data:** the report reads each selected wallet's funds, entries and linked expenses (the same data and device snapshot as the Dashboard and the Reserved view; every member can already read them). Fund changes are not broadcast, so they show on **Refresh** or the next open. A wallet whose funds can't be loaded and have no snapshot, or that is left out of Net Worth, is **named and left out** of this report, never counted as zero.
+   - **CSV:** *Download CSV* saves the monthly table (*Month, Reserved, Released, Spent from funds, Reserved at month end, Available to spend*) as `moneywhere-reserved-funds-<from>-to-<to>.csv`, with the same format as the other report CSVs. No fund names, notes or creators.
+
 The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
 **Rules**
@@ -1418,7 +1430,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 - Loading, error with retry, and empty states: no wallet selected, no transactions in the period, and no budgets in the period.
 - When the server can't be reached, each wallet is read from the reports snapshot this device saved the last time it was loaded, as section 14 describes. A selected wallet without a snapshot is left out of the totals, and a visible note names it. It is never left out silently.
 
-**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split of the account figures (for example ownership percentages), *My share* in Budget performance and Account analysis, and membership history for past months.
+**Out of scope:** forecasting, ranges shorter than a month, a share other than an equal split of the account figures (for example ownership percentages), *My share* in Budget performance, Account analysis and Reserved funds, a fund's history after it is deleted, and membership history for past months.
 
 ---
 
@@ -1837,6 +1849,7 @@ Test:
 - My share in other reports: split shares by stored share, user not a participant gets nothing, unsplit fully to the user only when they paid or received it; equals the *You* line of *Whose share*; categories add up to My spending and My income; subcategory rolls up; last-year month uses the same rule; settlements never counted; pending with a split counts, blocked and conflicted do not; one toggle drives all four reports and is remembered; CSVs follow it; a snapshot without payers or splits is named and left out; Budget performance, Account analysis and member reports unchanged
 - My share of Net Worth with split balances: equal share + net from splits and settlements dated on or before month end (a split or settlement dated after it not counted, the current month counts all); owed adds, owes subtracts; a wallet without splits unchanged; Split balance column and CSV column; a former member's open balance not redistributed; a snapshot without settlements or splits is named and left out of My share only
 - CSV: report files equal the on-screen tables (pending counted, blocked and conflicted not); transactions file has exactly the listed columns, no ids, recorded-by or emails, *You* / name / *Former member*, status pending; amounts with two decimals from minor units (including negative and the safe-integer bound); quotes, commas and newlines in notes; formula-like cells prefixed; byte-order mark
+- Reserved funds report: entries and linked expenses dated in the month and on or before month end (a later one not counted, the current month counts all); per-fund clamp at zero with *Overspent by*; Available = month-end Total Balance − Reserved, equal to the Dashboard for one wallet in the current month; a deleted fund's linked expenses not counted as spent from funds; pending linked expense counts, blocked and conflicted do not; several wallets sum; a wallet without funds data or Net Worth data named and left out; no funds shows the empty state; CSV equals the monthly table
 - Live updates: a change on a selected wallet shows the banner and changes no figure until Refresh; Refresh keeps period, detail month and toggle; unselected wallets are not subscribed; subscriptions end on leaving Reports
 
 ### Wishlist
@@ -1896,7 +1909,7 @@ Test:
 
 - Reserved = reserve − release − linked expenses; *Overspent by* when below zero; progress at 0, 99.99%, exactly 100% and over; no progress without a target
 - Free per account and Available to spend per wallet, including pending outbox expenses; over-reserved account and negative Available; asset accounts without funds have Free = balance
-- Reserve and release are never transactions: balances, Total Balance, Net Worth, Budgets, Events and Reports are unchanged by them
+- Reserve and release are never transactions: balances, Total Balance, Net Worth, Budgets, Events and every report except Reserved funds are unchanged by them
 - UI caps: reserve ≤ Free, release ≤ Reserved, Spend from fund ≤ Reserved
 - Linked expense: offline create counts at once and syncs; edit amount moves Reserved; delete gives it back; type or account change refused on the server and BLOCKED offline; insert after the fund was deleted is recorded without the link; wishlist purchase carrying both links
 - Server: a fund link on income, a transfer, another account or another wallet's fund is refused; a credit account for a fund is refused; account change refused while the fund has linked expenses; a wishlist item or event links to at most one fund and to the fund's wallet only; deleting the item or event clears the link; an account holding a fund cannot be deleted
@@ -2020,7 +2033,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
-| Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved, funds in Reports | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3) |
+| Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, event choice queued offline, event comparisons across wallets, in Reports or by payer, comparison CSV | Events with a budget, summary, cover, adjustments (also from the transaction form), repeat with *Create next*, comparison, *Compare events* and notifications are in section 12.2 |
 | Offline writes for non-transaction data | Offline writes are transactions only |
