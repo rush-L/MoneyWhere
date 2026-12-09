@@ -8,6 +8,7 @@ import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
+import { WishlistCard } from '../wishlist/WishlistCard'
 import { UpcomingDueCard } from '../recurring/UpcomingDueCard'
 import type { DuePrefill } from '../recurring/UpcomingDueCard'
 import type { SplitBaseline } from '../split/split'
@@ -50,7 +51,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd, onWishlist }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void; /** Open the Wishlist tab (the Wishlist card's View wishlist). */ onWishlist: () => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -99,16 +100,16 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} onWishlist={onWishlist} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
-  const { items, syncedTick, cache, online } = useOffline()
+  const { items, budgetItems, syncedTick, cache, online } = useOffline()
   useWatchWallet(wallet.id)
   const seq = useRef(0) // newest load wins: an older fetch resolving late must not overwrite fresher data
   const itemsRef = useRef(items)
@@ -133,7 +134,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
     void load(syncedTick === tick0.current)
   }, [load, syncedTick]) // syncedTick: a queued transaction just synced, so the server is the baseline now
   // Server baseline + pending outbox items; recomputed live, no refetch when the queue changes.
-  const data = useMemo(() => (snap ? projectDashboard(snap, items, wallet.id) : null), [snap, items, wallet.id])
+  const data = useMemo(() => (snap ? projectDashboard(snap, items, wallet.id, undefined, budgetItems) : null), [snap, items, budgetItems, wallet.id])
   useEffect(() => {
     if (!autoBalances || !snap) return
     onAutoBalances()
@@ -223,6 +224,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
           </div>
         )}
       </div>
+      <WishlistCard wallet={wallet} userId={userId} onOpen={onWishlist} />
     </>
   )
 }

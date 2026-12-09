@@ -5,7 +5,11 @@ import { ARCHIVED_MESSAGE } from '../../wallets/wallet'
 import { CATEGORY_KIND_MESSAGE, createTransactionService, isCategoryKindError, isWalletArchivedError, TransactionError } from '../../transactions/transactionService'
 import { createCache, type Cache } from '../db/cache'
 import { openOfflineDb } from '../db/idb'
+import { BudgetError, createBudgetService } from '../../budgets/budgetService'
+import type { Budget } from '../../budgets/budget'
 import { createOutbox, type Outbox, type OutboxItem } from '../outbox/outbox'
+import { editBudget as editBudgetItem, enqueueBudget, listBudgetItems, removeBudget as removeBudgetItem, type BudgetOutboxItem, type BudgetPayload } from '../outbox/budgetOutbox'
+import { sendBudgetItem } from '../sync/sendBudgetItem'
 import { classifyFailure, ITEM_BOUGHT_MESSAGE, ItemBoughtError, OCCURRENCE_TAKEN_MESSAGE, OccurrenceTakenError, PAYMENT_TAKEN_MESSAGE, PaymentTakenError, SplitRefusedError } from '../sync/errors'
 import { subscribeWalletChanges, type RealtimeStatus } from '../realtime/walletChanges'
 import { sendItem } from '../sync/sendItem'
@@ -16,6 +20,8 @@ interface OfflineValue {
   online: boolean
   /** The signed-in user's outbox, oldest first (all statuses). */
   items: readonly OutboxItem[]
+  /** The signed-in user's offline budget changes, oldest first (all statuses). Never part of `items`. */
+  budgetItems: readonly BudgetOutboxItem[]
   /** Bumps whenever a sync run confirmed an item or a Realtime change arrived for the watched wallet; pages reload server data on change. */
   syncedTick: number
   /** Connection state of the watched wallet's Realtime channel. Optional: the app works without it. */
@@ -24,7 +30,7 @@ interface OfflineValue {
   setWatchedWallet: (walletId: string | null) => void
   cache: Cache | null
   /** Online with an empty queue: straight to Supabase. Otherwise (or if the network fails): queued on the device. */
-  saveTransaction: (walletId: string, t: NewTransaction) => Promise<'synced' | 'queued'>
+  saveTransaction: (walletId: string, t: NewTransaction, id?: string) => Promise<'synced' | 'queued'>
   /**
    * Edit / delete. A transaction with an open outbox item is folded into it (one mutation reaches the server).
    * Otherwise online goes through the version-aware RPC; if Supabase is unreachable, the user's OWN transaction is
@@ -33,6 +39,14 @@ interface OfflineValue {
    */
   editTransaction: (walletId: string, row: TxRef, t: NewTransaction) => Promise<'synced' | 'queued'>
   deleteTransaction: (walletId: string, row: TxRef) => Promise<'synced' | 'queued'>
+  /**
+   * Monthly budgets (owner only, enforced by the server). Same rules as transactions: an open item for the budget is
+   * folded into; otherwise online goes straight to the version-aware RPC and a network failure queues the SAME ids;
+   * offline queues. Throws a message safe to show (BudgetConflictError when someone changed the budget first).
+   */
+  saveBudget: (walletId: string, b: { category_id: string; month: string; amount_minor: number; rollover: boolean }) => Promise<'synced' | 'queued'>
+  editBudget: (walletId: string, budget: Budget, change: { amount_minor: number; rollover: boolean }) => Promise<'synced' | 'queued'>
+  deleteBudget: (walletId: string, budget: Budget) => Promise<'synced' | 'queued'>
   /** Keep server version: drop a CONFLICT/BLOCKED item. */
   discardItem: (id: string) => Promise<void>
   /** A FRESH IndexedDB read (not React state): does this user's outbox hold ANY item, in any status? Read-only. */
@@ -60,6 +74,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   const [stores, setStores] = useState<{ outbox: Outbox; cache: Cache } | null>(null)
   const [opened, setOpened] = useState(false) // the IndexedDB open attempt has finished (either way)
   const [items, setItems] = useState<readonly OutboxItem[]>([])
+  const [budgetItems, setBudgetItems] = useState<readonly BudgetOutboxItem[]>([])
   const [syncedTick, setSyncedTick] = useState(0)
   const [watchedWallet, setWatchedWallet] = useState<string | null>(null)
   const [realtime, setRealtime] = useState<RealtimeStatus>('DISCONNECTED')
@@ -82,23 +97,28 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   }, [])
 
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
+  const budgetService = useMemo(() => (supabase ? createBudgetService(supabase) : null), [])
   const syncRef = useRef<(() => Promise<void>) | null>(null)
 
   // Outbox view + sync triggers: session available / app start (this effect), browser back online, queueing.
   useEffect(() => {
     if (!stores) return
-    const refresh = () => void stores.outbox.list(userId).then(setItems, (e) => console.error('[offline]', e))
+    const refresh = () => {
+      void stores.outbox.list(userId).then(setItems, (e) => console.error('[offline]', e))
+      void listBudgetItems(stores.outbox, userId).then(setBudgetItems, (e) => console.error('[offline]', e))
+    }
     refresh()
     const off = stores.outbox.subscribe(refresh)
     const sync = createSyncer(async () => {
       // Offline: no attempt at all. An attempt that fails still marks the item "may have reached the server", which
       // would make an offline-created transaction uneditable; an item that was never sent can still be edited.
-      if (!navigator.onLine || !txService) return { synced: 0, conflicted: 0, stoppedBy: null }
+      if (!navigator.onLine || !txService || !budgetService) return { synced: 0, conflicted: 0, stoppedBy: null }
       const r = await syncOutbox({
         outbox: stores.outbox,
         userId,
         currentUserId: () => userRef.current,
         send: (i) => sendItem(txService, i),
+        sendBudget: (i) => sendBudgetItem(budgetService, i),
       })
       if (r.synced + r.conflicted > 0) setSyncedTick((n) => n + 1)
       return r
@@ -115,7 +135,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
       off()
       removeEventListener('online', onOnline)
     }
-  }, [stores, txService, userId])
+  }, [stores, txService, budgetService, userId])
 
   // Realtime = invalidation only: a (debounced) change bumps the same tick a finished sync does, and pages reload.
   // The provider is keyed on the user, so logout / user switch unmounts this effect and closes the channel.
@@ -138,8 +158,8 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   }, [watchedWallet])
 
   const saveTransaction = useCallback(
-    async (walletId: string, t: NewTransaction) => {
-      const id = crypto.randomUUID() // the one UUID: local row, IndexedDB, Supabase
+    async (walletId: string, t: NewTransaction, givenId?: string) => {
+      const id = givenId ?? crypto.randomUUID() // the one UUID: local row, IndexedDB, Supabase (a caller may supply it, e.g. to set an event choice after the save)
       if (navigator.onLine && txService && stores && (await stores.outbox.listSyncable(userId)).length === 0) {
         try {
           await txService.send(id, userId, t)
@@ -209,12 +229,73 @@ export function OfflineProvider({ userId, children }: { userId: string; children
       ),
     [mutateOrQueue, txService, stores, userId],
   )
+  // Budgets: the same decision flow as saveTransaction / mutateOrQueue, over the budget outbox items.
+  const budgetWrite = useCallback(
+    async (budgetId: string, o: { createNew: boolean; direct: (mutationId: string) => Promise<void>; queue: (mutationId: string) => Promise<void>; fold: () => Promise<void>; version?: number }) => {
+      if (!stores) throw new Error('Offline storage is unavailable on this device. Connect to the internet and try again.')
+      if (!o.createNew && (await listBudgetItems(stores.outbox, userId)).some((i) => i.id === budgetId)) {
+        await o.fold() // an open item for this budget: fold into it (throws OutboxBusyError if it cannot be)
+        void syncRef.current?.()
+        return 'queued' as const
+      }
+      const mutationId = crypto.randomUUID()
+      if (navigator.onLine && budgetService && (!o.createNew || (await stores.outbox.listSyncable(userId)).length === 0)) {
+        try {
+          await o.direct(mutationId)
+          return 'synced' as const
+        } catch (e) {
+          if (!(e instanceof BudgetError) || classifyFailure(e.cause) !== 'network') throw e
+          // unreachable: fall through to the queue with the SAME ids, so a committed-but-lost response replays as ALREADY_APPLIED
+        }
+      }
+      if (!o.createNew && o.version === undefined) throw new Error('This budget was saved before offline changes were supported. Connect to the internet to change it.')
+      await o.queue(mutationId)
+      void syncRef.current?.()
+      return 'queued' as const
+    },
+    [stores, budgetService, userId],
+  )
+  const saveBudget = useCallback(
+    (walletId: string, b: { category_id: string; month: string; amount_minor: number; rollover: boolean }) => {
+      const id = crypto.randomUUID() // the one UUID of the new budget: IndexedDB and Supabase
+      const payload: BudgetPayload = { category_id: b.category_id, month: b.month, amount_minor: b.amount_minor, rollover: b.rollover }
+      return budgetWrite(id, {
+        createNew: true,
+        direct: (mid) => budgetService!.create(walletId, b, id, mid),
+        queue: (mid) => enqueueBudget(stores!.outbox, { id, user_id: userId, wallet_id: walletId, payload, mutation_id: mid }),
+        fold: async () => {},
+      })
+    },
+    [budgetWrite, budgetService, stores, userId],
+  )
+  const editBudget = useCallback(
+    (walletId: string, budget: Budget, change: { amount_minor: number; rollover: boolean }) =>
+      budgetWrite(budget.id, {
+        createNew: false,
+        version: budget.version,
+        direct: (mid) => budgetService!.update(walletId, budget.id, budget.version, change, mid),
+        queue: (mid) => editBudgetItem(stores!.outbox, { id: budget.id, user_id: userId, wallet_id: walletId, expected_version: budget.version!, payload: change, base: budget, mutation_id: mid }),
+        fold: () => editBudgetItem(stores!.outbox, { id: budget.id, user_id: userId, wallet_id: walletId, expected_version: budget.version ?? 0, payload: change, base: budget }),
+      }),
+    [budgetWrite, budgetService, stores, userId],
+  )
+  const deleteBudget = useCallback(
+    (walletId: string, budget: Budget) =>
+      budgetWrite(budget.id, {
+        createNew: false,
+        version: budget.version,
+        direct: (mid) => budgetService!.remove(walletId, budget.id, budget.version, mid),
+        queue: (mid) => removeBudgetItem(stores!.outbox, { id: budget.id, user_id: userId, wallet_id: walletId, expected_version: budget.version ?? null, base: budget, mutation_id: mid }),
+        fold: () => removeBudgetItem(stores!.outbox, { id: budget.id, user_id: userId, wallet_id: walletId, expected_version: budget.version ?? null, base: budget }),
+      }),
+    [budgetWrite, budgetService, stores, userId],
+  )
   const discardItem = useCallback(async (id: string) => void (await stores?.outbox.discard(id)), [stores])
   const hasPendingChanges = useCallback(async () => (stores ? stores.outbox.hasAny(userId) : false), [stores, userId])
 
   const value = useMemo(
-    () => ({ online, items, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, discardItem, hasPendingChanges }),
-    [online, items, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, discardItem, hasPendingChanges],
+    () => ({ online, items, budgetItems, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, discardItem, hasPendingChanges }),
+    [online, items, budgetItems, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, discardItem, hasPendingChanges],
   )
   // Pages load on mount: wait for the (millisecond) IndexedDB open so their first read can already use the snapshot
   // instead of starting a network request that offline can only fail slowly.

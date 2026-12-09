@@ -1,5 +1,6 @@
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import type { OutboxStatus } from './outbox/outbox'
+import { BUDGET_CATEGORY_GONE, BUDGET_DUPLICATE_CONFLICT, BUDGET_NOT_OWNER } from './sync/sendBudgetItem'
 import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, SETTLEMENT_TRANSFER_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
 
 /** Shown whenever data comes from this device's snapshot instead of the server. */
@@ -17,6 +18,30 @@ export function syncCounts(items: readonly { wallet_id: string; status: string }
 }
 
 export type SyncTone = 'info' | 'warn' | 'error'
+
+/**
+ * The same for a budget change (spec 12): plain language only. `editable`: never sent, so nothing can be in doubt.
+ * `lastError`: a BLOCKED item says why (not the owner, category gone, duplicate month); CONFLICT says the server's budget won.
+ */
+export function describeBudgetSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted: boolean, lastError?: string | null): { text: string; tone: SyncTone; editable: boolean } {
+  switch (status) {
+    case 'PENDING':
+      return attempted
+        ? { text: '↻ Waiting to sync. It can be changed again once the server confirms it.', tone: 'info', editable: false }
+        : { text: '↻ Saved on this device · waiting to sync', tone: 'info', editable: true }
+    case 'SYNCING':
+      return { text: '↻ Syncing…', tone: 'info', editable: false }
+    case 'FAILED':
+      return { text: '⚠ Not synced yet. It is saved on this device and will be retried automatically.', tone: 'warn', editable: false }
+    case 'BLOCKED':
+      if (lastError?.includes(BUDGET_NOT_OWNER)) return { text: `⚠ Not synced: ${BUDGET_NOT_OWNER} Dismiss it to see the budget as the server has it.`, tone: 'error', editable: false }
+      if (lastError?.includes(BUDGET_CATEGORY_GONE)) return { text: `⚠ Not synced: ${BUDGET_CATEGORY_GONE} Dismiss it to see the budget as the server has it.`, tone: 'error', editable: false }
+      return { text: "⚠ Not synced: the server rejected this budget change. It exists only on this device and isn't counted by the server. Dismiss it to see the budget as the server has it.", tone: 'error', editable: false }
+    case 'CONFLICT':
+      if (lastError?.includes(BUDGET_DUPLICATE_CONFLICT)) return { text: `⚠ Your offline budget wasn't applied: ${BUDGET_DUPLICATE_CONFLICT}`, tone: 'error', editable: false }
+      return { text: "⚠ Your offline budget change wasn't applied: someone changed this budget first. The server version is shown.", tone: 'error', editable: false }
+  }
+}
 
 /**
  * What the user is told about a transaction the server has not confirmed. Plain language only: raw error text

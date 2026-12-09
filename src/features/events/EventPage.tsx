@@ -21,7 +21,7 @@ import { compareWithNormal, previousFigures } from './eventCompare'
 import { CompareLine, EventComparison } from './EventComparison'
 import { eventLinks, eventRows, mayAdjust, pendingTransactionIds, useEventData } from './eventData'
 import { EventExpenses } from './EventExpenses'
-import { canCreateNext, nextEventPrefill } from './eventRepeat'
+import { canCreateNext, hasNextEvent, nextEventPrefill } from './eventRepeat'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
@@ -31,7 +31,7 @@ import { canEndNow, coverText, daysLeftLabel, eventExpenses, eventStatus, eventS
 const FORMER_LABEL = 'A former member'
 
 /** One event: spent vs budget and, once it has started, the summary (spec 12.2). Owners also edit, end it early and delete it here. */
-export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1 }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2 }) {
+export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1, onCompareSeries }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2; onCompareSeries?: (eventId: string) => void }) {
   const { items, online } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
@@ -122,6 +122,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
       </div>
       <p className="ev-cover-text">{coverText(event, data.accounts, data.categories)}</p>
       {repeat && <p className="ev-cover-text">{repeat}</p>}
+      {onCompareSeries && (event.previousEventId || hasNextEvent(event, data.events)) && <div className="actions"><Button variant="secondary" onClick={() => onCompareSeries(event.id)}>Compare the series</Button></div>}
 
       <div className="card">
         <EventProgressLine title="Event budget" label={`${event.name} budget used`} line={total} />

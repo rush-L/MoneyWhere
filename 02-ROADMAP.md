@@ -90,7 +90,7 @@ Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CH
 
 ## Offline Writes for Non-Transaction Data
 
-Offline creation and edits for wallets, accounts, categories, budgets and membership. Today only transaction create/edit/delete work offline.
+Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, funds, plans and rules).
 
 ## Notifications
 
@@ -142,7 +142,7 @@ Buy
 
 The feature should discourage impulsive purchases and unnecessary debt.
 
-Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Possible follow-ups, not requirements: reminders (with Notifications), a Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), actions on the Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 
@@ -161,13 +161,13 @@ A Purchase Budget should allow users to:
 
 Purchase Budgets should eventually share the broader **Reserved Funds** concept with Events and other financial goals.
 
-Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds (Income budgeting plans).
+Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section, and a Reserved funds report (reserved, released, spent from funds and Available to spend per month) into section 13.1. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, and allocating income to funds (Income budgeting plans).
 
 ---
 
 ## Events / Event Planning
 
-Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, and event notifications. What follows here remains future work: automatic next events, overlapping events with different covers, and reports across several events.
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form and a *Compare events* page for several events of a wallet. What follows here remains future work: automatic next events, overlapping events with different covers, event reports across wallets or in Reports, and comparing payers across events.
 
 Treat events as **future financial commitments**, not merely calendar reminders.
 
