@@ -45,8 +45,17 @@ function memberFile(slug: string, series: readonly Series[], months: readonly st
   }
 }
 
-/** The budget table: a month without budgets reads *No budgets* and has no amounts, as on screen. */
-function budgetFile(r: CombinedReport): CsvFile {
+/** The budget table: a month without budgets reads *No budgets* and has no amounts, as on screen. In My share a *My part* column follows *Budgeted spent* (report 17). */
+function budgetFile(r: CombinedReport, mine: boolean): CsvFile {
+  if (mine) {
+    return {
+      slug: 'budget-performance-my-share',
+      header: ['Month', 'Budgeted', 'Budgeted spent', 'My part', 'Remaining', 'Exceeded'],
+      rows: r.months.map((m, i): CsvCell[] => (m.budgetCount === 0
+        ? [monthLabel(m.month), '', '', '', '', exceededLabel(m)]
+        : [monthLabel(m.month), moneyCell(m.totalBudgeted), moneyCell(m.budgetedSpent), moneyCell(r.mine.budgeted[i] ?? 0), moneyCell(m.totalRemaining), exceededLabel(m)])),
+    }
+  }
   return {
     slug: 'budget-performance',
     header: ['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded'],
@@ -97,6 +106,16 @@ export interface ReportFiles {
   budgetPerformance: CsvFile
   netWorth: CsvFile
   accountAnalysis: CsvFile
+  forecast: CsvFile
+}
+
+/** The Forecast table (report 18): the current month and the next two, as on screen. */
+export function forecastFile(r: CombinedReport): CsvFile {
+  return {
+    slug: 'forecast',
+    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth'],
+    rows: r.forecast.months.map((m): CsvCell[] => [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth)]),
+  }
 }
 
 /**
@@ -112,9 +131,10 @@ export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseS
     incomeByCategory: mine ? categoryFile('income-by-category-my-share', r.mine.income, months) : categoryFile('income-by-category', r.income, months),
     spendingByMember: whoseShare ? memberFile('spending-by-member-whose-share', r.members.expenseByShare, months) : memberFile('spending-by-member', r.members.expense, months),
     incomeByMember: whoseShare ? memberFile('income-by-member-whose-share', r.members.incomeByShare, months) : memberFile('income-by-member', r.members.income, months),
-    budgetPerformance: budgetFile(r),
+    budgetPerformance: budgetFile(r, mine),
     netWorth: netWorthFile(r, share),
     accountAnalysis: accountFile(r),
+    forecast: forecastFile(r),
   }
 }
 
