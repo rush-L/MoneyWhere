@@ -18,7 +18,7 @@ import { formatDay, todayLocal } from '../transactions/transaction'
 import { participantLabel } from '../wallets/membership'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import {
-  blankItem, boughtIds, canManageItem, capabilities, coversLeft, fundingChoices, hasLinked, HINT_COVERS, HINT_NOTE, itemFigures, itemStatus, itemToInput, linkedView, NEEDS_CONNECTION,
+  ASK_LATER_DAYS, ASK_LATER_LABEL, askLaterDate, blankItem, boughtIds, canManageItem, capabilities, coversLeft, fundingChoices, hasLinked, HINT_COVERS, HINT_NOTE, itemFigures, itemStatus, itemToInput, linkedView, NEEDS_CONNECTION,
   parseItem, PRIVATE_LABEL, sectionItems, STATUS_LABEL, WAIT_LABEL, wishlistPrefill, withItemFund, workTime, workTimeText,
   type ItemInput, type ItemStatus, type QuickPrefill, type WaitChoice, type WishlistItem, type WishlistMode, type WishlistWalletData,
 } from './wishlist'
@@ -51,6 +51,7 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
   const [busy, setBusy] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [askId, setAskId] = useState<string | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
 
   const view = useMemo(() => (data ? linkedView(data.linked, outbox) : null), [data, outbox])
@@ -178,6 +179,7 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
           <div className="actions wl-decide">
             <Button disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'planned'), 'Kept as planned')}>Keep</Button>
             <Button variant="secondary" disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'cancelled'), 'Dropped')}>Drop</Button>
+            <Button variant="ghost" disabled={!online} onClick={() => setAskId(item.id)}>Ask me later</Button>
           </div>
         )}
         <div className="actions wl-actions">
@@ -213,6 +215,13 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     )
 
   const detail = rows.find((r) => r.item.id === detailId)
+  const askRow = rows.find((r) => r.item.id === askId && r.status === 'still_want')
+  function askLater(days: (typeof ASK_LATER_DAYS)[number]) {
+    if (!askRow) return
+    const until = askLaterDate(today, days)
+    setAskId(null)
+    void act(() => service!.askLater(askRow.item.id, until), `We'll ask again on ${formatDay(until)}`)
+  }
   const detailTxs = detail && view ? view.listed.filter((t) => t.wishlist_item_id === detail.item.id) : []
   const accName = (id: string | null | undefined) => detail?.wd?.accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const moveLocked = !!editing && !!view && hasLinked(editing.id, view)
@@ -277,6 +286,17 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
             <Button type="submit" disabled={busy || !online}>{busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Item'}</Button>
           </div>
         </form>
+      </Dialog>
+
+      <Dialog open={!!askRow} onClose={() => setAskId(null)} sheet title="Ask me again">
+        {askRow && (
+          <div className="section">
+            <p className="field-hint">We'll ask Still want it? again on that date.</p>
+            <div className="actions wl-decide">
+              {ASK_LATER_DAYS.map((d) => <Button key={d} variant="secondary" disabled={!online} onClick={() => askLater(d)}>{ASK_LATER_LABEL[d]}</Button>)}
+            </div>
+          </div>
+        )}
       </Dialog>
 
       <Dialog open={!!detail} onClose={() => setDetailId(null)} sheet title={detail ? detail.item.name : 'Item'}>
