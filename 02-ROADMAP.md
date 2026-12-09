@@ -392,6 +392,8 @@ Future notifications for relevant financial events, reminders, commitments, and 
 
 Allow users to attach receipts or supporting documents to financial records.
 
+A first slice, **receipts on saved transactions** (photos or PDFs, private storage, limits, clean-up on delete), was promoted into the spec (section 9.7). Still open here, and not requirements: attaching while adding a transaction or offline, receipts in the data export, receipts on wishlist items or events, and reading amounts from a receipt.
+
 ---
 
 ## Advanced Reports
