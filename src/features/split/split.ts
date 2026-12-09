@@ -16,9 +16,11 @@ export interface Settlement {
   /** The recorder; null once their account was deleted (only the owner can delete such a settlement). */
   created_by: string | null
   created_at: string
+  /** The transfer recorded together with it (spec 9.6); null for a plain settlement. Absent in snapshots saved before the transfer existed. */
+  transfer_transaction_id?: string | null
 }
 
-export const SETTLEMENT_COLUMNS = 'id, payer_user_id, receiver_user_id, amount_minor, date, note, created_by, created_at'
+export const SETTLEMENT_COLUMNS = 'id, payer_user_id, receiver_user_id, amount_minor, date, note, created_by, created_at, transfer_transaction_id'
 
 /** What the server has for one wallet: every split expense and every settlement. Saved with the dashboard snapshot. */
 export interface SplitBaseline {
