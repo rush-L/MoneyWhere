@@ -76,7 +76,7 @@ export function classifyFailure(e: unknown): FailureKind {
   if (f.status === 0 || (!f.code && /failed to fetch|networkerror|network request failed|load failed/.test(msg))) return 'network'
   if (f.status === 401 || f.code === 'PGRST301' || f.code === 'PGRST303') return 'transient' // token expired; refresh then retry
   if ((f.status ?? 0) >= 500 || f.code?.startsWith('08')) return 'transient'
-  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
+  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
   return 'transient'
 }
 
@@ -92,5 +92,15 @@ export const FUND_LINK_LOCKED_CODE = 'MW009'
 export class FundLinkLockedError extends IntegrityError {
   constructor() {
     super(FUND_LINK_LOCKED_MESSAGE)
+  }
+}
+
+/** Shown for an edit or delete the server refused because the transfer belongs to a settlement (spec 9.6). */
+export const SETTLEMENT_TRANSFER_MESSAGE = 'This transfer belongs to a settlement. Delete the settlement in Balances instead.'
+/** SQLSTATE the database raises for a direct edit or delete of a settlement's transfer (spec 9.6). A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export const SETTLEMENT_TRANSFER_CODE = 'MW024'
+export class SettlementTransferLockedError extends IntegrityError {
+  constructor() {
+    super(SETTLEMENT_TRANSFER_MESSAGE)
   }
 }
