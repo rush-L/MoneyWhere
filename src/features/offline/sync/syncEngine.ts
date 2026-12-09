@@ -1,4 +1,5 @@
 import type { BudgetOutboxItem } from '../outbox/budgetOutbox'
+import type { FundEntryOutboxItem } from '../outbox/fundEntryOutbox'
 import type { Outbox, OutboxItem } from '../outbox/outbox'
 import { classifyFailure, describeFailure, IntegrityError } from './errors'
 
@@ -19,6 +20,8 @@ export interface SyncDeps {
    * 'conflict': the budget was changed by someone else first. Without it a budget item is BLOCKED, never sent.
    */
   sendBudget?: (item: BudgetOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /** The same for reserve / release entries (kind 'fund_entry'). Without it an entry item is BLOCKED, never sent. */
+  sendFundEntry?: (item: FundEntryOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
 }
 
 export interface SyncResult {
@@ -46,10 +49,13 @@ export async function syncOutbox(d: SyncDeps): Promise<SyncResult> {
     if (!live) continue
     try {
       const isBudget = 'kind' in live && live.kind === 'budget'
+      const isEntry = 'kind' in live && live.kind === 'fund_entry'
       if (isBudget && !d.sendBudget) throw new IntegrityError('No budget sender; budget change not sent.')
-      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : d.send(live as OutboxItem))
+      if (isEntry && !d.sendFundEntry) throw new IntegrityError('No entry sender; entry not sent.')
+      if ('kind' in live && !isBudget && !isEntry) throw new IntegrityError('Unknown change type; not sent.')
+      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : isEntry ? d.sendFundEntry!(live as FundEntryOutboxItem) : d.send(live as OutboxItem))
       if (result === 'conflict' || (typeof result === 'object' && result !== null)) {
-        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
+        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isEntry ? 'The fund was changed first; the server version was kept.' : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
         conflicted++ // like BLOCKED: independent of later items, never retried
         continue
       }

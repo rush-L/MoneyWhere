@@ -8,14 +8,16 @@ import { addDays } from '../../domain/finance'
 import { todayLocal } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
 import { UpcomingDueCard } from './UpcomingDueCard'
+import type { FundEntryOutboxItem } from '../offline/outbox/fundEntryOutbox'
 
-const offline = { items: [] as unknown[], online: true }
+const saveFundEntry = vi.fn().mockResolvedValue('synced')
+const offline = { items: [] as unknown[], fundEntryItems: [] as FundEntryOutboxItem[], online: true, saveFundEntry }
 vi.mock('../offline/hooks/OfflineProvider', () => ({ useOffline: () => offline }))
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 vi.mock('./useRecurringData', () => ({
   useRecurringData: () => ({ data: { rules: [], skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] }, stale: false, checking: false, reload: vi.fn() }),
 }))
-const fundService = { addEntry: vi.fn().mockResolvedValue(undefined), skip: vi.fn().mockResolvedValue(undefined) }
+const fundService = { skip: vi.fn().mockResolvedValue(undefined) }
 vi.mock('../reserved/reservedFundService', () => ({ createReservedFundService: () => fundService }))
 
 const wallet = { id: 'w1', name: 'Home', currency: 'PHP', mode: 'shared_log', role: 'owner', createdAt: '2026-01-01T00:00:00Z', archivedAt: null } as Wallet
@@ -32,7 +34,9 @@ const renderCard = (d: DashboardInputs | null, onReload = vi.fn()) => render(<Up
 
 beforeEach(() => {
   offline.online = true
-  fundService.addEntry.mockClear()
+  offline.fundEntryItems = []
+  saveFundEntry.mockClear()
+  saveFundEntry.mockResolvedValue('synced')
   fundService.skip.mockClear()
 })
 afterEach(cleanup)
@@ -80,7 +84,7 @@ describe('Upcoming & due: scheduled reserves (spec 12.3)', () => {
     expect((screen.getByLabelText('Amount (₱)') as HTMLInputElement).value).toBe('200.00') // min(500, Left to reserve 200)
     expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe(due)
     await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
-    expect(fundService.addEntry).toHaveBeenCalledWith('f1', expect.objectContaining({ kind: 'reserve', amount_minor: 20000, occurrence_date: due }))
+    expect(saveFundEntry).toHaveBeenCalledWith('w1', 'f1', expect.objectContaining({ kind: 'reserve', amount_minor: 20000, occurrence_date: due }))
     expect(onReload).toHaveBeenCalled()
   })
   it('Skip stores the skip and reloads', async () => {
@@ -90,11 +94,27 @@ describe('Upcoming & due: scheduled reserves (spec 12.3)', () => {
     expect(fundService.skip).toHaveBeenCalledWith('f1', addDays(today, -3))
     expect(onReload).toHaveBeenCalled()
   })
-  it('offline: Reserve and Skip are disabled and the connection note is shown', () => {
+  it('offline: Reserve works and is queued (no reload), Skip is disabled with the note (spec 14)', async () => {
     offline.online = false
-    renderCard(inputs([fund()]))
-    expect((screen.getByRole('button', { name: /^Reserve for Christmas/ }) as HTMLButtonElement).disabled).toBe(true)
+    saveFundEntry.mockResolvedValue('queued')
+    const onReload = vi.fn()
+    renderCard(inputs([fund()]), onReload)
     expect((screen.getByRole('button', { name: /^Skip Reserve for Christmas/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText('Changing reserved funds needs an internet connection.')).toBeTruthy()
+    expect(screen.getByText('Skipping a scheduled reserve needs an internet connection. Reserve works offline.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Reserve for Christmas/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reserve' }))
+    expect(saveFundEntry).toHaveBeenCalledWith('w1', 'f1', expect.objectContaining({ occurrence_date: addDays(today, -3) }))
+    expect(onReload).not.toHaveBeenCalled()
+  })
+  it('a queued reserve for the occurrence handles it at once; a BLOCKED one does not', () => {
+    const due = addDays(today, -3)
+    const item = (status: FundEntryOutboxItem['status']): FundEntryOutboxItem => ({ kind: 'fund_entry', seq: 1, id: 'q1', op: 'CREATE', wallet_id: 'w1', user_id: 'me', fund_id: 'f1', payload: { kind: 'reserve', amount_minor: 50000, entry_date: due, note: null, occurrence_date: due }, created_at: today, status, attempt_count: 0, last_error: null })
+    offline.fundEntryItems = [item('PENDING')]
+    renderCard(inputs([fund()]))
+    expect(screen.queryByText('Reserve for Christmas')).toBeNull()
+    cleanup()
+    offline.fundEntryItems = [item('BLOCKED')]
+    renderCard(inputs([fund()]))
+    expect(screen.getByText('Reserve for Christmas')).toBeTruthy()
   })
 })

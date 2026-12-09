@@ -5,7 +5,8 @@ import { classifyPayments, handledPayments, installmentPrefill, paymentTitle, ty
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { projectAccounts } from '../offline/localFinance'
 import { EntryDialog } from '../reserved/EntryDialog'
-import { buildFunds, freeOf, NEEDS_CONNECTION as FUNDS_NEEDS_CONNECTION, reserveTitle, scheduledReserves, type ScheduledReserve } from '../reserved/reserved'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
+import { buildFunds, freeOf, SKIP_NEEDS_CONNECTION, reserveTitle, scheduledReserves, type ScheduledReserve } from '../reserved/reserved'
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { staleNote } from '../offline/syncLabels'
 import { formatDay, todayLocal } from '../transactions/transaction'
@@ -35,10 +36,10 @@ const byDate = (a: DueRow, b: DueRow) => (a.date < b.date ? -1 : a.date > b.date
  * archived wallet. A failed load shows nothing rather than blocking the Dashboard.
  *
  * Scheduled reserves of the wallet's funds (spec 12.3) are listed after the recurring occurrences and installment payments, from the
- * Dashboard's own snapshot (`dashboard`: accounts, funds, entries, skips) so they match the Reserved view. Reserve and Skip need a connection.
+ * Dashboard's own snapshot (`dashboard`: accounts, funds, entries, skips) so they match the Reserved view. Reserve works offline (queued like any entry, spec 14); Skip needs a connection.
  */
 export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, onReload }: { wallet: Wallet; userId: string; onConfirm: (p: DuePrefill) => void; dashboard?: DashboardInputs | null; onReload?: () => void }) {
-  const { items, online } = useOffline()
+  const { items, online, fundEntryItems = NO_ENTRY_ITEMS, saveFundEntry } = useOffline()
   const { data, stale, checking, reload } = useRecurringData(wallet.id, userId)
   const today = useMemo(() => todayLocal(), [])
   const [busyKey, setBusyKey] = useState<string | null>(null)
@@ -63,9 +64,9 @@ export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, o
   const reserves = useMemo(() => {
     if (!dashboard?.funds) return null
     const mine = items.filter((i) => i.wallet_id === wallet.id)
-    const figures = buildFunds(dashboard.funds, mine, wallet.id)
+    const figures = buildFunds(dashboard.funds, mine, wallet.id, fundEntryItems)
     return { figures, accounts: projectAccounts(dashboard, mine, wallet.id), lists: scheduledReserves(figures.funds, dashboard.funds.skips, today) }
-  }, [dashboard, items, wallet.id, today])
+  }, [dashboard, items, fundEntryItems, wallet.id, today])
   const reserveCount = reserves ? reserves.lists.due.length + reserves.lists.upcoming.length : 0
 
   if (isArchived(wallet) || !data || !lists || (lists.due.length === 0 && lists.upcoming.length === 0 && reserveCount === 0)) return null
@@ -119,7 +120,7 @@ export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, o
           <strong className="due-amount"><Money minor={r.suggested} /></strong>
         </div>
         <div className="actions">
-          <Button disabled={!online || busyKey !== null} onClick={() => setReserving(r)} aria-label={`Reserve for ${r.view.fund.name}, ${formatDay(r.date)}`}>Reserve</Button>
+          <Button disabled={busyKey !== null} onClick={() => setReserving(r)} aria-label={`Reserve for ${r.view.fund.name}, ${formatDay(r.date)}`}>Reserve</Button>
           <Button variant="secondary" disabled={!online || busyKey !== null} onClick={() => void skipReserve(r)} aria-label={`Skip ${title}, ${formatDay(r.date)}`}>{busyKey === key ? 'Skipping…' : 'Skip'}</Button>
         </div>
       </li>
@@ -177,7 +178,7 @@ export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, o
       <Section title="Upcoming & due">
         {stale && <p role="status" className="note">{staleNote(checking)}</p>}
         {!online && <p role="status" className="note">{NEEDS_CONNECTION}</p>}
-        {!online && reserveCount > 0 && <p role="status" className="note">{FUNDS_NEEDS_CONNECTION}</p>}
+        {!online && reserveCount > 0 && <p role="status" className="note">{SKIP_NEEDS_CONNECTION}</p>}
         {error && <p role="alert" className="error">{error}</p>}
         {(lists.due.length > 0 || (reserves?.lists.due.length ?? 0) > 0) && (
           <>
@@ -193,7 +194,7 @@ export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, o
           </>
         )}
       </Section>
-      {reserving && fundService && (
+      {reserving && (
         <EntryDialog
           open
           onClose={() => setReserving(null)}
@@ -201,7 +202,7 @@ export function UpcomingDueCard({ wallet, userId, onConfirm, dashboard = null, o
           fundName={reserving.view.fund.name}
           cap={reserveFree}
           occurrence={{ date: reserving.date, suggested: reserving.suggested }}
-          save={async (v) => { await fundService.addEntry(reserving.view.fund.id, v); onReload?.() }}
+          save={async (v) => { if ((await saveFundEntry(wallet.id, reserving.view.fund.id, v)) === 'synced') onReload?.() }}
         />
       )}
     </div>

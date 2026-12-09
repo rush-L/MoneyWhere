@@ -11,14 +11,16 @@ import { supabase } from '../../lib/supabase'
 import { isCreditType } from '../accounts/account'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { projectAccounts } from '../offline/localFinance'
-import { describeSync, staleNote } from '../offline/syncLabels'
+import { describeEntrySync, describeSync, staleNote } from '../offline/syncLabels'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
+import { FundEntryIssues } from './FundEntryIssues'
 import { participantLabel } from '../wallets/membership'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import { isWishlistItemOpen, wishlistFundPrefill, type QuickPrefill } from '../wishlist/wishlist'
 import { EntryDialog, type Occurrence } from './EntryDialog'
 import { FundCard } from './ReservedOverview'
 import { FundFormDialog } from './FundFormDialog'
-import { canDeleteFund, canSpendFrom, freeOf, fundSchedule, fundSpendPrefill, handledReserveKeys, linkLabel, nextScheduledDate, NEEDS_CONNECTION, scheduledReserves, scheduleText, skipsOfFund } from './reserved'
+import { canDeleteFund, canSpendFrom, freeOf, FUND_ENTRIES_PENDING, fundSchedule, fundSpendPrefill, handledReserveKeys, linkLabel, nextScheduledDate, NEEDS_CONNECTION, scheduledReserves, scheduleText, skipsOfFund } from './reserved'
 import { buildFunds } from './reserved'
 import { useReservedData } from './reservedData'
 import { createReservedFundService } from './reservedFundService'
@@ -28,7 +30,7 @@ import type { EntryKind } from '../../domain/finance'
 
 /** One fund: its entries and linked expenses, newest first, with Reserve, Release, Spend from fund, Edit and Delete (spec 12.3). */
 export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, backLabel = 'Reserved' }: { wallet: Wallet; userId: string; fundId: string; onBack: () => void; onSpend: (p: QuickPrefill) => void; level?: 1 | 2; backLabel?: string }) {
-  const { items, online } = useOffline()
+  const { items, online, fundEntryItems = NO_ENTRY_ITEMS, saveFundEntry } = useOffline()
   const { data, stale, checking, error, reload } = useReservedData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
   const canWrite = useCanWriteFunds(stale)
@@ -38,12 +40,15 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [queuedNote, setQueuedNote] = useState(false)
   const archived = isArchived(wallet)
 
   const header = <PageHeader title="Fund" level={level} onBack={onBack} backLabel={backLabel} />
   if (error && !data) return <>{header}{online ? <State kind="error" action={<Button onClick={() => void reload()}>Retry</Button>}>{error}</State> : <State kind="empty">This fund isn&apos;t saved on this device yet. Connect to the internet to see it.</State>}</>
   if (!data) return <>{header}<State kind="loading">Loading fund…</State></>
-  const figures = buildFunds(data, items, wallet.id)
+  const figures = buildFunds(data, items, wallet.id, fundEntryItems)
+  // Reserve and Release work offline from the saved fund (spec 14); every other fund write needs a fresh server view.
+  const canEnter = !!saveFundEntry
   const view = figures.funds.find((f) => f.fund.id === fundId)
   if (!view) return <>{header}<State kind="empty">This fund no longer exists.</State></>
 
@@ -97,10 +102,12 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
       />
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {!online && <p className="note info">{NEEDS_CONNECTION}</p>}
+      {queuedNote && fundEntryItems.some((i) => i.fund_id === fund.id && i.status !== 'BLOCKED' && i.status !== 'CONFLICT') && <p role="status" className="note info">Saved on this device. It will sync when you&apos;re back online.</p>}
+      <FundEntryIssues walletId={wallet.id} fundId={fund.id} fundName={() => fund.name} />
       <FundCard view={view} accountName={account?.name ?? 'Unknown account'} creator={who(fund.created_by)} link={linkLabel(fund, itemNames, eventNames)}>
         <div className="actions rf-actions">
-          <Button disabled={!canWrite || busy} onClick={() => { setActionError(null); setOccurrence(null); setEntryKind('reserve') }}>Reserve</Button>
-          <Button variant="secondary" disabled={!canWrite || busy || view.reserved <= 0} onClick={() => { setActionError(null); setEntryKind('release') }}>Release</Button>
+          <Button disabled={!canEnter || busy} onClick={() => { setActionError(null); setOccurrence(null); setEntryKind('reserve') }}>Reserve</Button>
+          <Button variant="secondary" disabled={!canEnter || busy || view.reserved <= 0} onClick={() => { setActionError(null); setEntryKind('release') }}>Release</Button>
           <Button variant="secondary" disabled={!canSpendFrom(archived, view.reserved)} onClick={spend}>Spend from fund</Button>
         </div>
         {archived && <p className="note info">This wallet is archived, so nothing can be spent from the fund. Funds can still be changed.</p>}
@@ -111,7 +118,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
         <div className="card ev-confirm" role="alertdialog" aria-label="Delete this fund?">
           <p>Delete this fund? Its entries are removed and its money is released. Your transactions and balances are not affected; expenses spent from it keep a note that they came from a deleted fund.</p>
           <div className="actions">
-            <Button variant="danger" disabled={busy} onClick={() => void run(() => service!.remove(fund.id), onBack)}>Confirm delete</Button>
+            <Button variant="danger" disabled={busy} onClick={() => void run(async () => { if (fundEntryItems.some((i) => i.fund_id === fund.id)) throw new Error(FUND_ENTRIES_PENDING); await service!.remove(fund.id) }, onBack)}>Confirm delete</Button>
             <Button variant="ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</Button>
           </div>
         </div>
@@ -130,7 +137,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
                   <li key={o.date}>
                     <span className="rf-item"><strong>{formatDate(o.date)}{o.overdue && <> <Badge tone="over">Overdue</Badge></>}</strong><small>Suggested {formatPeso(o.suggested)}</small></span>
                     <span className="actions">
-                      <Button disabled={!canWrite || busy} onClick={() => { setActionError(null); setOccurrence({ date: o.date, suggested: o.suggested }); setEntryKind('reserve') }} aria-label={`Reserve for ${formatDate(o.date)}`}>Reserve</Button>
+                      <Button disabled={!canEnter || busy} onClick={() => { setActionError(null); setOccurrence({ date: o.date, suggested: o.suggested }); setEntryKind('reserve') }} aria-label={`Reserve for ${formatDate(o.date)}`}>Reserve</Button>
                       <Button variant="secondary" disabled={!canWrite || busy} onClick={() => void run(async () => { await service!.skip(fund.id, o.date); await reload() })} aria-label={`Skip ${formatDate(o.date)}`}>Skip</Button>
                     </span>
                   </li>
@@ -159,12 +166,15 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
         <Section title="Entries">
           {view.entries.length === 0 ? <p className="ev-empty">No entries yet. Reserve money to start.</p> : (
             <ul className="rf-list">
-              {view.entries.map((e) => (
-                <li key={e.id}>
-                  <span className="rf-item"><strong>{e.kind === 'reserve' ? 'Reserved' : 'Released'}</strong><small>{formatDate(e.entry_date)} · {who(e.created_by)}{e.note ? ` · ${e.note}` : ''}</small></span>
-                  <Money minor={e.amount_minor} prefix={e.kind === 'reserve' ? '+' : '−'} />
-                </li>
-              ))}
+              {view.entries.map((e) => {
+                const d = e.pending ? describeEntrySync(e.pending.status === 'SYNCED' ? 'PENDING' : e.pending.status, e.pending.last_error) : null
+                return (
+                  <li key={e.id}>
+                    <span className="rf-item"><strong>{e.kind === 'reserve' ? 'Reserved' : 'Released'}</strong><small>{formatDate(e.entry_date)} · {who(e.created_by)}{e.note ? ` · ${e.note}` : ''}</small>{d && <small>{d.text}</small>}</span>
+                    <Money minor={e.amount_minor} prefix={e.kind === 'reserve' ? '+' : '−'} />
+                  </li>
+                )
+              })}
             </ul>
           )}
         </Section>
@@ -189,17 +199,23 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
         </Section>
       </div>
 
+      {canEnter && (
+        <EntryDialog
+          open={entryKind !== null}
+          onClose={() => setEntryKind(null)}
+          kind={entryKind ?? 'reserve'}
+          fundName={fund.name}
+          cap={entryKind === 'release' ? view.reserved : free}
+          occurrence={occurrence}
+          save={async (v) => {
+            const r = await saveFundEntry(wallet.id, fund.id, v)
+            setQueuedNote(r === 'queued')
+            if (r === 'synced') await reload()
+          }}
+        />
+      )}
       {canWrite && service && (
         <>
-          <EntryDialog
-            open={entryKind !== null}
-            onClose={() => setEntryKind(null)}
-            kind={entryKind ?? 'reserve'}
-            fundName={fund.name}
-            cap={entryKind === 'release' ? view.reserved : free}
-            occurrence={occurrence}
-            save={async (v) => { await service.addEntry(fund.id, v); await reload() }}
-          />
           <FundFormDialog
             open={editOpen}
             onClose={() => setEditOpen(false)}
