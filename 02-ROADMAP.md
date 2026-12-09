@@ -364,6 +364,24 @@ Loans now show what is owed, an optional due day and count in Owed and Net Worth
 
 ---
 
+## Dark Mode
+
+The rebrand (2026-12-09) gives the app a light theme on cream with Deep Navy chrome. A dark scheme is not built yet.
+
+Direction:
+
+* One override block of the existing `--c-*` tokens (`:root` in `src/index.css`), following `prefers-color-scheme`, with an optional manual switch in Profile.
+* Every text and border token rechecked for AA on the dark surfaces, and the status, chart and category colours with them.
+* Gold stays decorative; the full-colour logo already sits on navy, so it can stay unchanged.
+
+---
+
+## Refresh User Guide Screenshots
+
+The user guide on branch `docs/user-guide` (not yet on `main`) has screenshots in `docs/user-guide/images/` that show the old teal theme and the ₱ icon. Retake them with the new brand before or after it merges.
+
+---
+
 ## Push Notifications
 
 Future notifications for relevant financial events, reminders, commitments, and planning activities.
