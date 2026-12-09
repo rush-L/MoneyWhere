@@ -36,6 +36,11 @@ const item = (o: Partial<BudgetOutboxItem>): BudgetOutboxItem => ({
   kind: 'budget', seq: 1, id: 'b1', op: 'UPDATE', wallet_id: 'w1', user_id: 'me', mutation_id: 'm', expected_version: 1, base: b1,
   payload: { amount_minor: 900000, rollover: false }, created_at: '', status: 'PENDING', attempt_count: 0, last_error: null, ...o,
 })
+/** A queued answer, as the provider gives it: the item is now in the outbox. */
+const queuedWith = (i: BudgetOutboxItem) => async () => {
+  offline.budgetItems = [i]
+  return 'queued'
+}
 const open = async (role: 'owner' | 'member' = 'owner') => {
   render(<BudgetsPage wallet={wallet(role)} userId="me" />)
   await screen.findByRole('listitem')
@@ -65,7 +70,7 @@ describe('Budgets page: offline changes', () => {
     expect(screen.getAllByText(/9,000\.00/).length).toBeGreaterThan(0) // the projected amount, not the server's 8,000.00
   })
   it('add sends the parsed budget; a queued answer says it is saved on this device', async () => {
-    offline.saveBudget.mockResolvedValue('queued')
+    offline.saveBudget.mockImplementation(queuedWith(item({ op: 'CREATE', id: 'new', base: null, payload: { category_id: 'food', month: MONTH, amount_minor: 150000, rollover: false } })))
     await open()
     await userEvent.click(screen.getByRole('button', { name: '+ Add budget' }))
     await userEvent.selectOptions(screen.getByLabelText('Category'), 'food')
@@ -73,6 +78,22 @@ describe('Budgets page: offline changes', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add Budget' }))
     await waitFor(() => expect(offline.saveBudget).toHaveBeenCalledWith('w1', { category_id: 'food', month: MONTH, amount_minor: 150000, rollover: false }))
     expect(await screen.findByText("Saved on this device. It will sync when you're back online.")).toBeTruthy()
+  })
+  it('the "saved on this device" note goes away once the change has synced', async () => {
+    offline.saveBudget.mockImplementation(async () => {
+      offline.budgetItems = [item({ op: 'CREATE', id: 'new', base: null, payload: { category_id: 'food', month: MONTH, amount_minor: 150000, rollover: false } })]
+      return 'queued'
+    })
+    const r = render(<BudgetsPage wallet={wallet('owner')} userId="me" />)
+    await screen.findByRole('listitem')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add budget' }))
+    await userEvent.selectOptions(screen.getByLabelText('Category'), 'food')
+    await userEvent.type(screen.getAllByLabelText('Budget amount (₱)').at(-1)!, '1500')
+    await userEvent.click(screen.getByRole('button', { name: 'Add Budget' }))
+    expect(await screen.findByText("Saved on this device. It will sync when you're back online.")).toBeTruthy()
+    offline.budgetItems = [] // synced: the item is gone from the outbox
+    r.rerender(<BudgetsPage wallet={wallet('owner')} userId="me" />)
+    await waitFor(() => expect(screen.queryByText("Saved on this device. It will sync when you're back online.")).toBeNull())
   })
   it('edit and delete go through the offline layer with the shown budget', async () => {
     offline.editBudget.mockResolvedValue('synced')
@@ -124,7 +145,7 @@ describe('Budgets page: offline changes', () => {
   it('the owner can act on a saved (stale) snapshot', async () => {
     setOffline()
     offline.cache = { get: async () => snapshot, put: async () => {} }
-    offline.editBudget.mockResolvedValue('queued')
+    offline.editBudget.mockImplementation(queuedWith(item({})))
     await open()
     expect(screen.getByText(/Showing data saved on this device/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Edit' }))

@@ -242,7 +242,7 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
       {loaded && rows.length === 0 && (
         <State kind="empty" action={isOwner ? <Button onClick={openAdd}>Add your first budget</Button> : undefined}>No budgets for {monthLabel(month)}.</State>
       )}
-      {queued && <p role="status" className="note info">Saved on this device. It will sync when you're back online.</p>}
+      {queued && budgetItems.some((i) => i.wallet_id === wallet.id && i.status !== 'BLOCKED' && i.status !== 'CONFLICT') && <p role="status" className="note info">Saved on this device. It will sync when you're back online.</p>}
       {budgetIssues.map((i) => {
         const d = describeBudgetSync(i.status as 'BLOCKED' | 'CONFLICT', i.attempt_count > 0, i.last_error)
         const name = nameOf.get(i.payload?.category_id ?? i.base?.categoryId ?? '') ?? 'Budget'
