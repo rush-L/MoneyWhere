@@ -2,18 +2,22 @@
    Mobile first: base rules are the phone layout; min-width queries add 420px large phone, 640px tablet, 1024px sidebar desktop. (Not usable inside var().) */
 :root {
   font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif; /* ponytail: no webfont (CSP font-src 'self', offline); Inter used where installed */
-  --c-brand: #0f766e;
-  --c-brand-strong: #115e59;
-  --c-brand-soft: #e3f1ef;
-  --c-accent: #14b8a6;
-  --c-bg: #f3f7f6;
+  /* Brand palette: Deep Navy #0B1F33, Teal #0EA5A6, Emerald #0D6E6A, Gold #D4AF37, Cream #F8F6F0. */
+  --c-brand: #0D6E6A; /* Emerald. Text 6.1:1 on surface, 5.6:1 on bg, 5.3:1 on brand-soft; white on it 6.1:1 */
+  --c-brand-strong: #0A5653; /* 8.5:1 on surface */
+  --c-brand-soft: #E0F2F1; /* light teal tint; fill only */
+  --c-accent: #0EA5A6; /* Teal: 3.0:1 on surface, non-text only; 5.5:1 on navy (chrome focus ring) */
+  --c-highlight: #D4AF37; /* Gold: decorative/large non-text only (logo, nav indicator, FAB ring). 2.1:1 on surface, 1.9:1 on bg: never text on light. 7.9:1 on navy */
+  --c-chrome: #0B1F33; /* Deep Navy header and sidebar; white on it 16.7:1 */
+  --c-chrome-muted: #B4C2D1; /* inactive sidebar labels: 9.2:1 on navy */
+  --c-bg: #F8F6F0; /* Cream */
   --c-surface: #fff;
-  --c-surface-2: #eaf0ef;
-  --c-border: #dce5e3;
-  --c-text: #1e293b;
-  --c-muted: #596a7f; /* spec #64748b is 4.41:1 on the page bg, 4.13:1 on surface-2; darkened to reach AA */
-  --c-border-strong: #8091a5; /* input borders and meter outline: 3.2:1 on white (WCAG 1.4.11) */
-  --c-focus: #1d4ed8;
+  --c-surface-2: #EFECE4; /* cream shade */
+  --c-border: #E5E1D6; /* decorative dividers and card edges; UI-component borders use --c-border-strong */
+  --c-text: #0B1F33; /* Deep Navy: 16.7:1 on surface, 15.5:1 on bg, 14.1:1 on surface-2 */
+  --c-muted: #56657A; /* navy-grey: 5.9:1 on surface, 5.5:1 on bg, 5.0:1 on surface-2 */
+  --c-border-strong: #77879B; /* input borders, chip and meter outline (WCAG 1.4.11): 3.7:1 on surface, 3.4:1 on bg, 3.1:1 on surface-2 */
+  --c-focus: #0B1F33; /* navy ring: 15.5:1 on bg; on the navy chrome the ring switches to --c-accent */
   --c-good: #15803d; /* text-safe; fills use --c-good-fill (spec #16a34a) */
   --c-good-fill: #16a34a;
   --c-good-soft: #dcfce7;
@@ -34,7 +38,7 @@
   --c-chart-4: #eda100;
   --c-chart-5: #e87ba4;
   --c-chart-6: #8091a5;
-  /* Category colours (spec 11.2): each is at least 3:1 against --c-surface (#fff) and --c-bg (#f3f7f6). A swatch always sits beside the name, never alone. Uncoloured = neutral. */
+  /* Category colours (spec 11.2): each is at least 3:1 against --c-surface (#fff) and --c-bg. Second ratios were measured on the old bg #f3f7f6; on cream #F8F6F0 they are within 0.05 (teal 3.46, orange 3.29, grey 4.40), so none changed. A swatch always sits beside the name, never alone. Uncoloured = neutral. */
   --c-cat-blue: #2563eb; /* 5.2:1 on surface, 4.8:1 on bg */
   --c-cat-teal: #0d9488; /* 3.7:1, 3.5:1 */
   --c-cat-green: #15803d; /* 5.0:1, 4.6:1 */
@@ -47,7 +51,7 @@
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px;
   --t-sm: 14px; --t-base: 16px; --t-lg: 18px; --t-xl: 22px; --t-2xl: 30px;
   --r-1: 8px; --r-2: 12px; --r-pill: 999px;
-  --shadow-1: 0 1px 2px #1e293b14;
+  --shadow-1: 0 1px 2px #0B1F3314;
   --w-content: 720px;
   --w-wide: 1100px;
   --tap: 44px;
@@ -68,25 +72,33 @@ h2, p { overflow-wrap: anywhere; }
 
 /* ---- shell: bottom nav below 1024px, persistent sidebar at 1024px+ ---- */
 .app-body { min-width: 0; }
-.app-header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: calc(var(--s-2) + env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) var(--s-2) max(var(--s-4), env(safe-area-inset-left)); background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
-.brand { margin-right: auto; font-weight: 700; color: var(--c-brand); }
+.app-header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: calc(var(--s-2) + env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) var(--s-2) max(var(--s-4), env(safe-area-inset-left)); background: var(--c-chrome); color: #fff; }
+.brand { margin-right: auto; font-size: var(--t-lg); font-weight: 700; color: #fff; }
+/* Navy chrome: white text and a teal focus ring. The notice dialog inside the header sets its own text colour. */
+.app-header > .btn-ghost, .app-header > .bell { color: #fff; } /* child combinators: the notice dialog is also inside the header */
+/* Phone header shows the mark only so brand, sync, bell and Sign out keep one row from 360 to 639px (320 wraps Sign out, as before the rebrand); the wordmark stays in the accessible name. */
+.app-header > .brand .logo-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 640px) { .app-header > .brand .logo-word { position: static; width: auto; height: auto; overflow: visible; clip-path: none; } }
+.app-header > :focus-visible { outline-color: var(--c-accent); }
 .nav-brand { display: none; }
 .app-header .btn { padding: 0 var(--s-2); }
 .main-nav { position: fixed; inset: auto 0 0 0; z-index: 10; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--c-surface); border-top: 1px solid var(--c-border); }
 .main-nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: var(--nav-h); padding: 0; border-radius: 0; border-top: 3px solid transparent; background: none; color: var(--c-muted); font-size: 11px; min-width: 0; }
 @media (min-width: 420px) { .main-nav button { font-size: 12px; } } /* five tabs share the bar: 64px each at 320px, so the labels start smaller */
-.main-nav button[aria-current="page"] { border-top-color: var(--c-brand); color: var(--c-brand); font-weight: 600; }
+.main-nav button[aria-current="page"] { border-top-color: var(--c-highlight); color: var(--c-brand); font-weight: 600; } /* gold bar is supplementary (2.1:1 on surface): the emerald label and weight carry the state */
 .page { box-sizing: border-box; width: 100%; max-width: var(--w-content); margin: 0 auto; padding: var(--s-4) max(var(--s-4), env(safe-area-inset-right)) calc(var(--nav-h) + var(--s-6) + env(safe-area-inset-bottom)) max(var(--s-4), env(safe-area-inset-left)); display: grid; gap: var(--s-4); align-content: start; }
 .page.page-wide { max-width: var(--w-wide); }
 @media (min-width: 640px) { .app-header .btn { min-height: var(--tap); padding: var(--s-2) var(--s-3); } }
 @media (min-width: 1024px) {
   .app-shell { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100dvh; }
-  .nav-brand { display: block; margin: 0 0 var(--s-4); padding: 0 var(--s-3); font-size: var(--t-xl); }
+  .nav-brand { display: block; margin: 0 0 var(--s-4); padding: 0 var(--s-3); font-size: 19px; }
   .app-header .brand { display: none; }
   .app-header { justify-content: flex-end; }
-  .main-nav { position: sticky; top: 0; inset: auto; align-self: start; height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-5) var(--s-3); border: 0; border-right: 1px solid var(--c-border); }
+  .main-nav { position: sticky; top: 0; inset: auto; align-self: start; height: 100dvh; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-5) var(--s-3); border: 0; background: var(--c-chrome); }
+  .main-nav button { color: var(--c-chrome-muted); }
+  .main-nav :focus-visible { outline-color: var(--c-accent); }
   .main-nav button { flex-direction: row; justify-content: flex-start; gap: var(--s-3); min-height: var(--tap); padding: 0 var(--s-3); border: 0; border-radius: var(--r-1); font-size: var(--t-base); }
-  .main-nav button[aria-current="page"] { background: var(--c-brand-soft); }
+  .main-nav button[aria-current="page"] { background: #ffffff14; color: #fff; box-shadow: inset 3px 0 var(--c-highlight); }
   .page { padding-bottom: var(--s-8); }
 }
 
@@ -96,6 +108,13 @@ h2, p { overflow-wrap: anywhere; }
   .app-header { position: static; }
   .main-nav button { flex-direction: row; gap: var(--s-2); }
 }
+
+/* Brand logo: mark plus live-text wordmark, sized by the parent font-size. */
+.logo { display: inline-flex; align-items: center; gap: 0.35em; vertical-align: middle; }
+.logo-mark { flex: none; width: 2.12em; height: 1.15em; }
+.logo-word { font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+.logo-where, .logo-mono-gold { color: var(--c-highlight); }
+.logo-mono-light .logo-where, .logo-mono-gold .logo-where { color: inherit; }
 
 /* ---- surfaces & layout ---- */
 .card { box-sizing: border-box; padding: var(--s-5); box-shadow: var(--shadow-1); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-2); }
@@ -217,7 +236,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .add-desktop { display: none; }
 .fab.fab-label { width: auto; min-width: 56px; padding: 0 var(--s-5); border-radius: var(--r-pill); font-size: var(--t-base); white-space: nowrap; }
 .fab-clear { height: var(--s-8); }
-.fab { position: fixed; right: max(var(--s-4), env(safe-area-inset-right)); bottom: calc(var(--nav-h) + var(--s-4) + env(safe-area-inset-bottom)); z-index: 9; width: 56px; height: 56px; padding: 0; border-radius: 50%; font-size: 28px; line-height: 1; box-shadow: 0 4px 12px #1e293b40; }
+.fab { position: fixed; right: max(var(--s-4), env(safe-area-inset-right)); bottom: calc(var(--nav-h) + var(--s-4) + env(safe-area-inset-bottom)); z-index: 9; width: 56px; height: 56px; padding: 0; border-radius: 50%; font-size: 28px; line-height: 1; box-shadow: 0 0 0 3px var(--c-highlight), 0 4px 12px #0B1F3340; } /* gold ring is decorative */
 .tx-day:last-of-type { padding-bottom: 64px; } /* keep the last row clear of the add button */
 @media (min-width: 1024px) { .add-desktop { display: inline-flex; } .fab { display: none; } .fab-clear { display: none; } .tx-day:last-of-type { padding-bottom: 0; } }
 
@@ -266,7 +285,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 /* Auth and Profile */
 .auth { box-sizing: border-box; width: 100%; max-width: 440px; margin: 0 auto; padding: var(--s-6) var(--s-4); display: grid; gap: var(--s-4); }
 .auth-card { display: grid; gap: var(--s-4); }
-.auth-brand { color: var(--c-brand); font-size: var(--t-2xl); }
+.auth-brand { display: flex; justify-content: center; margin: calc(-1 * var(--s-5)) calc(-1 * var(--s-5)) 0; padding: var(--s-6) var(--s-4); background: var(--c-chrome); color: #fff; border-radius: var(--r-2) var(--r-2) 0 0; font-size: clamp(22px, 7vw, var(--t-2xl)); } /* the colour wordmark always sits on navy: gold text fails AA on light */
 .auth-card .btn { width: 100%; }
 .auth-switch { margin: 0; display: grid; gap: var(--s-1); justify-items: center; color: var(--c-muted); font-size: var(--t-sm); }
 .auth-switch .btn { width: auto; }
@@ -462,7 +481,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 /* ---- Notification centre (spec 16). Phone first: a full-screen panel; a side panel from 640px. ---- */
 .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); padding: 0; background: none; color: var(--c-brand); }
 .bell-badge { position: absolute; top: 2px; right: 0; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; display: grid; place-items: center; border-radius: var(--r-pill); background: var(--c-over); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
-.notice-panel { box-sizing: border-box; position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: calc(var(--s-3) + env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) calc(var(--s-4) + env(safe-area-inset-bottom)) max(var(--s-4), env(safe-area-inset-left)); overflow-y: auto; overscroll-behavior: contain; color: inherit; background: var(--c-bg); border: 0; }
+.notice-panel { box-sizing: border-box; position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: calc(var(--s-3) + env(safe-area-inset-top)) max(var(--s-4), env(safe-area-inset-right)) calc(var(--s-4) + env(safe-area-inset-bottom)) max(var(--s-4), env(safe-area-inset-left)); overflow-y: auto; overscroll-behavior: contain; color: var(--c-text); background: var(--c-bg); border: 0; }
 .notice-panel[open] { display: grid; align-content: start; gap: var(--s-4); }
 .notice-panel::backdrop { background: #0f172a80; }
 .notice-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
@@ -472,7 +491,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .notice-item { box-sizing: border-box; width: 100%; min-width: 0; display: grid; gap: 2px; justify-items: start; text-align: left; padding: var(--s-3); color: inherit; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-1); overflow-wrap: anywhere; }
 .notice-item.urgent { border-left: 4px solid var(--c-over-fill); }
 .notice-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-size: var(--t-sm); color: var(--c-muted); }
-@media (min-width: 640px) { .notice-panel { inset: 0 0 0 auto; width: min(420px, 100vw); box-shadow: -4px 0 16px #1e293b33; } }
+@media (min-width: 640px) { .notice-panel { inset: 0 0 0 auto; width: min(420px, 100vw); box-shadow: -4px 0 16px #0B1F3333; } }
 
 /* ---- Installments and loan schedules (spec 9.5). Phone first; the two-column rows only from 420px. ---- */
 .account-installments { color: var(--c-muted); }

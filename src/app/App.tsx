@@ -22,6 +22,7 @@ import { JoinInvitation } from '../features/wallets/JoinInvitation'
 import { parseInviteHash } from '../features/wallets/membership'
 import { PrivacyPolicyPage } from '../features/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '../features/legal/TermsOfServicePage'
+import { Logo } from '../ui/Logo'
 
 const NAV = {
   dashboard: { label: 'Dashboard', icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
@@ -100,7 +101,7 @@ function Shell() {
     <OfflineProvider key={user.id} userId={user.id}>
       <div className="app-shell">
         <nav className="main-nav" aria-label="Main">
-          <strong className="brand nav-brand">MoneyWhere</strong>
+          <strong className="brand nav-brand"><Logo wordmark /></strong>
           {(['dashboard', 'wallets', 'wishlist', 'reports', 'profile'] as const).map((p) => (
             <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
@@ -110,7 +111,7 @@ function Shell() {
         </nav>
         <div className="app-body">
           <header className="app-header">
-            <strong className="brand">MoneyWhere</strong>
+            <strong className="brand"><Logo wordmark /></strong>
             <SyncStatus />
             <NotificationCenter userId={user.id} onNavigate={openNotice} />
             <Button variant="ghost" onClick={() => service!.signOut().catch((e: Error) => setSignOutError(e.message))}>
