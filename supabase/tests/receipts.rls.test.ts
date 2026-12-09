@@ -6,6 +6,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { readdirSync, readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { isReceiptsBlock } from '../../src/features/receipts/receiptService'
 
 const dir = new URL('../migrations/', import.meta.url)
 let db: PGlite
@@ -21,6 +22,7 @@ async function as<T>(uid: string | null, fn: () => Promise<T>): Promise<T> {
 }
 const uuid = () => crypto.randomUUID()
 const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: { code?: string }) => e.code ?? 'no-code')
+const errOf = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string; message?: string }) => e)
 
 async function mkUser(name: string): Promise<string> {
   const id = uuid()
@@ -254,7 +256,7 @@ describe('deletes', () => {
     const w = await setup(O)
     const t = await tx(O, w)
     const r = await stored(O, t)
-    expect(await codeOf(as(O, () => db.query(`delete from public.wallets where id = $1`, [w.id])))).toBe('23001')
+    expect(isReceiptsBlock(await errOf(as(O, () => db.query(`delete from public.wallets where id = $1`, [w.id]))))).toBe(true)
     expect(await db.query(`select 1 from public.transactions where id = $1`, [t]).then((q) => q.rows.length)).toBe(1) // nothing deleted
     expect(await removeFile(O, r.path)).toBe(1)
     expect(await removeRow(O, r.id)).toBe(1)
@@ -269,7 +271,7 @@ describe('deletes', () => {
     const tS = await tx(U, shared), tOwn = await tx(U, own)
     const rS = await stored(U, tS), rOwn = await stored(U, tOwn)
     const del = () => as(U, () => db.query<{ r: { ok: boolean } }>(`select public.delete_my_account($1::uuid[]) as r`, [`{${own.id}}`])).then((q) => q.rows[0]!.r)
-    expect(await codeOf(del())).toBe('23001')
+    expect(isReceiptsBlock(await errOf(del()))).toBe(true)
     expect(await db.query(`select 1 from auth.users where id = $1`, [U]).then((q) => q.rows.length)).toBe(1)
     expect(await removeFile(U, rOwn.path)).toBe(1)
     expect(await removeRow(U, rOwn.id)).toBe(1)

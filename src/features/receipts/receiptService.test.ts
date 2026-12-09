@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MSG } from './receipts'
-import { createReceiptService, ReceiptError } from './receiptService'
+import { createReceiptService, isReceiptsBlock, ReceiptError } from './receiptService'
 
 type Res = { data: unknown; error: unknown }
 interface Script {
@@ -117,5 +117,16 @@ describe('clean-up and wallet delete', () => {
     const { client, calls } = fake({})
     expect(await createReceiptService(client).link('w/a.jpg')).toBe('https://x.supabase.co/s')
     expect(calls).toContainEqual(['sign', 'receipts', 'w/a.jpg', 60])
+  })
+})
+
+describe('isReceiptsBlock', () => {
+  it('recognises the receipts FK refusal by its constraint, under either code; nothing else', () => {
+    const m = 'update or delete on table "wallets" violates foreign key constraint "receipts_wallet_id_fkey" on table "receipts"'
+    expect(isReceiptsBlock({ code: '23503', message: m })).toBe(true)
+    expect(isReceiptsBlock({ code: '23001', message: m })).toBe(true)
+    expect(isReceiptsBlock({ code: '23503', message: 'violates foreign key constraint "budgets_category_id_fkey"' })).toBe(false)
+    expect(isReceiptsBlock({ code: '42501', message: m })).toBe(false)
+    expect(isReceiptsBlock(null)).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { classifyFailure } from '../offline/sync/errors'
-import { RECEIPTS_ADDED_CODE, RECEIPTS_ADDED_MESSAGE } from '../receipts/receiptService'
+import { isReceiptsBlock, RECEIPTS_ADDED_MESSAGE } from '../receipts/receiptService'
 
 /**
  * Message is always safe to show. `outcomeUnknown`: the request may have reached the server before the connection
@@ -45,7 +45,7 @@ export function parsePlan(raw: unknown): DeletionPlan {
 function fail(err: { code?: string; message?: string; status?: number }, what: 'preview' | 'delete'): never {
   console.error('[account-deletion]', err.code, err.message) // code and message only, never the request
   if (err.code === '28000') throw new DeletionError('Your session has expired. Please sign in again.')
-  if (err.code === RECEIPTS_ADDED_CODE) throw new DeletionError(RECEIPTS_ADDED_MESSAGE) // a wallet deleted with the account still has receipts (spec 9.7)
+  if (isReceiptsBlock(err)) throw new DeletionError(RECEIPTS_ADDED_MESSAGE) // a wallet deleted with the account still has receipts (spec 9.7)
   if (classifyFailure(err) === 'network') throw new DeletionError('Could not reach the server. Check your connection and try again.', what === 'delete')
   throw new DeletionError(what === 'delete' ? 'Could not delete your account. Nothing was deleted. Please try again.' : 'Could not check your account. Please try again.')
 }

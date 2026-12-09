@@ -8,6 +8,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { assertDevProject } from './guard.mjs'
 import { rpcDel } from './mutate'
+import { isReceiptsBlock } from '../../src/features/receipts/receiptService'
 
 assertDevProject() // refuses unless .env.local, the linked project and the approved dev list agree
 
@@ -41,8 +42,10 @@ async function join(owner: U, w: string, u: U) {
   if (r.error) throw r.error
 }
 interface Kit { w: string; acc: string; cat: string }
+const made: [U, string][] = [] // every wallet this suite creates, cleared in afterAll even when a check fails
 async function kit(u: U, name: string): Promise<Kit> {
   const w = await wallet(u, name)
+  made.push([u, w])
   const acc = crypto.randomUUID()
   const a = await u.c.from('accounts').insert({ id: acc, wallet_id: w, name: 'Cash', type: 'cash', opening_balance_minor: 0 })
   if (a.error) throw a.error
@@ -88,14 +91,13 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  for (const [u, k] of [[A, KA], [X, KX]] as const) {
-    if (!u || !k) continue
-    const rows = ((await u.c.from('receipts').select('id, path').eq('wallet_id', k.w)).data ?? []) as { id: string; path: string }[]
+  for (const [u, w] of made) {
+    const rows = ((await u.c.from('receipts').select('id, path').eq('wallet_id', w)).data ?? []) as { id: string; path: string }[]
     if (rows.length) {
       await u.c.storage.from('receipts').remove(rows.map((r) => r.path))
       await u.c.from('receipts').delete().in('id', rows.map((r) => r.id))
     }
-    await u.c.from('wallets').delete().eq('id', k.w)
+    await u.c.from('wallets').delete().eq('id', w)
   }
   for (const u of [A, M, F, X]) if (u) await u.c.rpc('delete_my_account', { p_confirmed_wallet_ids: [] })
 })
@@ -161,7 +163,7 @@ describe('receipts on the hosted DEV project', () => {
     const k = await kit(A, `${tag} D`)
     const r = await stored(A, await tx(A, k))
     const del = await A.c.from('wallets').delete().eq('id', k.w).select('id')
-    expect(del.error?.code).toBe('23001')
+    expect(isReceiptsBlock(del.error)).toBe(true) // 23503 on hosted Postgres, naming receipts_wallet_id_fkey
     expect(await removeFile(A, r.path)).toBe(1)
     expect(await removeRow(A, r.id)).toBe(1)
     expect(((await A.c.from('wallets').delete().eq('id', k.w).select('id')).data ?? []).length).toBe(1)

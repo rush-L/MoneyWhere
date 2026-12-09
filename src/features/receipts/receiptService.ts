@@ -116,6 +116,11 @@ export function createReceiptService(client: SupabaseClient) {
 
 export type ReceiptService = ReturnType<typeof createReceiptService>
 
-/** The wallet delete was refused because receipts were added meanwhile (wallet_id ON DELETE RESTRICT). */
-export const RECEIPTS_ADDED_CODE = '23001'
+/**
+ * The wallet delete was refused because receipt records remain (receipts.wallet_id ON DELETE RESTRICT). Postgres reports it
+ * as 23001 (PGlite) or 23503 (hosted Supabase); either way the message names the constraint.
+ */
+export const RECEIPTS_WALLET_FK = 'receipts_wallet_id_fkey'
+export const isReceiptsBlock = (e: { code?: string; message?: string } | null | undefined) =>
+  !!e && (e.code === '23001' || e.code === '23503') && (e.message ?? '').includes(RECEIPTS_WALLET_FK)
 export const RECEIPTS_ADDED_MESSAGE = 'Receipts were added while deleting. Try again.'
