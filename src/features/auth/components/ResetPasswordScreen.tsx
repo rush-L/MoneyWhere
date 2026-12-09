@@ -3,6 +3,7 @@ import { useAuth } from '../AuthProvider'
 import { validateNewPassword } from '../validation'
 import { Button } from '../../../ui/Button'
 import { Field } from '../../../ui/Field'
+import { Logo } from '../../../ui/Logo'
 
 /** Shown only in the RECOVERY state: the user arrived through a reset link and can do nothing but set a password. */
 export function ResetPasswordScreen() {
@@ -30,7 +31,7 @@ export function ResetPasswordScreen() {
   return (
     <main className="auth">
       <div className="card auth-card">
-        <h1 className="auth-brand">MoneyWhere</h1>
+        <h1 className="auth-brand"><Logo wordmark /></h1>
         <h2>Set a new password</h2>
         <form onSubmit={(ev) => void submit(ev)} noValidate>
           <Field label="New password">
