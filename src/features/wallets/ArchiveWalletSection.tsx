@@ -12,8 +12,8 @@ import { createWalletService } from './walletService'
  * effects and refuses unsafe states early: offline, or queued changes for this wallet on this device (never discarded).
  */
 export function ArchiveWalletSection({ wallet, onChanged }: { wallet: Wallet; onChanged: (archived: boolean) => void }) {
-  const { online, items: txItems, budgetItems } = useOffline()
-  const items = useMemo(() => [...txItems, ...budgetItems], [txItems, budgetItems])
+  const { online, items: txItems, budgetItems, eventChoiceItems } = useOffline()
+  const items = useMemo(() => [...txItems, ...budgetItems, ...eventChoiceItems], [txItems, budgetItems, eventChoiceItems])
   const itemsRef = useRef(items) // re-read when the archive is confirmed, not as it was when the dialog opened
   useEffect(() => {
     itemsRef.current = items
