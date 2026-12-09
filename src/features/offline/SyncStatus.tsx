@@ -3,7 +3,8 @@ import { useOffline } from './hooks/OfflineProvider'
 
 /** Header: ✓ Synced / ↻ Pending sync / ⚠ Sync issue, plus Offline and Live. Details live on each transaction. */
 export function SyncStatus() {
-  const { items, online, realtime } = useOffline()
+  const { items: txItems, budgetItems, online, realtime } = useOffline()
+  const items = [...txItems, ...budgetItems]
   const issues = items.filter((i) => i.status === 'FAILED' || i.status === 'BLOCKED' || i.status === 'CONFLICT')
   const pending = items.length - issues.length
   const tone = issues.length ? 'over' : pending > 0 ? 'pending' : online ? 'good' : 'neutral'

@@ -7,11 +7,13 @@ import { readThrough, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { budgetsKey } from '../offline/localFinance'
 import { localSpend } from '../offline/outbox/projection'
-import { staleNote, syncCounts } from '../offline/syncLabels'
+import type { BudgetOutboxItem } from '../offline/outbox/budgetOutbox'
+import { describeBudgetSync, staleNote, syncCounts } from '../offline/syncLabels'
 import { createCategoryService } from '../categories/categoryService'
 import type { Wallet } from '../wallets/wallet'
 import { budgetRows, currentMonth, defaultRollover, monthLabel, notCarriedNote, parseBudget, parseBudgetAmount, shiftMonth, toRolloverBudget, type Budget } from './budget'
-import { createBudgetService, type SpendRow } from './budgetService'
+import { BudgetConflictError, createBudgetService, type SpendRow } from './budgetService'
+import { carryAvailable, projectBudgets } from './budgetProjection'
 import { budgetsOfMonth, loadCarry, type CarryData } from './carry'
 import { RolloverCheck } from './RolloverCheck'
 import { EventPage } from '../events/EventPage'
@@ -53,7 +55,7 @@ export function BudgetsPage({ wallet, userId, onBack, initialView = 'monthly', o
 }
 
 function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet; userId: string; onBack?: () => void; viewSwitch: ReactNode }) {
-  const { items, syncedTick, online, cache } = useOffline()
+  const { items, budgetItems, syncedTick, online, cache, saveBudget, editBudget, deleteBudget, discardItem } = useOffline()
   const tick0 = useRef(syncedTick) // the first load may show the saved snapshot while revalidating; reloads after a sync or write may not
   const [stale, setStale] = useState(false) // showing the saved snapshot (not confirmed by the server)
   const [checking, setChecking] = useState(false)
@@ -71,7 +73,8 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false) // dialog visibility only; the add form state above stays on this page
-  const isOwner = wallet.role === 'owner' && !stale // UX only; RLS enforces it. Never edit from an unconfirmed snapshot
+  const [queued, setQueued] = useState(false) // the last change was saved on this device, not yet on the server
+  const isOwner = wallet.role === 'owner' // UX only; the server checks the owner and the budget's version, so a stale snapshot is safe to act on
 
   const load = useCallback(
     (swr = false) => {
@@ -98,15 +101,17 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
     void load(syncedTick === tick0.current)
   }, [load, syncedTick, online]) // syncedTick: a sync finished or Realtime reported a change; online: back on the network
 
-  async function run(action: () => Promise<void>, after: () => void) {
+  async function run(action: () => Promise<'synced' | 'queued'>, after: () => void) {
     setBusy(true)
     setFormError(null)
+    setQueued(false)
     try {
-      await action()
+      setQueued((await action()) === 'queued')
       after()
       await load()
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Something went wrong.')
+      if (e instanceof BudgetConflictError) await load() // someone changed it first: show the latest
     } finally {
       setBusy(false)
     }
@@ -116,18 +121,29 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
   const nameOf = new Map((categories ?? []).map((c) => [c.id, c.name]))
   const colorOfId = (id: string) => { const c = (categories ?? []).find((x) => x.id === id); return c ? colorOf(c, categories ?? []) : null }
   const loaded = data?.month === month ? data : null // hides the previous month's rows while the next one loads
+  // this device's unsent budget changes on top of the saved/loaded budgets (the carry only when its spending rows still cover the chain)
+  const allProjected = loaded?.carry ? projectBudgets(loaded.carry.budgets, budgetItems, wallet.id) : null
+  const monthProjected = loaded ? (allProjected ? { budgets: budgetsOfMonth(allProjected.budgets, month), pending: allProjected.pending } : projectBudgets(loaded.budgets, budgetItems, wallet.id, month)) : null
+  const shown = monthProjected?.budgets ?? []
+  const carryBudgets = loaded?.carry && allProjected && carryAvailable(loaded.carry.budgets, allProjected.budgets, month) ? allProjected.budgets : null
   // spending = server rows + pending local expenses; the chain months' rows go through the same projection, so a queued expense moves the carry
   const allRows = loaded && categories ? localSpend([...loaded.spend, ...(loaded.carry?.spend ?? [])], [], items, wallet.id) : []
   const spent = loaded && categories ? spendingByBudgetCategory(allRows, categories, month) : new Map<string, number>()
-  const rolloverLines = loaded?.carry && categories ? computeRollover(loaded.carry.budgets.map(toRolloverBudget), spentLookup(allRows, categories), month) : null
+  const rolloverLines = carryBudgets && categories ? computeRollover(carryBudgets.map(toRolloverBudget), spentLookup(allRows, categories), month) : null
   const rolloverOf = new Map((rolloverLines ?? []).map((l) => [l.categoryId, l]))
-  const summary = loaded ? summarizeBudgets(loaded.budgets, spent, rolloverLines ? carryInByCategory(rolloverLines) : undefined) : null
-  const carryUnavailable = !!loaded && !loaded.carry && loaded.budgets.length > 0 // never shown as zero silently
-  const rows = loaded && summary ? budgetRows(loaded.budgets, summary.lines) : [] // most used first, like the Dashboard
+  const summary = loaded ? summarizeBudgets(shown, spent, rolloverLines ? carryInByCategory(rolloverLines) : undefined) : null
+  const carryUnavailable = !!loaded && !carryBudgets && shown.length > 0 // never shown as zero silently
+  const rows = loaded && summary ? budgetRows(shown, summary.lines) : [] // most used first, like the Dashboard
   const unsynced = syncCounts(items, wallet.id).counted // pending local expenses are already inside `spent`
+  // this wallet's budget changes of the shown month: the counted ones are inside the figures; BLOCKED and CONFLICT ones need a Dismiss
+  const monthOf = (i: BudgetOutboxItem) => i.payload?.month ?? i.base?.month
+  const monthItems = budgetItems.filter((i) => i.wallet_id === wallet.id && monthOf(i) === month)
+  const unsyncedBudgets = monthItems.filter((i) => i.status !== 'BLOCKED' && i.status !== 'CONFLICT').length
+  const budgetIssues = monthItems.filter((i) => i.status === 'BLOCKED' || i.status === 'CONFLICT')
+  const canAdd = isOwner && !!loaded // offline without a saved month there is nothing to add to
   const isCurrent = month === currentMonth()
   // the add form starts with the same category's setting in the previous month (off when none) until the owner touches the box
-  const addRollover = form.rollover ?? defaultRollover(loaded?.carry?.budgets ?? [], form.categoryId, month)
+  const addRollover = form.rollover ?? defaultRollover(carryBudgets ?? [], form.categoryId, month)
 
   function openAdd() {
     setFormError(null)
@@ -138,20 +154,24 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
     ev.preventDefault()
     const parsed = parseBudget({ categoryId: form.categoryId, amount: form.amount, month, rollover: addRollover }, topLevel.map((c) => c.id))
     if (!parsed.ok) return setFormError(parsed.error)
-    void run(() => service!.create(wallet.id, parsed.value), () => { setForm({ categoryId: '', amount: '', rollover: null }); setAddOpen(false) })
+    void run(() => saveBudget(wallet.id, parsed.value), () => { setForm({ categoryId: '', amount: '', rollover: null }); setAddOpen(false) })
   }
 
   function saveEdit(ev: FormEvent) {
     ev.preventDefault()
     const amount = parseBudgetAmount(editing!.amount)
     if (typeof amount === 'string') return setFormError(amount)
-    void run(() => service!.update(editing!.id, { amount_minor: amount, rollover: editing!.rollover }), () => setEditing(null))
+    const budget = shown.find((b) => b.id === editing!.id)
+    if (!budget) return setFormError('That budget is no longer there.')
+    void run(() => editBudget(wallet.id, budget, { amount_minor: amount, rollover: editing!.rollover }), () => setEditing(null))
   }
 
   function card({ budget: b, line }: { budget: Budget; line: BudgetLine }) {
     const name = nameOf.get(b.categoryId) ?? 'Category'
     const info = rolloverOf.get(b.categoryId)
     const rolloverOn = info ? info.rollover : b.rollover === true
+    const open = monthProjected?.pending.get(b.id)
+    const sync = open && open.status !== 'BLOCKED' && open.status !== 'CONFLICT' ? describeBudgetSync(open.status as Exclude<typeof open.status, 'SYNCED'>, open.attempt_count > 0, open.last_error) : null
     return (
       <li key={b.id} className="card budget">
         <BudgetProgress name={name} line={line} swatch={<Swatch color={colorOfId(b.categoryId)} />}>
@@ -161,6 +181,7 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
               {info?.notCarried && <small className="bp-note">{notCarriedNote(month)}</small>}
             </>
           )}
+          {sync && <small className={`bp-note sync-${sync.tone}`}>{sync.text}</small>}
           {isOwner && editing?.id === b.id && (
             <form onSubmit={saveEdit} noValidate>
               <Field label="Budget amount (₱)">
@@ -178,7 +199,7 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
               <>
                 <small>Delete this budget? Your transactions and balances are not affected.</small>
                 <div className="actions">
-                  <Button variant="danger" disabled={busy} onClick={() => void run(() => service!.remove(b.id), () => setConfirmDelete(null))}>Confirm delete</Button>
+                  <Button variant="danger" disabled={busy} onClick={() => void run(() => deleteBudget(wallet.id, b), () => setConfirmDelete(null))}>Confirm delete</Button>
                   <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
                 </div>
               </>
@@ -201,9 +222,9 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
         level={onBack ? 1 : 2}
         onBack={onBack}
         backLabel="Dashboard"
-        actions={isOwner ? <Button className="add-desktop" onClick={openAdd}>+ Add budget</Button> : undefined}
+        actions={canAdd ? <Button className="add-desktop" onClick={openAdd}>+ Add budget</Button> : undefined}
       />
-      {isOwner && <button type="button" className="fab" aria-label="Add budget" onClick={openAdd}>+</button>}
+      {canAdd && <button type="button" className="fab" aria-label="Add budget" onClick={openAdd}>+</button>}
       {viewSwitch}
       <nav aria-label="Budget month" className="month-nav">
         <Button variant="secondary" aria-label={`Previous month, ${monthLabel(shiftMonth(month, -1))}`} onClick={() => setMonth(shiftMonth(month, -1))}>‹</Button>
@@ -221,9 +242,21 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
       {loaded && rows.length === 0 && (
         <State kind="empty" action={isOwner ? <Button onClick={openAdd}>Add your first budget</Button> : undefined}>No budgets for {monthLabel(month)}.</State>
       )}
+      {queued && <p role="status" className="note info">Saved on this device. It will sync when you're back online.</p>}
+      {budgetIssues.map((i) => {
+        const d = describeBudgetSync(i.status as 'BLOCKED' | 'CONFLICT', i.attempt_count > 0, i.last_error)
+        const name = nameOf.get(i.payload?.category_id ?? i.base?.categoryId ?? '') ?? 'Budget'
+        return (
+          <div key={i.id} role="status" className="note">
+            <strong>{name}</strong> · {d.text}
+            <div className="actions"><Button variant="secondary" onClick={() => void discardItem(i.id)}>Dismiss</Button></div>
+          </div>
+        )
+      })}
       {summary && rows.length > 0 && (
         <>
           {unsynced > 0 && <p role="status" className="note info">Includes {unsynced} transaction change{unsynced === 1 ? '' : 's'} not yet saved to the server.</p>}
+          {unsyncedBudgets > 0 && <p role="status" className="note info">Includes {unsyncedBudgets} budget change{unsyncedBudgets === 1 ? '' : 's'} not yet saved to the server.</p>}
           <div className="summary-grid three">
             <SummaryCard label="Budgeted" note="Total of this month's limits"><Money minor={summary.totalBudgeted} /></SummaryCard>
             <SummaryCard label="Spent in budgets" note="Expenses in budgeted categories"><Money minor={summary.budgetedSpent} /></SummaryCard>
@@ -262,7 +295,7 @@ function MonthlyBudgets({ wallet, userId, onBack, viewSwitch }: { wallet: Wallet
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Budget'}</Button>
           </form>
         </Dialog>
-      ) : stale ? null : (
+      ) : (
         <p className="note info">Only the wallet owner can manage budgets.</p>
       )}
     </>

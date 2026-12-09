@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
 import { readThrough, type ReadResult } from '../offline/db/cache'
+import { BUDGET_PENDING_CATEGORY_MESSAGE, budgetItemUsesCategory } from '../budgets/budgetProjection'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { categoriesKey, pendingCategoryUse } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
@@ -22,12 +23,16 @@ import { State } from '../../ui/State'
 
 export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
   const service = useMemo(() => (supabase ? createCategoryService(supabase) : null), [])
-  const { online, cache, items } = useOffline()
+  const { online, cache, items, budgetItems } = useOffline()
   const seq = useRef(0) // newest load wins
   const itemsRef = useRef(items) // the latest queue, read at click time
   useEffect(() => {
     itemsRef.current = items
   }, [items])
+  const budgetItemsRef = useRef(budgetItems)
+  useEffect(() => {
+    budgetItemsRef.current = budgetItems
+  }, [budgetItems])
   const initial = useRef(true) // first load may show the saved snapshot while revalidating; reloads after a write may not
   const [stale, setStale] = useState(false) // showing the saved snapshot (not confirmed by the server)
   const [checking, setChecking] = useState(false)
@@ -164,7 +169,9 @@ export function CategoriesPage({ wallet, userId }: { wallet: Wallet; userId: str
   function pendingBlockFor(c: Category) {
     const used = pendingCategoryUse({ confirmed: [] }, itemsRef.current, wallet.id)
     const why = pendingDeleteBlock(c, categories ?? [], used)
-    return why ? PENDING_DELETE_MESSAGE[why] : null
+    if (why) return PENDING_DELETE_MESSAGE[why]
+    const removed = [c.id, ...(categories ?? []).filter((x) => x.parentId === c.id).map((x) => x.id)] // what the delete would remove
+    return budgetItemUsesCategory(budgetItemsRef.current, wallet.id, removed) ? BUDGET_PENDING_CATEGORY_MESSAGE : null
   }
 
   function requestDelete(c: Category) {
