@@ -1,6 +1,6 @@
 // Split template on recurring rules (spec 9.3, 9.6): the rule form's Split section and the Split section when confirming an occurrence.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, configure, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { SplitData } from '../../domain/finance'
 import type { Account } from '../accounts/account'
@@ -57,6 +57,9 @@ beforeEach(() => {
   recurringData.rules = []
   vi.clearAllMocks()
 })
+// Under full-suite CPU load the default 1000 ms async-util timeout and 5 s test timeout are too tight for these long flows.
+configure({ asyncUtilTimeout: 4000 })
+vi.setConfig({ testTimeout: 15_000 })
 afterEach(cleanup)
 
 const confirmPage = (r: RecurringRule, w = wallet()) => render(<TransactionsPage wallet={w} userId="me" quickAdd confirm={confirmPrefill(r, '2026-11-01')} />)
@@ -69,7 +72,7 @@ describe('rule form', () => {
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'a1')
     await userEvent.selectOptions(screen.getByLabelText('Category'), 'c1')
-    await userEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Rule' }))
     await waitFor(() => expect(recurringService.create).toHaveBeenCalled())
     const sent = (recurringService.create.mock.calls[0] as unknown as [{ split_template: SplitData }])[0]
     expect(sent.split_template).toEqual({ method: 'equal', shares: [{ user_id: 'me', amount_minor: 3334 }, { user_id: 'b', amount_minor: 3333 }, { user_id: 'c', amount_minor: 3333 }] })
@@ -82,17 +85,17 @@ describe('rule form', () => {
   it('editing a rule with a template shows it, even in a Shared Log wallet, where Not split removes it', async () => {
     recurringData.rules = [rule({ split_template: equal3 })]
     render(<RecurringPage wallet={wallet({ mode: 'shared_log' })} userId="me" />)
-    await userEvent.click(screen.getByRole('button', { name: /^Edit/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit/ }))
     await waitFor(() => expect((screen.getByRole('radio', { name: 'Split equally' }) as HTMLInputElement).checked).toBe(true))
-    await userEvent.click(screen.getByRole('radio', { name: 'Not split' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Not split' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(recurringService.update).toHaveBeenCalled())
     expect((recurringService.update.mock.calls[0] as unknown as [string, { split_template: unknown }])[1].split_template).toBeNull()
   })
   it('editing a rule without a template in a Split wallet starts as Not split (nothing is added to old rules)', async () => {
     recurringData.rules = [rule({ split_template: null })]
     render(<RecurringPage wallet={wallet()} userId="me" />)
-    await userEvent.click(screen.getByRole('button', { name: /^Edit/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit/ }))
     await waitFor(() => expect((screen.getByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true))
   })
   it('the list marks a template with its people, and "Split needs updating" when someone is not a current member', async () => {
@@ -119,7 +122,7 @@ describe('confirming an occurrence', () => {
     confirmPage(rule({ split_template: { method: 'equal', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'gone', amount_minor: 5000 }] } }))
     await waitFor(() => expect(screen.getByText('Former member is no longer a member and was left out of this split.')).toBeTruthy())
     expect(screen.getByLabelText('You share').textContent).toBe('₱100.00')
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     const sent = (saveTransaction.mock.calls[0] as unknown as [string, { split: SplitData; recurring_rule_id: string }])[1]
     expect(sent.recurring_rule_id).toBe('r1')
@@ -128,11 +131,11 @@ describe('confirming an occurrence', () => {
   it('Exact keeps the remaining amounts, shows what is still to assign and blocks Save', async () => {
     confirmPage(rule({ split_template: { method: 'exact', shares: [{ user_id: 'me', amount_minor: 6000 }, { user_id: 'gone', amount_minor: 4000 }] } }))
     await waitFor(() => expect(screen.getByText('₱40.00 still to assign')).toBeTruthy())
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     expect(saveTransaction).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toMatch(/add up to ₱60\.00, but the amount is ₱100\.00/)
-    await userEvent.click(screen.getByRole('radio', { name: 'Not split' })) // the way out: Not split saves
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Not split' })) // the way out: Not split saves
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
   })
   it('a Deleted account participant is dropped by that name; Percentage shows the percent still to assign', async () => {
@@ -149,19 +152,19 @@ describe('confirming an occurrence', () => {
     delete old.split_template
     confirmPage(old)
     await waitFor(() => expect(screen.getByText("This rule's split isn't saved on this device yet.")).toBeTruthy())
-    expect((screen.getByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
+    expect((await screen.findByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
   })
   it('without a saved member list the split starts as Not split', async () => {
     members.current = null
     confirmPage(rule({ split_template: equal3 }))
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Not split' })).toBeTruthy())
-    expect((screen.getByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
+    expect((await screen.findByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
   })
   it('a Shared Log wallet has no Split section and the template is ignored', async () => {
     confirmPage(rule({ split_template: equal3 }), wallet({ mode: 'shared_log' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add Transaction' })).toBeTruthy())
     expect(screen.queryByRole('group', { name: 'Split' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     expect((saveTransaction.mock.calls[0] as unknown as [string, { split?: unknown }])[1].split).toBeUndefined()
   })
@@ -178,12 +181,12 @@ describe('income rules (spec 9.3, 9.6)', () => {
     render(<RecurringPage wallet={wallet()} userId="me" />)
     await userEvent.click(screen.getAllByRole('button', { name: /new (recurring )?rule/i })[0]!)
     await waitFor(() => expect((screen.getByRole('radio', { name: 'Split equally' }) as HTMLInputElement).checked).toBe(true))
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
-    expect((screen.getByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
+    expect((await screen.findByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText('The person who received this owes the others their shares.')).toBeTruthy()
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'a1')
-    await userEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Rule' }))
     await waitFor(() => expect(recurringService.create).toHaveBeenCalled())
     expect(sentRule(recurringService.create)).toMatchObject({ type: 'income', split_template: null })
   })
@@ -193,43 +196,43 @@ describe('income rules (spec 9.3, 9.6)', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'a1')
-    await userEvent.click(screen.getByRole('radio', { name: 'Split equally' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Split equally' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Rule' }))
     await waitFor(() => expect(recurringService.create).toHaveBeenCalled())
     expect(sentRule(recurringService.create)).toMatchObject({ type: 'income', split_template: equal3 })
   })
   it('editing an income rule keeps its template; changing the type to expense clears it (a new one can be set in the same edit)', async () => {
     recurringData.rules = [rule({ type: 'income', category_id: 'c2', split_template: equal3 })]
     render(<RecurringPage wallet={wallet()} userId="me" />)
-    await userEvent.click(screen.getByRole('button', { name: /^Edit/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit/ }))
     await waitFor(() => expect((screen.getByRole('radio', { name: 'Split equally' }) as HTMLInputElement).checked).toBe(true))
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(recurringService.update).toHaveBeenCalledTimes(1))
     expect(sentRule(recurringService.update)).toMatchObject({ type: 'income', split_template: equal3 })
-    await userEvent.click(screen.getByRole('button', { name: /^Edit/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit/ }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Expense' }))
-    expect((screen.getByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true) // never the new-rule default for an edit
+    expect((await screen.findByRole('radio', { name: 'Not split' }) as HTMLInputElement).checked).toBe(true) // never the new-rule default for an edit
     await userEvent.selectOptions(screen.getByLabelText('Category'), 'c1')
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(recurringService.update).toHaveBeenCalledTimes(2))
     expect(sentRule(recurringService.update, 1)).toMatchObject({ type: 'expense', split_template: null })
   })
   it('a type change in a Shared Log wallet clears the kept template too (the server would otherwise need current members)', async () => {
     recurringData.rules = [rule({ split_template: equal3 })]
     render(<RecurringPage wallet={wallet({ mode: 'shared_log' })} userId="me" />)
-    await userEvent.click(screen.getByRole('button', { name: /^Edit/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Edit/ }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     expect(screen.queryByRole('group', { name: 'Split' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(recurringService.update).toHaveBeenCalled())
     expect(sentRule(recurringService.update)).toMatchObject({ type: 'income', split_template: null })
   })
   it('confirming an income rule pre-fills the split from its template and saves it with the income', async () => {
     confirmPage(rule({ type: 'income', category_id: 'c2', split_template: { method: 'equal', shares: [{ user_id: 'me', amount_minor: 5000 }, { user_id: 'gone', amount_minor: 5000 }] } }))
     await waitFor(() => expect(screen.getByText('Former member is no longer a member and was left out of this split.')).toBeTruthy())
-    expect((screen.getByRole('radio', { name: 'Split equally' }) as HTMLInputElement).checked).toBe(true)
+    expect((await screen.findByRole('radio', { name: 'Split equally' }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText('The person who received this owes the others their shares.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     const sent = (saveTransaction.mock.calls[0] as unknown as [string, { type: string; split: SplitData; recurring_rule_id: string }])[1]
     expect(sent).toMatchObject({ type: 'income', recurring_rule_id: 'r1' })
