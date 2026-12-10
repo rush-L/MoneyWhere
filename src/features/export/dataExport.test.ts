@@ -4,7 +4,7 @@ import type { InstallmentPlan } from '../installments/installments'
 import type { RecurringRule } from '../recurring/recurring'
 import type { FundEntry, ReservedFund } from '../reserved/reserved'
 import type { TransactionRow } from '../transactions/transaction'
-import type { WishlistItem } from '../wishlist/wishlist'
+import type { PriceCheck, WishlistItem } from '../wishlist/wishlist'
 import { buildExport, exportFilename, type ExportInput, type WalletExportInput } from './dataExport'
 
 const ME = 'me'
@@ -194,7 +194,7 @@ describe('recurring rules and skips (spec 9.3)', () => {
   it('rules: exact allowlisted keys, integer amounts and the currency', () => {
     expect(Object.keys(r('r1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'frequency', 'interval', 'start_date', 'end_date',
-      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'split_template',
+      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'split_template', 'income_plan_id',
     ])
     expect(r('r1')).toMatchObject({ amount_minor: 150000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-10-01', end_date: null, paused: false, note: 'Rent', created_by: ME, paid_by_user_id: BELLA, paid_by_label: 'Bella' })
     expect(r('r2')).toMatchObject({ type: 'transfer', destination_account_id: 'a2', paused: true, frequency: 'weekly', interval: 2, end_date: '2027-01-01', paid_by_user_id: null, paid_by_label: null })
@@ -309,7 +309,7 @@ describe('wishlist (spec 9.4)', () => {
     expect(w.wishlist_items.map((i) => i.id)).toEqual(['i1', 'i2', 'i3'])
     expect(w.wishlist_items[0]).toEqual({
       id: 'i1', name: 'Laptop', target_minor: 5000000, currency: 'PHP', funding_account_id: 'a2', category_id: 'c1', target_date: '2027-01-01', wait_until: null, note: 'for work',
-      decision: 'planned', created_at: '2026-10-01T00:00:00Z', wallet_id: 'w1', created_by: ME, created_by_label: 'Me Myself',
+      link: null, decision: 'planned', created_at: '2026-10-01T00:00:00Z', price_history: [], wallet_id: 'w1', created_by: ME, created_by_label: 'Me Myself',
     })
     expect(w.wishlist_items[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
     expect(JSON.stringify(w.wishlist_items)).not.toContain(GONE)
@@ -323,6 +323,23 @@ describe('wishlist (spec 9.4)', () => {
     const out = buildExport({ ...input, wallets: [{ ...wallet, transactions: [tx({ id: 'l1', wishlist_item_id: 'i1' }), tx({ id: 'l2', wishlist_item_id: 'gone-item' }), tx({ id: 'l3' })] }] })
     const ids = out.wallets[0]!.transactions.map((x) => x.wishlist_item_id)
     expect(ids).toEqual(['i1', 'gone-item', null])
+  })
+  it('exports the link and each item price history, with the logger as a current member or Former member', () => {
+    const p = (o: Partial<PriceCheck> & { id: string; item_id: string }): PriceCheck => ({ created_by: BELLA, price_minor: 4800000, seen_on: '2026-11-20', note: 'Shop', created_at: '2026-11-20T00:00:00Z', ...o })
+    const out = buildExport({
+      ...input,
+      wallets: [{ ...wallet, wishlistItems: [item({ id: 'i1', link: 'https://shop.example/laptop' })] }],
+      privateWishlistItems: [item({ id: 'p1', wallet_id: null, funding_account_id: null, category_id: null })],
+      wishlistPrices: [p({ id: 'c1', item_id: 'i1' }), p({ id: 'c2', item_id: 'i1', created_by: GONE }), p({ id: 'c3', item_id: 'p1', created_by: ME }), p({ id: 'c4', item_id: 'other' })],
+    })
+    const it1 = out.wallets[0]!.wishlist_items[0]!
+    expect(it1.link).toBe('https://shop.example/laptop')
+    expect(it1.price_history).toEqual([
+      { id: 'c1', price_minor: 4800000, currency: 'PHP', seen_on: '2026-11-20', note: 'Shop', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-11-20T00:00:00Z' },
+      { id: 'c2', price_minor: 4800000, currency: 'PHP', seen_on: '2026-11-20', note: 'Shop', created_by: null, created_by_label: 'Former member', created_at: '2026-11-20T00:00:00Z' },
+    ])
+    expect(out.wishlist_private_items[0]!.price_history.map((x) => [x.id, x.created_by])).toEqual([['c3', ME]])
+    expect(JSON.stringify(out)).not.toContain(GONE)
   })
   it('never exports another members income declaration: only the exporters own is an input', () => {
     const json = JSON.stringify(doc)
@@ -339,8 +356,8 @@ describe('reserved funds (spec 12.3)', () => {
       schedule: { amount_minor: 50000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-11-01', end_date: null },
       skipped_occurrences: ['2026-11-15', '2026-12-01'],
       entries: [
-        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: '2026-11-01', note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
-        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: null, note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: '2026-11-01', allocation_id: null, note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: null, allocation_id: null, note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
       ],
     })
     expect(w.reserved_funds[1]).toMatchObject({ schedule: null, skipped_occurrences: [], wishlist_item_id: 'i1', target_amount_minor: null, created_by: null, created_by_label: 'Former member' })
@@ -412,7 +429,7 @@ describe('income plans (spec 12.4)', () => {
       ],
     })
     expect(w.income_plans[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
-    expect(w.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't1', plan_id: null, plan_name: 'Old', created_by: null, created_by_label: 'Former member', lines: [{ position: 0, dest_kind: 'fund', fund_id: null }] })
+    expect(w.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't1', plan_id: null, plan_name: 'Old', auto_applied: false, created_by: null, created_by_label: 'Former member', lines: [{ position: 0, dest_kind: 'fund', fund_id: null }] })
     expect(JSON.stringify([w.income_plans, w.income_allocations])).not.toContain(GONE)
   })
   it('exports only the allowlisted fields', () => {

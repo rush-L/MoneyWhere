@@ -142,7 +142,7 @@ Buy
 
 The feature should discourage impulsive purchases and unnecessary debt.
 
-Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), actions on the Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Also promoted (section 9.4): Keep, Drop, Ask me later, Add funds and Mark bought on the Dashboard card, one product link per item and a manually logged price history. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), item photos (need private file storage, with receipt uploads), price alerts or prices read from the link, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 
@@ -167,7 +167,7 @@ Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset
 
 ## Events / Event Planning
 
-Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form and a *Compare events* page for several events of a wallet. What follows here remains future work: automatic next events, overlapping events with different covers, event reports across wallets or in Reports, and comparing payers across events.
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form (queued offline with its transaction), a *Compare events* page with CSVs, and an Events report in Reports listing several wallets' events side by side. What follows here remains future work: automatic next events, overlapping events with different covers, offline adjustments from the event page, a by-category comparison across wallets, and comparing payers across events.
 
 Treat events as **future financial commitments**, not merely calendar reminders.
 
@@ -224,7 +224,7 @@ The goal is to allow users to learn from previous events and improve future plan
 
 # Income Planning
 
-Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, a monthly planned-vs-actual view, and an Income plans report over a period in Reports (section 13.1). Applying a plan moves no money and writes no budget or reserve entry. What follows here remains future work: plans that reserve or budget when applied, income frequency support, wishlist/event/debt destinations, and adaptive suggestions.
+Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, a monthly planned-vs-actual view, and an Income plans report over a period in Reports (section 13.1). Applying a plan moves no money and writes no budget; a person may tick and confirm *Reserve now* on fund lines to write reserve entries in the same step, and an income recurring rule can carry a plan that is applied automatically (advisory only) to each confirmed occurrence (sections 9.3, 12.4). What follows here remains future work: plans that budget or transfer when applied, scaling fixed amounts by pay frequency and irregular-income support, wishlist/event/debt destinations, and adaptive suggestions.
 
 ## Income Budgeting Plans
 

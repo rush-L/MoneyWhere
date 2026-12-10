@@ -1,5 +1,7 @@
 import type { CategoryRef } from '../../domain/finance'
 import { formatDate } from '../../ui/formatDate'
+import { OutboxBusyError } from '../offline/outbox/outbox'
+import type { EventChoiceBase, EventChoicePayload } from '../offline/outbox/eventChoiceOutbox'
 import { EventError } from './eventService'
 import { mayAdjust } from './eventSnapshot'
 import { inWindow, isCovered, type EventAdjustment, type EventLinks, type WalletEvent } from './events'
@@ -12,7 +14,6 @@ import { inWindow, isCovered, type EventAdjustment, type EventLinks, type Wallet
 export type EventChoice = { kind: 'date' } | { kind: 'add'; eventId: string } | { kind: 'none' }
 export type ChoiceOp = { op: 'add' | 'exclude' | 'remove'; eventId: string }
 
-export const QUEUED_NOTICE = 'Saved to device · Pending sync. The event choice needs the expense on the server: set it on the event page once it syncs.'
 export const eventNotChangedNotice = (reason: string) => `Saved. The event choice was not changed: ${reason}`
 
 const oldestFirst = (a: WalletEvent, b: WalletEvent) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id.localeCompare(b.id))
@@ -75,37 +76,36 @@ export function choiceHint(a: { choice: EventChoice; dateEvent: WalletEvent | nu
   return parts.join(' · ')
 }
 
-/** The Event choice is offered for an expense to the owner or an allowed member, online, on confirmed server data, in an active wallet that has events; never for a card purchase paid in installments or an expense with a pending outbox item. */
-export function showEventChoice(a: { type: string; role: 'owner' | 'member'; userId: string; adjusters: readonly string[]; online: boolean; stale: boolean; archived: boolean; eventsCount: number; installment: boolean; editingPending: boolean }): boolean {
-  return a.type === 'expense' && mayAdjust(a.role, a.userId, { adjusters: [...a.adjusters] }) && a.online && !a.stale && !a.archived && a.eventsCount >= 1 && !a.installment && !a.editingPending
+/**
+ * The Event choice is offered for an expense to the owner or an allowed member (as the loaded data says; the server checks again), in an
+ * active wallet that has events, from server data or a current snapshot (one saved before adjustments were kept is not `comparable`), also
+ * offline and for a pending expense; never for a card purchase paid in installments (spec 12.2, 14).
+ */
+export function showEventChoice(a: { type: string; role: 'owner' | 'member'; userId: string; adjusters: readonly string[]; comparable: boolean; archived: boolean; eventsCount: number; installment: boolean }): boolean {
+  return a.type === 'expense' && mayAdjust(a.role, a.userId, { adjusters: [...a.adjusters] }) && a.comparable && !a.archived && a.eventsCount >= 1 && !a.installment
 }
 
-export type ChoiceService = { addExpense(eventId: string, txId: string): Promise<void>; excludeExpense(eventId: string, txId: string): Promise<void>; removeAdjustment(eventId: string, txId: string): Promise<void> }
-
-/** Sends the adjustments one after the other; stops at the first refusal and returns its user-safe message (null = all done). */
-export async function applyEventChoice(service: ChoiceService, txId: string, ops: readonly ChoiceOp[]): Promise<string | null> {
-  for (const o of ops) {
-    try {
-      if (o.op === 'add') await service.addExpense(o.eventId, txId)
-      else if (o.op === 'exclude') await service.excludeExpense(o.eventId, txId)
-      else await service.removeAdjustment(o.eventId, txId)
-    } catch (e) {
-      return e instanceof EventError ? e.message : 'Could not change the event. Please try again.'
-    }
-  }
-  return null
+/** What the one server call (or the queued item) carries for a choice: the chosen state and the event the date rule gave. */
+export function choicePayload(c: EventChoice, dateEventId: string | null): EventChoicePayload {
+  return c.kind === 'add' ? { choice: 'add', event_id: c.eventId, date_event_id: dateEventId } : { choice: c.kind, event_id: null, date_event_id: dateEventId }
 }
+
+/** The state the user started from, as the server had it (never the device's waiting choices). */
+export const choiceBase = (s: { addedTo: string | null; excludedFrom: ReadonlySet<string> }): EventChoiceBase => ({ added_to: s.addedTo, excluded_from: [...s.excludedFrom].sort() })
 
 /**
- * After the transaction itself was saved: what to tell the user and whether the events need a reload. Nothing is sent unless the
- * transaction reached the server ('synced'); a queued save never queues an event change.
+ * After the transaction itself was saved: send or queue the choice (`send`, the provider's setEventChoice) and say what happened.
+ * Nothing is sent when the choice did not change. A refusal keeps the transaction and names the reason.
  */
-export async function finishEventChoice(a: { result: 'synced' | 'queued'; ops: readonly ChoiceOp[]; txId: string; service: ChoiceService | null; savedNotice: string }): Promise<{ notice: string; reload: boolean }> {
-  if (a.ops.length === 0) return { notice: a.savedNotice, reload: false }
-  if (a.result === 'queued') return { notice: QUEUED_NOTICE, reload: false }
-  if (!a.service) return { notice: eventNotChangedNotice('Changing events needs an internet connection.'), reload: false }
-  const error = await applyEventChoice(a.service, a.txId, a.ops)
-  return error ? { notice: eventNotChangedNotice(error), reload: true } : { notice: a.savedNotice, reload: true }
+export async function finishEventChoice(a: { changed: boolean; send: () => Promise<'synced' | 'queued' | 'unchanged'>; savedNotice: string }): Promise<{ notice: string; reload: boolean }> {
+  if (!a.changed) return { notice: a.savedNotice, reload: false }
+  try {
+    const r = await a.send()
+    return { notice: a.savedNotice, reload: r === 'synced' }
+  } catch (e) {
+    const reason = e instanceof EventError || e instanceof OutboxBusyError ? e.message : 'Could not change the event. Please try again.'
+    return { notice: eventNotChangedNotice(reason), reload: true }
+  }
 }
 
 /** The options of the select: By date, Add to each event (newest start first, with its dates), No event when the date rule gives one. */

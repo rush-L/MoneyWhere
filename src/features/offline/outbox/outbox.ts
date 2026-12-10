@@ -1,6 +1,7 @@
 import { withoutLink, type NewTransaction, type TransactionRow } from '../../transactions/transaction'
 import { OUTBOX, committed, request } from '../db/idb'
 import type { BudgetOutboxItem } from './budgetOutbox'
+import type { EventChoiceOutboxItem } from './eventChoiceOutbox'
 
 /**
  * PENDING  queued, not yet sent (also: sent but the network failed, will retry)
@@ -55,11 +56,12 @@ export interface OutboxItem {
 }
 
 /**
- * Either kind of record in the one `outbox` store (same status machine, same ids/seq order). Budget items carry
- * `kind: 'budget'` (see budgetOutbox.ts); transaction items have no `kind`. `list()` returns transaction items only.
+ * Any record in the one `outbox` store (same status machine, same ids/seq order). Budget items carry `kind: 'budget'`
+ * (see budgetOutbox.ts), event choices `kind: 'event_choice'` (eventChoiceOutbox.ts); transaction items have no `kind`.
+ * `list()` returns transaction items only.
  */
-export type AnyOutboxItem = OutboxItem | BudgetOutboxItem
-const isBudgetRecord = (i: AnyOutboxItem): i is BudgetOutboxItem => 'kind' in i && i.kind === 'budget'
+export type AnyOutboxItem = OutboxItem | BudgetOutboxItem | EventChoiceOutboxItem
+const isKindRecord = (i: AnyOutboxItem): i is BudgetOutboxItem | EventChoiceOutboxItem => 'kind' in i && !!i.kind
 
 export type NewOutboxItem = Pick<OutboxItem, 'id' | 'user_id' | 'wallet_id'> & { payload: NewTransaction }
 
@@ -101,13 +103,13 @@ export function createOutbox(db: IDBDatabase) {
     },
     /** One user's TRANSACTION items in creation order (budget items are not returned: see listAny). Other users' items are never returned. */
     async list(userId: string): Promise<OutboxItem[]> {
-      return (await this.listAny(userId)).filter((i): i is OutboxItem => !isBudgetRecord(i))
+      return (await this.listAny(userId)).filter((i): i is OutboxItem => !isKindRecord(i))
     },
     /** One user's items of both kinds in creation order. */
     async listAny(userId: string): Promise<AnyOutboxItem[]> {
       const { os } = store('readonly')
       const all = await request<AnyOutboxItem[]>(os.index('user_id').getAll(userId))
-      return all.map((i) => (isBudgetRecord(i) ? i : norm(i))).sort((a, b) => a.seq - b.seq)
+      return all.map((i) => (isKindRecord(i) ? i : norm(i))).sort((a, b) => a.seq - b.seq)
     },
     /** Any item at all (transaction or budget), in any status. Account deletion must never run over unresolved local changes. A fresh read. */
     async hasAny(userId: string): Promise<boolean> {
@@ -131,7 +133,7 @@ export function createOutbox(db: IDBDatabase) {
     async markSyncing(item: Pick<OutboxItem, 'id'>): Promise<AnyOutboxItem | null> {
       const { tx, os } = store('readwrite')
       const cur = await request<AnyOutboxItem | undefined>(os.index('id').get(item.id))
-      const next = cur && { ...(isBudgetRecord(cur) ? cur : norm(cur)), status: 'SYNCING' as const, attempt_count: cur.attempt_count + 1 }
+      const next = cur && { ...(isKindRecord(cur) ? cur : norm(cur)), status: 'SYNCING' as const, attempt_count: cur.attempt_count + 1 }
       if (next) os.put(next)
       await committed(tx)
       notify()

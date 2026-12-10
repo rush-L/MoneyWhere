@@ -13,7 +13,7 @@ import { EventsView } from './EventsView'
 import type { EventSnapshot } from './eventSnapshot'
 import type { WalletEvent } from './events'
 
-const offline = { items: [] as unknown[], online: true, syncedTick: 0, cache: null }
+const offline = { items: [] as unknown[], eventChoiceItems: [] as unknown[], online: true, syncedTick: 0, cache: null, discardItem: async () => {} }
 vi.mock('../offline/hooks/OfflineProvider', () => ({ useOffline: () => offline, useWatchWallet: () => {} }))
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 vi.mock('../reserved/reservedData', () => ({ useFundsBaseline: () => ({ data: null }) }))
