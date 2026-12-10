@@ -25,6 +25,7 @@ import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
 import { useWalletMembers } from '../wallets/membersSnapshot'
 import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/split'
+import { rulePlanHint } from '../incomePlans/incomePlans'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
 import { linkMap, SETTLEMENT_LOCKED_NOTE, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
@@ -198,7 +199,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   )
   const splitById = useMemo(() => new Map(projectSplits(txSplits ?? [], txs ?? [], items, wallet.id).expenses.map((x) => [x.id, x])), [txSplits, txs, items, wallet.id])
   const splitsKnown = txSplits !== undefined
-  const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
+  const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, accounts: localAccounts, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const categoryName = (id: string | null) => (id ? (categories.find((c) => c.id === id)?.name ?? 'Unknown category') : '—')
@@ -633,6 +634,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
             {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            {link && isRecurringPrefill(link) && link.incomePlanId && <p className="note info">{rulePlanHint(planUi.planName(link.incomePlanId))}</p>}
             {splitVisible && templateStart?.notes.map((n) => <p key={n} role="status" className="note">{n}</p>)}
             <fieldset className="segmented" disabled={busy || !!link || fundLocked}>
               <legend>Type</legend>

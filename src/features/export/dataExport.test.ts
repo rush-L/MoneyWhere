@@ -194,7 +194,7 @@ describe('recurring rules and skips (spec 9.3)', () => {
   it('rules: exact allowlisted keys, integer amounts and the currency', () => {
     expect(Object.keys(r('r1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'frequency', 'interval', 'start_date', 'end_date',
-      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'split_template',
+      'paused', 'note', 'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'split_template', 'income_plan_id',
     ])
     expect(r('r1')).toMatchObject({ amount_minor: 150000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-10-01', end_date: null, paused: false, note: 'Rent', created_by: ME, paid_by_user_id: BELLA, paid_by_label: 'Bella' })
     expect(r('r2')).toMatchObject({ type: 'transfer', destination_account_id: 'a2', paused: true, frequency: 'weekly', interval: 2, end_date: '2027-01-01', paid_by_user_id: null, paid_by_label: null })
@@ -356,8 +356,8 @@ describe('reserved funds (spec 12.3)', () => {
       schedule: { amount_minor: 50000, currency: 'PHP', frequency: 'monthly', interval: 1, start_date: '2026-11-01', end_date: null },
       skipped_occurrences: ['2026-11-15', '2026-12-01'],
       entries: [
-        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: '2026-11-01', note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
-        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: null, note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e1', kind: 'reserve', amount_minor: 500000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: '2026-11-01', allocation_id: null, note: null, created_by: ME, created_by_label: 'Me Myself', created_at: '2026-10-03T00:00:00Z' },
+        { id: 'e2', kind: 'release', amount_minor: 100000, currency: 'PHP', entry_date: '2026-10-03', occurrence_date: null, allocation_id: null, note: 'oops', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-03T00:00:00Z' },
       ],
     })
     expect(w.reserved_funds[1]).toMatchObject({ schedule: null, skipped_occurrences: [], wishlist_item_id: 'i1', target_amount_minor: null, created_by: null, created_by_label: 'Former member' })
@@ -429,7 +429,7 @@ describe('income plans (spec 12.4)', () => {
       ],
     })
     expect(w.income_plans[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
-    expect(w.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't1', plan_id: null, plan_name: 'Old', created_by: null, created_by_label: 'Former member', lines: [{ position: 0, dest_kind: 'fund', fund_id: null }] })
+    expect(w.income_allocations[0]).toMatchObject({ id: 'a1', transaction_id: 't1', plan_id: null, plan_name: 'Old', auto_applied: false, created_by: null, created_by_label: 'Former member', lines: [{ position: 0, dest_kind: 'fund', fund_id: null }] })
     expect(JSON.stringify([w.income_plans, w.income_allocations])).not.toContain(GONE)
   })
   it('exports only the allowlisted fields', () => {

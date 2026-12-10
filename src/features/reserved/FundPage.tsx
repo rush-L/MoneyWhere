@@ -18,7 +18,7 @@ import { isWishlistItemOpen, wishlistFundPrefill, type QuickPrefill } from '../w
 import { EntryDialog, type Occurrence } from './EntryDialog'
 import { FundCard } from './ReservedOverview'
 import { FundFormDialog } from './FundFormDialog'
-import { canDeleteFund, canSpendFrom, freeOf, fundSchedule, fundSpendPrefill, handledReserveKeys, linkLabel, nextScheduledDate, NEEDS_CONNECTION, scheduledReserves, scheduleText, skipsOfFund } from './reserved'
+import { canDeleteFund, canSpendFrom, freeOf, FROM_INCOME_PLAN, fundSchedule, fundSpendPrefill, handledReserveKeys, linkLabel, nextScheduledDate, NEEDS_CONNECTION, scheduledReserves, scheduleText, skipsOfFund } from './reserved'
 import { buildFunds } from './reserved'
 import { useReservedData } from './reservedData'
 import { createReservedFundService } from './reservedFundService'
@@ -161,7 +161,7 @@ export function FundPage({ wallet, userId, fundId, onBack, onSpend, level = 1, b
             <ul className="rf-list">
               {view.entries.map((e) => (
                 <li key={e.id}>
-                  <span className="rf-item"><strong>{e.kind === 'reserve' ? 'Reserved' : 'Released'}</strong><small>{formatDate(e.entry_date)} · {who(e.created_by)}{e.note ? ` · ${e.note}` : ''}</small></span>
+                  <span className="rf-item"><strong>{e.kind === 'reserve' ? 'Reserved' : 'Released'}</strong><small>{formatDate(e.entry_date)} · {who(e.created_by)}{e.allocation_id ? ` · ${FROM_INCOME_PLAN}` : ''}{e.note ? ` · ${e.note}` : ''}</small></span>
                   <Money minor={e.amount_minor} prefix={e.kind === 'reserve' ? '+' : '−'} />
                 </li>
               ))}
