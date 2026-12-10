@@ -101,6 +101,26 @@ describe('Forecast schedule: loan interest and payments', () => {
     const early = sched({ plans: [plan('e', { first_payment_date: '2026-10-20' })] }) // payments 20 Oct, 20 Nov, 20 Dec: only December is in the forecast
     expect(early.months.map((m) => m.payments)).toEqual([10000, 0, 0])
   })
+  it('an extra payment lowers the later payments and interest, as the recalculated schedule says', () => {
+    const extras = [{ id: 'x1', transaction_id: 't1', after_payment: 1, amount_minor: 40000, created_at: '2026-12-21T00:00:00Z', created_by: 'A' }]
+    const p = loan('l1', { extras })
+    const plain = planAmortization(loan('l1'))!
+    const rows = planAmortization(p)!
+    expect(rows[1]!.payment).toBeLessThan(plain[1]!.payment)
+    const s = sched({ plans: [p], planLinks: [{ installment_plan_id: 'l1', installment_number: 1 }] })
+    expect(s.months.map((m) => m.payments)).toEqual([0, rows[1]!.payment, rows[2]!.payment])
+    expect(s.months.map((m) => m.interest)).toEqual([0, rows[1]!.interest, rows[2]!.interest])
+    expect(rows[1]!.interest).toBeLessThan(plain[1]!.interest)
+  })
+  it('a paid-off loan adds no payment and no interest after the payoff', () => {
+    const balance = planAmortization(loan('l1'))![0]!.balance
+    const extras = [{ id: 'x1', transaction_id: 't1', after_payment: 1, amount_minor: balance, created_at: '2026-12-21T00:00:00Z', created_by: 'A' }]
+    const p = loan('l1', { extras })
+    const s = sched({ plans: [p], planLinks: [{ installment_plan_id: 'l1', installment_number: 1 }] })
+    expect(s.months.map((m) => [m.interest, m.payments])).toEqual([[0, 0], [0, 0], [0, 0]])
+    expect(loanInterest([p], [{ installment_plan_id: 'l1', installment_number: 1 }], JAN)).toBe(0)
+    expect(duePayments([p], new Set(['l1|1']), JAN)).toBe(0)
+  })
   it('a snapshot without plans or payment links is unknown (null), never an empty schedule', () => {
     expect(walletSchedule({ rules: [], skips: [], links: [], items: [] }, MONTHS)).toBeNull()
     expect(walletSchedule({ rules: [], skips: [], links: [], plans: [], items: [] }, MONTHS)).toBeNull()

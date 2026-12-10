@@ -25,7 +25,7 @@ describe('loan plans with a rate (spec 9.5)', () => {
     expect(planAmounts(old)).toEqual([333_333, 333_333, 333_334])
     expect(planAmounts(loanPlan({ annual_rate_bp: 0, interest_category_id: null, principal_minor: 1_000_000, payment_count: 3 }))).toEqual([333_333, 333_333, 333_334])
   })
-  it('loads the rate and category with the plan', () => expect(PLAN_COLUMNS).toMatch(/annual_rate_bp, interest_category_id$/))
+  it('loads the rate and category with the plan', () => expect(PLAN_COLUMNS).toMatch(/annual_rate_bp, interest_category_id, interest_method$/))
 })
 
 describe('parseLoanForm with a rate', () => {
@@ -44,7 +44,8 @@ describe('parseLoanForm with a rate', () => {
     expect(parseLoanForm(form({ principal: '0.01', count: '2' }), 'id1')).toEqual({ ok: false, error: TOO_SMALL })
   })
   it('the usual loan checks still come first', () => {
-    expect(parseLoanForm(form({ count: '61' }), 'id1')).toMatchObject({ ok: false, error: expect.stringMatching(/2 to 60/) })
+    expect(parseLoanForm(form({ count: '361' }), 'id1')).toEqual({ ok: false, error: 'Number of payments must be 2 to 360.' })
+    expect(parseLoanForm(form({ count: '1234' }), 'id1')).toMatchObject({ ok: false })
   })
 })
 
