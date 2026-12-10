@@ -760,7 +760,7 @@ An **installment plan** is a schedule of monthly payments into a Credit Card or 
 Account              a Credit Card or Loan account; fixed
 Principal            card: the purchase amount; loan: the amount to repay. Greater than zero, integer minor units
 Fee                  card only; 0 or more, integer minor units; default 0
-Number of payments   2 to 60
+Number of payments   card installment: 2 to 60; loan schedule: 2 to 360 (Loan follow-ups below)
 First payment date   any date on or after the purchase date (card); default: the card's next due date after the
                      purchase date when it has a due day (section 7.1), else one month after the purchase
 Pay from             optional; an asset account (Cash, E-wallet, Bank) of the same wallet; the default source at confirm
@@ -863,7 +863,60 @@ With a rate, **Principal** is the amount still owed when the schedule starts (no
 
 **Export:** each plan's rate (basis points) and interest category id, and each transaction's `interest_for_transaction_id`.
 
-**Not in this slice:** interest and amortization on card installments (card interest is its own item, section 25), add-on (flat) interest, other compounding or day-count methods, a rate that changes over time, recalculating the schedule after an extra or missed payment, more than 60 payments, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
+**Not in this slice:** interest and amortization on card installments (card interest is its own item, section 25), other compounding or day-count methods, a rate that changes over time, recalculating the schedule after a missed payment, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan). Add-on interest, extra and early payments, and loan terms over 60 months are in *Loan follow-ups* below.
+
+### Loan follow-ups: add-on interest, extra and early payments, long terms
+
+Three additions to loan schedules. Card installments are unchanged (no interest, no extra payments, 2 to 60 payments).
+
+**Longer terms**
+
+- A **loan schedule** may have **2 to 360 payments** (30 years of monthly payments). Card installments stay 2 to 60. The server enforces both (a card plan above 60 is refused), and a confirmation's payment number may be 1 to 360.
+- Overflow: intermediate products already use arbitrary-precision integers; *(1 + i)³⁶⁰* is exact. The total of the payments must still be at most 9,007,199,254,740,991 minor units.
+- The plan view lists at most **12 payments** at a time for a plan with more than 24 payments: from the next payment not yet handled (or the last 12 when all are handled), with *Show all N payments* to list every one.
+
+**Interest method** (a new fixed plan field, loan schedules with a rate only)
+
+```text
+Interest method      "Declining balance" (default; the amortized schedule above, stored annuity) or "Add-on (flat)"
+                     (stored add_on). Only with a rate above 0; without a rate it is always annuity. Fixed once the plan exists
+```
+
+- **Add-on (flat) interest:** the interest is charged on the **original principal for the whole term**, whatever has been repaid. **Total interest** *T* = *P × r × N ÷ 120,000* rounded half up (one rounding, *r* in basis points per year, *N* months). The principal and the interest are each spread like card installments: **principal part** = *P ÷ N* rounded down, **interest** = *T ÷ N* rounded down, for payments 1 … N − 1; the **last payment** takes what is left of each (*P − (N − 1) × part* and *T − (N − 1) × interest*). Payment = principal part + interest. So every remainder lands in the last payment, the parts add up to *P* and *T* exactly, and no part is ever negative.
+- Example: ₱100,000.00 at 12% a year add-on, 12 payments: *T* = ₱12,000.00, each payment ₱8,333.33 + ₱1,000.00 = ₱9,333.33, the last ₱8,333.37 + ₱1,000.00 = ₱9,333.37; total ₱112,000.00.
+- **Refused** (device and server): a principal smaller than the number of payments (a principal part of 0, *"The amount is too small for this rate and number of payments."*) and a total above the largest safe amount.
+- The interest is recorded at confirm exactly as for a declining-balance loan (the scheduled interest of that payment, by the server, same statement, same category and note). Forecast (report 18) reads it the same way.
+- The form shows *Interest method* only when a rate is entered; the preview says *add-on* (*11 payments of ₱9,333.33, then ₱9,333.37 (total ₱112,000.00, interest ₱12,000.00, add-on)*). Plan lists show *12% a year · add-on*.
+
+**Extra and early payments** (loan schedules only, any rate or none)
+
+An **extra payment** pays principal on top of the schedule. It is recorded from the plan view (*Extra payment*) as a normal **Payment** transfer from an asset account into the loan, together with an **extra-payment record** that links it to the plan, in **one server call** (all or nothing).
+
+```text
+Amount       greater than zero and at most the amount still owed on the schedule (below); "Pay off" fills in all of it
+Pay from     an asset account (Cash, E-wallet, Bank) of the wallet; default: the plan's Pay from
+Date         default today; the transfer's date
+Note         optional, up to 200 characters; default "Extra payment"
+```
+
+- **Position:** an extra payment is placed **after the last handled payment**. The server counts the plan's payments that have a transaction on the server (*k*); they must be exactly payments 1 … *k* (*"Record payment X first."* otherwise), the plan must not be completed, ended or paid off, the wallet must not be archived, and the plan must be a loan schedule. On the device the button is disabled while this device has a queued confirmation of the plan (*"Sync the queued payments of this plan first."*).
+- **Still owed on the schedule** after *k* payments = the balance after payment *k* (the principal when *k* = 0) minus the extra payments already placed there. Interest is not part of it.
+- **Recalculation rule: keep the term, lower the payment.** From payment *k* + 1 the rest of the schedule is recalculated from the new balance *B* over the **same remaining payments** *n* = *N − k*; payment numbers and dates never change.
+  - Declining balance: a new level payment from *B*, the rate and *n* by the formula above (half up, remainder on the last payment).
+  - No rate: *B* is split into *n* equal parts rounded down, the rest on the last.
+  - Add-on: *B* is spread over the *n* payments the same way; the **interest of each remaining payment is unchanged** (add-on interest is on the original principal).
+  - Several extra payments are applied in the order recorded. The schedule is still computed from stored numbers only (principal, rate, method, count and the extra payments' position and amount), identically on the device and the server.
+  - Refused when the rest could not be spread (a part below one minor unit: *"After this extra payment the rest is too small to spread over the remaining payments. Pay it all off or pay less."*).
+- **Early payoff:** an extra payment equal to the whole amount still owed. Every later payment becomes ₱0 and **is no longer due** (*Paid off* in the plan view); no further interest is scheduled or recorded (no interest for the part of a month before the payoff, and add-on interest not yet charged is not charged). The plan is **Paid off** (counts as completed). An extra payment above the amount still owed is refused.
+- The dialog shows the amount still owed, *Pay off* and a preview: *"Then 7 payments of ₱5,120.40, then ₱5,120.43 (interest ₱1,234.56 less than before)."* or *"This pays off the loan. The 7 remaining payments are no longer due."*
+- **Permissions:** any current member may record an extra payment (like confirming a payment). It needs a connection and is never queued. The transfer's `created_by` and payer are the person recording it.
+- **The transfer is locked** while its extra-payment record exists: its amount, type, accounts and date cannot be changed (*"This transfer is an extra payment of a loan schedule, so its amount, accounts and date can't change. Delete it to undo the extra payment."*); its note can be changed. **Deleting the transfer deletes the extra-payment record** and the schedule goes back to what it was without it, **unless a later payment** (number above *k*) is already recorded: then the delete is refused (*"Delete the payments recorded after this extra payment first."*), because their interest was recorded from the recalculated schedule. Offline, a refused edit or delete becomes **BLOCKED** with that message (section 14), never dropped. A whole-wallet delete removes both.
+- **Deleting the plan** deletes its extra-payment records and keeps their transfers (plain transfers afterwards), like every other plan transaction.
+- **Pending confirmations from another device:** a queued confirmation that reaches the server after an extra payment is recorded with its link and the **recalculated** interest of that payment (the amount the person entered is kept as entered). After a payoff it is still recorded with its link and no interest, never dropped; the loan then shows a balance in credit that the person can correct.
+- **Where it shows:** the transaction list labels the transfer *Extra payment · Car loan*; the plan view lists extra payments with date and amount between the payments they follow; *Remaining* (*₱X left*), Dashboard *Upcoming & due*, notifications, *Installments: ₱X left* and the Forecast (report 18) all use the recalculated schedule, so a ₱0 payment is never due, listed or forecast.
+- **Export:** each plan's interest method, and per wallet a `loan_extra_payments` list with only `id`, `plan_id`, `transaction_id`, `after_payment`, `amount_minor`, `created_at` and `created_by` (`null` for a former member).
+
+**Not in this slice:** keeping the payment and shortening the term (a choice per extra payment), interest for the part of a month before an extra payment or payoff, rebates by other rules (rule of 78), extra payments on card installments, offline extra payments, and changing an extra payment's amount (delete it and record it again).
 
 ## 9.6 Split mode
 
@@ -2254,6 +2307,8 @@ Test:
 - Loan interest: level payment and each interest rounded half up, remainder on the last payment, principal parts sum to the principal and the final balance is 0 (worked example; 1 bp and 100%; N = 2 and 60; large principal near the safe limit; refused too-small and over-limit schedules); a rate of 0 gives exactly the plain schedule; rate parsing (two decimals, bounds, no floats); device and server compute identical schedules for a grid of inputs
 - Loan interest recording: confirming a linked payment records the interest expense in the same insert (online and outbox replay), a replay records it once, an unlinked or deleted-plan payment records none, deleting the payment deletes it, editing the payment leaves it; a card plan with a rate, a rate without a category, a category of another wallet or an income category, and changing the rate are refused; RLS: owner and member create schedules with a rate; member changes the interest category of own plans only, owner of all; non-member, former member, other wallet and anon denied; a category used by a plan cannot be deleted
 
+- Loan follow-ups: add-on interest (total half up, principal and interest each rounded down with the rest on the last payment, parts sum to P and T exactly, worked example, P smaller than N refused, overflow refused); 2 and 360 payments for loans with each method, 61 refused for card plans and accepted for loans, payment number 360 accepted on a confirmation; extra payments recalculate the rest keeping the term for each method (no rate, declining balance, add-on with interest unchanged), several extras in order, an extra after 0 payments, payoff gives ₱0 later payments that are never due, listed or forecast, an extra above the amount owed or leaving a rest too small to spread is refused; device and server give identical schedules for a grid including add-on, extras and 360 payments; interest recorded at confirm uses the recalculated schedule; RLS: owner and member record extras, non-member, former member, other wallet and anon denied, ended / completed / paid-off plan, card plan, non-contiguous payments and archived wallet refused, retried ids idempotent; the transfer's amount, accounts, type and date locked, note editable; deleting it removes the record unless a later payment is recorded; deleting the plan keeps the transfer; the method is fixed and needs a rate
+
 ### Events
 
 - Boundaries: an expense dated the start date and the end date counts; the day before the start and the day after the end do not; status at local 23:59 on the end date is Active and at 00:00 the next day is Ended (same for Upcoming → Active)
@@ -2412,7 +2467,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Feature | Notes |
 |---|---|
 | Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
-| Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: add-on (flat) interest, variable or changing rates, recalculating after extra payments, more than 60 payments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
+| Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: variable or changing rates, keeping the payment and shortening the term after an extra payment, partial-month interest at payoff, offline extra payments, extra payments on card installments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate, add-on interest, extra and early payments and terms up to 360 months (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
 | Receipt follow-ups: keeping a receipt on the device until a queued transaction syncs (offline receipts), receipts on wishlist items or events, scanning amounts from a receipt | Receipts on saved transactions with private storage, validation, limits and clean-up on delete, attaching while adding a transaction (uploaded once the server has it), and receipts in the data export (details in the JSON, files in a ZIP) are built (section 9.7) |
 | Web push and email reminders (alerts while the app is closed), muting in the centre, cross-device read state | The in-app notification centre and device alerts while the app is running, with a per-group setting on Profile, are built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
