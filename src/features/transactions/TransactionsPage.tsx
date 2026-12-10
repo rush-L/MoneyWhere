@@ -28,7 +28,7 @@ import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/s
 import { rulePlanHint } from '../incomePlans/incomePlans'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
-import { linkMap, SETTLEMENT_LOCKED_NOTE, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
+import { linkMap, lockedNote, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -583,7 +583,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     </>
                   )
                 })()}
-                {linkOf(t) && <small className="note">{SETTLEMENT_LOCKED_NOTE}</small>}
+                {linkOf(t) && <small className="note">{lockedNote(linkOf(t)!)}</small>}
                 {!archived && !linkOf(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>

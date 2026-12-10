@@ -397,9 +397,9 @@ describe('split mode (spec 9.6)', () => {
   it('exports each settlement field by field, anonymized parties as null + Former member', () => {
     expect(w.settlements[0]).toEqual({
       id: 's1', payer_user_id: BELLA, payer_label: 'Bella', receiver_user_id: ME, receiver_label: 'Me Myself', amount_minor: 2500, currency: 'PHP', date: '2026-10-05', note: 'cash',
-      created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-05T01:00:00Z', transfer_transaction_id: 'tr1',
+      created_by: BELLA, created_by_label: 'Bella', created_at: '2026-10-05T01:00:00Z', transfer_transaction_id: 'tr1', transfer_wallet_id: 'w1',
     })
-    expect(w.settlements[1]).toMatchObject({ payer_user_id: null, payer_label: 'Former member', receiver_user_id: null, created_by: null, transfer_transaction_id: null })
+    expect(w.settlements[1]).toMatchObject({ payer_user_id: null, payer_label: 'Former member', receiver_user_id: null, created_by: null, transfer_transaction_id: null, transfer_wallet_id: null })
   })
   it('only the named fields can reach the file, whatever the input carries', () => {
     const noisy = { id: 't1', method: 'equal' as const, payer: ME, email: 'x@y.z', shares: [{ user_id: ME, amount_minor: 1, secret: 'x' }] }

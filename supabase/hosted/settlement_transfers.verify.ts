@@ -100,7 +100,7 @@ describe('settlements with a transfer on the hosted DEV project', () => {
     expect((await rpc(B, { payer: B.id, receiver: A.id, from: cash, to: cash })).error?.code).toBe('22023')
     expect((await rpc(B, { payer: B.id, receiver: A.id, from: cash, to: foreign })).error?.code).toBe('22023')
     expect((await rpc(D, { payer: D.id, receiver: D.id, from: foreign, to: cash, wallet: WD })).error).not.toBeNull()
-    expect(await failure(createSplitService(B.c).recordWithTransfer(WA, { id: crypto.randomUUID(), payer: B.id, receiver: A.id, amount_minor: 100, date: '2026-12-05', note: null, from_account_id: cash, to_account_id: foreign }))).toBe('Choose two different accounts of this wallet.')
+    expect(await failure(createSplitService(B.c).recordWithTransfer(WA, { id: crypto.randomUUID(), payer: B.id, receiver: A.id, amount_minor: 100, date: '2026-12-05', note: null, from_account_id: cash, to_account_id: foreign }))).toBe('Choose two different accounts of one wallet you belong to.')
     expect((await settlementsOf(A)).length).toBe(before)
   })
   it('the transfer cannot be edited or deleted on its own, by the recorder or the owner', async () => {
