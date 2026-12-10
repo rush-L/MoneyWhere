@@ -45,6 +45,9 @@ import { eventLinks, eventRows, useEventData } from '../events/eventData'
 import { adjustmentState, choiceBase, choiceHint, choiceOps, choicePayload, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, nowEventOf, showEventChoice, type EventChoice } from '../events/eventChoice'
 import { EventChoiceField } from '../events/EventChoiceField'
 import { eventTags, type EventTx } from '../events/events'
+import { MSG as RECEIPT_MSG, deleteNote as receiptDeleteNote } from '../receipts/receipts'
+import { ReceiptsPanel } from '../receipts/ReceiptsPanel'
+import { useReceipts } from '../receipts/useReceipts'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
 import { Field } from '../../ui/Field'
@@ -190,6 +193,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // Current members of this wallet (null until loaded, or offline): the only source of names. Someone not in it is a former member.
   // A member list saved on this device (offline) is used only for the Split section; names elsewhere stay "Another member" until the server answers.
   const { members, labels: memberLabelMap, fromSnapshot } = useWalletMembers(wallet.id, userId, syncedTick)
+  // Receipts (spec 9.7): online only; null counts = unknown, so no receipt UI. Each load also cleans up receipts of deleted transactions.
+  const receipts = useReceipts(wallet.id, online, syncedTick)
+  const [receiptsFor, setReceiptsFor] = useState<TransactionRow | null>(null)
   const labels = fromSnapshot ? null : memberLabelMap
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
   // Event: Trip (spec 12.2): which event each expense counts toward, from the events snapshot (nothing is written to a transaction).
@@ -423,6 +429,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       if ((await deleteTransaction(wallet.id, t)) === 'queued') setNotice('Deleted on this device · Pending sync')
       if (editing?.id === t.id) cancelEdit()
       await load()
+      void receipts.reload()
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'Could not delete the transaction.')
       if (e instanceof TransactionConflictError) void load()
@@ -590,6 +597,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   )
                 })()}
                 {linkOf(t) && <small className="note">{lockedNote(linkOf(t)!)}</small>}
+                {!t.sync && (receipts.counts?.get(t.id) ?? 0) > 0 && (
+                  <div className="actions">
+                    <Button variant="secondary" onClick={() => setReceiptsFor(t)}>Receipts · {receipts.counts!.get(t.id)}</Button>
+                  </div>
+                )}
                 {!archived && !linkOf(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
@@ -597,6 +609,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                       <>
                         <Button variant="danger" onClick={() => void remove(t)}>Confirm delete</Button>
                         <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+                        {receiptDeleteNote(receipts.counts?.get(t.id)) && <small role="status" className="field-hint">{receiptDeleteNote(receipts.counts?.get(t.id))}</small>}
                       </>
                     ) : (
                       <Button variant="ghost" className="text-danger" onClick={() => setConfirmDelete(t.id)}>Delete</Button>
@@ -707,11 +720,34 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 )}
               </fieldset>
             )}
+            {editing && (
+              <ReceiptsPanel
+                service={receipts.service}
+                transactionId={editing.id}
+                receipts={receipts.receipts}
+                canChange={canManage(isOwner, editing, userId) && !archived}
+                blocked={!online ? RECEIPT_MSG.offline : items.some((i) => i.id === editing.id) ? RECEIPT_MSG.pending : null}
+                onChanged={receipts.reload}
+              />
+            )}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
               <Button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
             </div>
           </form>
+        </Dialog>
+      )}
+      {receiptsFor && (
+        <Dialog open onClose={() => setReceiptsFor(null)} sheet title="Receipts">
+          <ReceiptsPanel
+            service={receipts.service}
+            transactionId={receiptsFor.id}
+            receipts={receipts.receipts}
+            canChange={canManage(isOwner, receiptsFor, userId) && !archived}
+            blocked={!online ? RECEIPT_MSG.offline : null}
+            readOnlyNote={archived ? RECEIPT_MSG.archived : null}
+            onChanged={receipts.reload}
+          />
         </Dialog>
       )}
     </>

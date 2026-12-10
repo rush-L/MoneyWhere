@@ -171,7 +171,7 @@ Only the owner changes the mode, online, and not while the wallet is archived. T
 
 ## Wallet lifecycle
 
-- A wallet is **active** or **archived**. A wallet can be created, renamed, archived, unarchived and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets and transactions for all members.
+- A wallet is **active** or **archived**. A wallet can be created, renamed, archived, unarchived and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets, transactions and receipts (section 9.7) for all members.
 
 ### Wallet archive
 
@@ -518,7 +518,7 @@ occurrence_date           (set together with recurring_rule_id)
 Split                     (optional; expense and income only, section 9.6)
 ```
 
-**Receipts are Deferred** (section 25).
+Receipts (photos or PDFs) can be attached to a saved transaction (section 9.7).
 
 Users must be able to:
 
@@ -989,6 +989,43 @@ When the transfer was recorded before the settlement (for example as an ordinary
 **Old device snapshots.** The split data in the dashboard and reports snapshots now also keeps each split's transaction **type**. A snapshot saved before this change has no types: offline, it is treated like a snapshot without splits (the Balances card shows *Balances need a connection* for that wallet, the split notifications leave it out, and *Whose share* names it and leaves it out) until the next online load, never guessing a direction.
 
 **Not in this slice** (section 25): a transfer amount different from the settlement (also for linking), linking a transfer to a settlement already recorded, and offline settlements.
+
+## 9.7 Receipts
+
+A transaction (expense, income or transfer) can carry up to **5 receipts**: photos or PDFs of a receipt or supporting document. Receipts are evidence only: they change no amount, balance, budget, report or notification.
+
+**Who may do what** (the server enforces it; the UI only mirrors it)
+
+- **View:** every current member of the wallet can view every receipt of the wallet's transactions. Former members, other wallets' members and signed-out users cannot, not even with a file path or an old link.
+- **Add and remove:** follows the transaction's rules (section 6.1): the owner on any transaction, a member on transactions they created. A transaction with an anonymized creator (section 17.2) is owner-only. An **archived** wallet is read-only: receipts can be viewed, not added or removed (the owner's wallet delete still removes them, below).
+- Who uploaded a receipt is recorded (`uploaded_by`) but gives no extra right; it becomes null when that account is deleted.
+
+**Files**
+
+- Allowed types: **JPEG, PNG, WebP** images and **PDF**. Anything else is refused with *"Use a photo (JPEG, PNG or WebP) or a PDF."*
+- **Photos are resized on the device** before upload: longest side at most 2000 px, saved as JPEG. This keeps files small on the free storage tier and drops the photo's embedded metadata (such as location). A photo the browser cannot read (for example HEIC outside Safari) is refused with a plain message, never uploaded as is.
+- **Size:** at most **2 MB** per stored file (a PDF over 2 MB is refused: *"This file is larger than 2 MB."*). At most **5 receipts per transaction** and **100 per wallet**; the server refuses more (*"This transaction already has 5 receipts."* / *"This wallet has reached its 100 receipts."*).
+- Files are kept in a **private** storage bucket, never public. They are opened through **short-lived signed links** (60 seconds) requested at the moment the user opens them.
+
+**Where**
+
+- **Edit dialog:** a *Receipts* section lists the transaction's receipts (thumbnail for a photo, *PDF* for a document, with size and date), with **Open**, **Remove** (asks to confirm) and **Add receipt** (camera or file picker). Receipt changes are saved at once, separately from *Save Changes*, and the section says so.
+- **Transaction list:** a transaction with receipts shows a **Receipts · N** button that opens the same list for every member, with Add and Remove only for those allowed.
+- **Online only.** Receipts need a connection: offline the section and the button are hidden and the Edit dialog says *"Receipts need a connection."* A transaction that has not synced yet cannot get a receipt (*"Sync this transaction first, then add a receipt."*). Uploads are never queued in the outbox.
+- Attaching a receipt while **adding** a transaction is not in this slice (section 25): save it, then add the receipt from Edit.
+
+**What happens to the files when something is deleted** (no file is left behind, nothing is deleted without being shown)
+
+| Deleted | Rule |
+|---|---|
+| A receipt | The file is deleted first, then its record. The server refuses to delete a record while its file still exists, so a file never loses its record. |
+| A transaction (online, or later when a queued delete syncs) | The delete confirmation says *"Its N receipts will be deleted too."* The receipts are detached at once and can no longer be opened; the next time a member of the wallet opens Transactions online, their device deletes the detached files and records. Until then they stay private to current members. |
+| An account | Unchanged: an account with transactions cannot be deleted (section 7), so its receipts are handled by the transaction rule. |
+| A wallet | The confirmation says the receipts are deleted too. The owner's device deletes all the wallet's receipt files and records first, then the wallet. The server refuses to delete a wallet that still has receipt records (*"Receipts were added while deleting. Try again."*), so no file is left without a wallet. |
+| The user's account (section 17.2) | Wallets deleted with the account lose their receipts the same way, before the account is deleted. In wallets the user only leaves, their receipts stay with the transactions and `uploaded_by` becomes null. |
+| A member leaves or is removed | Their receipts stay with the wallet; they lose access with their membership. |
+
+Receipt files are **not part of the data export** (section 17.1); the export and wallet-delete dialogs say so, and receipts can be opened and saved one by one beforehand.
 
 ---
 
@@ -1667,7 +1704,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 
 The application must support offline transaction entry.
 
-Offline writes cover **transaction create, edit and delete**, **setting, changing and removing a monthly budget** (Monthly budgets below), and **reserving into and releasing from a reserved fund** (Reserve and release below). Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
+Offline writes cover **transaction create, edit and delete**, **setting, changing and removing a monthly budget** (Monthly budgets below), and **reserving into and releasing from a reserved fund** (Reserve and release below). Receipts (section 9.7) need a connection and are never queued. Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
 
 When offline:
 
@@ -1922,7 +1959,7 @@ Do not expose private wallet data between unrelated users.
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
 - Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules (with an income rule's plan id) and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date and income plan allocation id) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id and that transfer's wallet id (section 9.6); income plans with their lines and allocations with their lines, income transaction id and whether they were applied automatically (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
-- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
+- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox. Receipt files and their records (section 9.7) are not exported.
 - Export is offered before account deletion.
 
 ## 17.2 Account deletion
@@ -1942,6 +1979,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Split shares and settlements (section 9.6) | **Retained** with the user anonymized (null) as participant, settlement party and `created_by`, so the other members' balances do not change. They show as *Deleted account*. Only the owner can delete an anonymized settlement. |
 | Income plans and allocations (section 12.4) | **Retained** with `created_by` anonymized. Only the owner can manage an anonymized plan or allocation. Those of a wallet deleted with the account go with it. |
+| Receipts (section 9.7) | Those of wallets deleted with the account are deleted (files first). In wallets the user leaves they are **retained** with `uploaded_by` anonymized. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1972,7 +2010,7 @@ Security requirements:
 - Input validation
 - Server-validated payer membership (section 9.1)
 
-File storage, file upload validation and private receipt storage are **Deferred** with Receipts (section 25).
+Receipt files (section 9.7) are kept in a private storage bucket whose access rules follow wallet membership and the transaction's rules; type, size and count are validated on the server, not only on the device.
 
 Wallet invitations must not expose predictable or reusable authorization tokens.
 
@@ -2260,6 +2298,12 @@ Test:
 - Automatic plans: an income rule's plan is applied to a confirmed occurrence (online and replayed, the creator is who confirmed, marked automatic), never reserves, and is skipped without refusing the income when the plan exceeds the amount, the income already has a plan or the rule names none; a transaction without a rule, an expense and an edit apply nothing; a plan of another wallet and a plan on an expense or transfer rule refused; a type change away from income and deleting the plan clear it; only who may edit the rule sets it; the Recurring page marker and the confirm hint
 - RLS for plan actions: owner and member reserve on apply into any fund of the wallet and set a plan on a rule they may edit; member cannot set one on another member's rule; non-member, former member, another wallet and anon are denied; archived wallet allows Reserve now; export includes the new fields
 
+### Receipts
+
+- Validation: allowed and refused types; photo resized to at most 2000 px as JPEG; a file over 2 MB refused on the device and by the storage bucket; a 6th receipt on a transaction and a 101st in a wallet refused by the server
+- RLS and storage: owner adds to any transaction, member to own only; member cannot add to or remove from another's transaction; anonymized transaction owner-only; every member views all; non-member, another wallet's member, former member and anon denied on records and files; archived wallet refuses add and remove except the owner's removal; a record cannot be deleted while its file exists; a file cannot be uploaded without a record
+- Deleting a transaction detaches its receipts and the next clean-up deletes their files and records; a wallet with receipt records cannot be deleted, and is after its receipts are removed; account deletion removes receipts of deleted wallets and anonymizes `uploaded_by` elsewhere
+
 ---
 
 # 22. Definition of Done
@@ -2333,7 +2377,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 |---|---|
 | Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: add-on (flat) interest, variable or changing rates, recalculating after extra payments, more than 60 payments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
-| Receipts and file storage | Includes upload validation and private storage |
+| Receipt follow-ups: attaching while adding a transaction (and offline), receipts in the data export, receipts on wishlist items or events, scanning amounts from a receipt | Receipts on saved transactions with private storage, validation, limits and clean-up on delete are built (section 9.7) |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, offline adjustments from the event page, a by-category comparison across wallets, comparing payers across events | Events with a budget, summary, cover, adjustments (also from the transaction form, queued offline with the transaction), repeat with *Create next*, comparison, *Compare events* with CSVs and notifications are in section 12.2; the Events report lists the events of several wallets side by side (section 13.1, report 19) |
