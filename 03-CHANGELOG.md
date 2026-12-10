@@ -2,13 +2,21 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Housekeeping (2026-12-10)
+
+**State: committed on branch `batch/37`, not pushed.** No migration, no app change.
+
+- **Flaky tests:** `recurring/recurringSplitUi.test.tsx` and `split/splitIncomeUi.test.tsx` failed under CPU load (3 of 12 concurrent runs) because they looked up dialog buttons with a one-shot `getByRole` right after the dialog opened. They now `await findByRole`, with a 4 s async-util and 15 s test timeout for these long flows; assertions unchanged. 40 of 40 concurrent runs and 3 full `npm test` runs passed.
+- **Branches:** the fully merged `feat/fast-transaction-entry` and `feat/income-categories` were deleted on GitHub (`docs/user-guide` stays: it has an unmerged commit).
+- **Production smoke test of 1a9ff3e (round 2, 2026-12-10):** all round-2 areas passed on production with test accounts and temporary wallets (deleted), including settlement transfers in another wallet; it found the *Former member* label fixed in PR #40.
+
 ## Settlement parties named in the other wallet (2026-12-10)
 
-Fixes spec section 9.6. **State: pushed on branch `batch/36`. Migration `20261204000000_settlement_link_wallet.sql` applied to DEV 2026-12-10 (hosted verify 12/12) and to production 2026-12-10 (prod dry run up to date). Browser-checked on DEV with two throwaway accounts (deleted): the transfer row reads *… · Member 1 paid you · W split*, wraps at 320 px.** In the transfer's wallet, a member of both wallets saw a party who was not a member of that wallet as *Former member*.
+Fixes spec section 9.6. **State: merged as PR #40 (17a344a), Vercel production deploy succeeded 2026-12-10. Migration `20261204000000_settlement_link_wallet.sql` applied to DEV 2026-12-10 (hosted verify 12/12) and to production 2026-12-10 (prod dry run up to date). Browser-checked on DEV with two throwaway accounts (deleted): the transfer row reads *… · Member 1 paid you · W split*, wraps at 320 px.** In the transfer's wallet, a member of both wallets saw a party who was not a member of that wallet as *Former member*.
 
 - **Migration:** `settlement_transfer_links` also returns `settlement_wallet_id`, the settlement's wallet, null unless the caller is a member of it (like the parties), so nothing new is revealed. Existing columns unchanged.
 - **App:** the row reads *Settlement · Bella paid you · Household*: parties named from the settlement wallet's members (`useMemberLabelsOf`, same snapshot fallback), then its name. While those members are not loaded: *A member of Household* (or *Another member* if the name is unknown), never *Former member*. Older snapshots without the new field and same-wallet settlements read as before.
-- **Tests:** RLS (member of both gets the wallet; transfer-wallet-only member and former member of the settlement wallet get null), `settlementPaidLine` unit tests, transaction list component tests. Gates run locally: typecheck, lint, `npm test`, build. Not verified: DEV, production. Reason: migration not applied.
+- **Tests:** RLS (member of both gets the wallet; transfer-wallet-only member and former member of the settlement wallet get null), `settlementPaidLine` unit tests, transaction list component tests. Gates run locally: typecheck, lint, `npm test`, build. Not verified: the new label on the production app (needs two accounts in a cross-wallet settlement).
 
 ## Device alerts (2026-12-10)
 
