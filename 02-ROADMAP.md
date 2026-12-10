@@ -94,7 +94,7 @@ Monthly budgets were promoted into the spec (section 14): they can be set, chang
 
 ## Notifications
 
-The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Possible follow-ups, not requirements: Web Push and email reminders (see Push Notifications below), per-group or per-wallet muting, read state shared across devices, and notifications for edits or deletions by others.
+The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Also promoted (section 16): device alerts shown by the running app while it is in the background, with an on/off and per-group setting on Profile. Possible follow-ups, not requirements: Web Push and email reminders while the app is closed (see Push Notifications below; push needs VAPID keys, an Edge Function sender and a scheduled job, email needs a custom domain), per-group or per-wallet muting in the centre itself, read state shared across devices, and notifications for edits or deletions by others.
 
 ## Custom Categories
 

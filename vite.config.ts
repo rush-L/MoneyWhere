@@ -24,7 +24,8 @@ export default defineConfig({
           { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { navigateFallback: '/index.html' }, // app-shell caching only; no data sync yet
+      // app-shell caching only; no data sync yet. notification-click.js only handles a tap on a device alert (spec 16).
+      workbox: { navigateFallback: '/index.html', importScripts: ['notification-click.js'] },
     }),
   ],
   // Two projects so only the PGlite suites get a longer hook timeout: each *.rls.test.ts boots PGlite and replays every
