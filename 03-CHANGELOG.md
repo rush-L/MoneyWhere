@@ -2,6 +2,14 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Settlement parties named in the other wallet (2026-12-10)
+
+Fixes spec section 9.6. **State: pushed on branch `batch/36`. Migration `20261204000000_settlement_link_wallet.sql` applied to DEV 2026-12-10 (hosted verify 12/12) and to production 2026-12-10 (prod dry run up to date). Browser-checked on DEV with two throwaway accounts (deleted): the transfer row reads *… · Member 1 paid you · W split*, wraps at 320 px.** In the transfer's wallet, a member of both wallets saw a party who was not a member of that wallet as *Former member*.
+
+- **Migration:** `settlement_transfer_links` also returns `settlement_wallet_id`, the settlement's wallet, null unless the caller is a member of it (like the parties), so nothing new is revealed. Existing columns unchanged.
+- **App:** the row reads *Settlement · Bella paid you · Household*: parties named from the settlement wallet's members (`useMemberLabelsOf`, same snapshot fallback), then its name. While those members are not loaded: *A member of Household* (or *Another member* if the name is unknown), never *Former member*. Older snapshots without the new field and same-wallet settlements read as before.
+- **Tests:** RLS (member of both gets the wallet; transfer-wallet-only member and former member of the settlement wallet get null), `settlementPaidLine` unit tests, transaction list component tests. Gates run locally: typecheck, lint, `npm test`, build. Not verified: DEV, production. Reason: migration not applied.
+
 ## Device alerts (2026-12-10)
 
 Implements spec sections 16 and 25 (spec commit b821e37). **State: committed on branch `batch/35`, not pushed. No migration, no server code, no secret.** The user chose device alerts over Web Push (VAPID keys, an Edge Function sender, a scheduled job and secrets) and email (the built-in mailer only sends auth mail; a provider needs a custom domain); both stay deferred.

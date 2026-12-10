@@ -59,7 +59,7 @@ const balances = (uid: string, w: string) =>
   as(uid, () => db.query<{ account_id: string; current_balance_minor: string }>(`select account_id, current_balance_minor from public.account_summaries($1)`, [w])).then((r) =>
     Object.fromEntries(r.rows.map((x) => [x.account_id, Number(x.current_balance_minor)])))
 const links = (uid: string | null, w: string) =>
-  rpc(uid, '* from public.settlement_transfer_links($1)', [w]).then((r) => r.rows as { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null; other_wallet: boolean }[])
+  rpc(uid, '* from public.settlement_transfer_links($1)', [w]).then((r) => r.rows as { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null; other_wallet: boolean; settlement_wallet_id: string | null }[])
 
 /** A fresh pair of wallets: T (owner A; members B, C, L) and H (owner B; members A, H1, and L who then leaves). */
 async function setup(): Promise<W> {
@@ -342,8 +342,8 @@ describe('who sees the link', () => {
     const w = await setup()
     const r = await withTransfer(A, w)
     const forBella = await links(B, w.H)
-    expect(forBella).toEqual([{ transfer_transaction_id: r.transfer_transaction_id, payer_user_id: A, receiver_user_id: B, other_wallet: true }])
-    expect(await links(H1, w.H)).toEqual([{ transfer_transaction_id: r.transfer_transaction_id, payer_user_id: null, receiver_user_id: null, other_wallet: true }])
+    expect(forBella).toEqual([{ transfer_transaction_id: r.transfer_transaction_id, payer_user_id: A, receiver_user_id: B, other_wallet: true, settlement_wallet_id: w.T }])
+    expect(await links(H1, w.H)).toEqual([{ transfer_transaction_id: r.transfer_transaction_id, payer_user_id: null, receiver_user_id: null, other_wallet: true, settlement_wallet_id: null }])
     expect(await links(C, w.H)).toEqual([]) // not a member of H
     expect(await links(L, w.H)).toEqual([]) // former member of H
     expect(await links(X, w.H)).toEqual([])
@@ -353,6 +353,14 @@ describe('who sees the link', () => {
     expect((await as(C, () => db.query(`select id from public.split_settlements where id = $1`, [r.settlement_id]))).rows).toHaveLength(1)
     expect((await as(C, () => db.query(`select id from public.transactions where id = $1`, [r.transfer_transaction_id]))).rows).toHaveLength(0)
     expect((await as(H1, () => db.query(`select id from public.split_settlements where id = $1`, [r.settlement_id]))).rows).toHaveLength(0)
+  })
+
+  it('a former member of the settlement wallet gets no wallet and no parties, even when still a member of the transfer wallet', async () => {
+    const w = await setup()
+    const r = await withTransfer(A, w)
+    expect(await links(B, w.H)).toEqual([expect.objectContaining({ settlement_wallet_id: w.T })])
+    await db.query(`delete from public.wallet_members where wallet_id = $1 and user_id = $2`, [w.T, B])
+    expect(await links(B, w.H)).toEqual([{ transfer_transaction_id: r.transfer_transaction_id, payer_user_id: null, receiver_user_id: null, other_wallet: true, settlement_wallet_id: null }])
   })
 
   it('the new columns stay unwritable by clients and the helpers are not callable', async () => {

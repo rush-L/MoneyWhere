@@ -24,12 +24,13 @@ import { interestLinkError, interestMarker, interestPrefillNote, isInterestLocke
 import { capMessage, fundMarker, fundPrefillNote, fundSpendError, isFundLocked, isFundPrefill, withFundLink } from '../reserved/reserved'
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
+import { useMemberLabelsOf } from '../wallets/memberLabelsOf'
 import { useWalletMembers } from '../wallets/membersSnapshot'
 import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/split'
 import { rulePlanHint } from '../incomePlans/incomePlans'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
-import { linkMap, lockedNote, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
+import { linkMap, lockedNote, settlementPaidLine, type SettlementLink } from '../split/settlementTransfer'
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -81,7 +82,7 @@ type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; w
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
-export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
+export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved, wallets = [] }: { wallet: Wallet; userId: string; /** All of the user's wallets: names a settlement's wallet in the transfer's list. */ wallets?: readonly Wallet[]; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem, setEventChoice: sendEventChoice } = useOffline()
@@ -197,6 +198,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const receipts = useReceipts(wallet.id, online, syncedTick)
   const [receiptsFor, setReceiptsFor] = useState<TransactionRow | null>(null)
   const labels = fromSnapshot ? null : memberLabelMap
+  const settlementWalletIds = useMemo(() => (settlementLinks ?? []).flatMap((l) => (l.other_wallet && l.settlement_wallet_id ? [l.settlement_wallet_id] : [])), [settlementLinks])
+  const settlementWalletLabels = useMemberLabelsOf(settlementWalletIds, userId, syncedTick)
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
   // Event: Trip (spec 12.2): which event each expense counts toward, from the events snapshot (nothing is written to a transaction).
   const { data: eventData, serverAdjustments, reload: reloadEvents } = useEventData(wallet.id, userId)
@@ -520,7 +523,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const catSwatch = (t: TransactionRow) => { const c = catOf(t); return c ? <Swatch color={colorOf(c, categories)} /> : null }
   const rowMeta = (t: TransactionRow): ReactNode =>
     t.type === 'transfer'
-      ? linkOf(t) ? <>{route(t)} · {settlementPaidText(linkOf(t)!, (id) => participantLabel(id, userId, labels))}</> : t.note?.trim() || marker(t) ? route(t) : null
+      ? linkOf(t) ? <>{route(t)} · {settlementPaidLine(linkOf(t)!, { userId, vLabels: labels, wLabels: settlementWalletLabels.get(linkOf(t)!.settlement_wallet_id ?? ''), walletName: wallets.find((w) => w.id === linkOf(t)!.settlement_wallet_id)?.name })}</> : t.note?.trim() || marker(t) ? route(t) : null
       : <>{accountName(t.account_id)}{t.category_id && t.note?.trim() ? <> · <span className="with-swatch">{catSwatch(t)}{categoryName(t.category_id)}</span></> : null} · {t.type === 'income' ? 'Received by' : 'Paid by'}: {paidBy(t)}</>
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
   const days: { date: string; rows: LocalTransaction[] }[] = []
