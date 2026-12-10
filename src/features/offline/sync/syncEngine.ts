@@ -1,4 +1,5 @@
 import type { BudgetOutboxItem } from '../outbox/budgetOutbox'
+import type { EventChoiceOutboxItem } from '../outbox/eventChoiceOutbox'
 import type { Outbox, OutboxItem } from '../outbox/outbox'
 import { classifyFailure, describeFailure, IntegrityError } from './errors'
 
@@ -19,6 +20,8 @@ export interface SyncDeps {
    * 'conflict': the budget was changed by someone else first. Without it a budget item is BLOCKED, never sent.
    */
   sendBudget?: (item: BudgetOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /** The same for queued event choices (kind 'event_choice'). Without it such an item is BLOCKED, never sent. */
+  sendEventChoice?: (item: EventChoiceOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
 }
 
 export interface SyncResult {
@@ -46,10 +49,12 @@ export async function syncOutbox(d: SyncDeps): Promise<SyncResult> {
     if (!live) continue
     try {
       const isBudget = 'kind' in live && live.kind === 'budget'
+      const isChoice = 'kind' in live && live.kind === 'event_choice'
       if (isBudget && !d.sendBudget) throw new IntegrityError('No budget sender; budget change not sent.')
-      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : d.send(live as OutboxItem))
+      if (isChoice && !d.sendEventChoice) throw new IntegrityError('No event choice sender; event choice not sent.')
+      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : isChoice ? d.sendEventChoice!(live as EventChoiceOutboxItem) : d.send(live as OutboxItem))
       if (result === 'conflict' || (typeof result === 'object' && result !== null)) {
-        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
+        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isChoice ? 'The event choice was not applied: someone changed it first.' : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
         conflicted++ // like BLOCKED: independent of later items, never retried
         continue
       }

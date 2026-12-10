@@ -32,7 +32,7 @@ const FORMER_LABEL = 'A former member'
 
 /** One event: spent vs budget and, once it has started, the summary (spec 12.2). Owners also edit, end it early and delete it here. */
 export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1, onCompareSeries }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2; onCompareSeries?: (eventId: string) => void }) {
-  const { items, online } = useOffline()
+  const { items, online, eventChoiceItems } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
   const { data: fundsData } = useFundsBaseline(wallet.id, userId) // "Reserved for this event" (spec 12.3); nothing shown while unknown
@@ -75,7 +75,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
     .filter((a) => a.eventId === event.id && a.kind === 'excluded')
     .map((a) => rowById.get(a.transactionId))
     .filter((t): t is EventTx => !!t && t.type === 'expense')
-  const pending = pendingTransactionIds(items, wallet.id)
+  const pending = pendingTransactionIds(items, wallet.id, eventChoiceItems)
   const canAdjust = mayAdjust(wallet.role, userId, data) && online && !stale && !!service
   const comparison = data.comparable
     ? compareWithNormal({ event, events: data.events, rows, categories: data.categories, links, walletCreated: localDate(new Date(wallet.createdAt)), daysShown: s.byDay.length, spent: s.progress.total.spent, spentByCategory: s.progress.spentByCategory })

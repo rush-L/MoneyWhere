@@ -4,7 +4,7 @@ import type { InstallmentPlan } from '../installments/installments'
 import type { RecurringRule } from '../recurring/recurring'
 import type { FundEntry, ReservedFund } from '../reserved/reserved'
 import type { TransactionRow } from '../transactions/transaction'
-import type { WishlistItem } from '../wishlist/wishlist'
+import type { PriceCheck, WishlistItem } from '../wishlist/wishlist'
 import { buildExport, exportFilename, type ExportInput, type WalletExportInput } from './dataExport'
 
 const ME = 'me'
@@ -309,7 +309,7 @@ describe('wishlist (spec 9.4)', () => {
     expect(w.wishlist_items.map((i) => i.id)).toEqual(['i1', 'i2', 'i3'])
     expect(w.wishlist_items[0]).toEqual({
       id: 'i1', name: 'Laptop', target_minor: 5000000, currency: 'PHP', funding_account_id: 'a2', category_id: 'c1', target_date: '2027-01-01', wait_until: null, note: 'for work',
-      decision: 'planned', created_at: '2026-10-01T00:00:00Z', wallet_id: 'w1', created_by: ME, created_by_label: 'Me Myself',
+      link: null, decision: 'planned', created_at: '2026-10-01T00:00:00Z', price_history: [], wallet_id: 'w1', created_by: ME, created_by_label: 'Me Myself',
     })
     expect(w.wishlist_items[1]).toMatchObject({ created_by: null, created_by_label: 'Former member' })
     expect(JSON.stringify(w.wishlist_items)).not.toContain(GONE)
@@ -323,6 +323,23 @@ describe('wishlist (spec 9.4)', () => {
     const out = buildExport({ ...input, wallets: [{ ...wallet, transactions: [tx({ id: 'l1', wishlist_item_id: 'i1' }), tx({ id: 'l2', wishlist_item_id: 'gone-item' }), tx({ id: 'l3' })] }] })
     const ids = out.wallets[0]!.transactions.map((x) => x.wishlist_item_id)
     expect(ids).toEqual(['i1', 'gone-item', null])
+  })
+  it('exports the link and each item price history, with the logger as a current member or Former member', () => {
+    const p = (o: Partial<PriceCheck> & { id: string; item_id: string }): PriceCheck => ({ created_by: BELLA, price_minor: 4800000, seen_on: '2026-11-20', note: 'Shop', created_at: '2026-11-20T00:00:00Z', ...o })
+    const out = buildExport({
+      ...input,
+      wallets: [{ ...wallet, wishlistItems: [item({ id: 'i1', link: 'https://shop.example/laptop' })] }],
+      privateWishlistItems: [item({ id: 'p1', wallet_id: null, funding_account_id: null, category_id: null })],
+      wishlistPrices: [p({ id: 'c1', item_id: 'i1' }), p({ id: 'c2', item_id: 'i1', created_by: GONE }), p({ id: 'c3', item_id: 'p1', created_by: ME }), p({ id: 'c4', item_id: 'other' })],
+    })
+    const it1 = out.wallets[0]!.wishlist_items[0]!
+    expect(it1.link).toBe('https://shop.example/laptop')
+    expect(it1.price_history).toEqual([
+      { id: 'c1', price_minor: 4800000, currency: 'PHP', seen_on: '2026-11-20', note: 'Shop', created_by: BELLA, created_by_label: 'Bella', created_at: '2026-11-20T00:00:00Z' },
+      { id: 'c2', price_minor: 4800000, currency: 'PHP', seen_on: '2026-11-20', note: 'Shop', created_by: null, created_by_label: 'Former member', created_at: '2026-11-20T00:00:00Z' },
+    ])
+    expect(out.wishlist_private_items[0]!.price_history.map((x) => [x.id, x.created_by])).toEqual([['c3', ME]])
+    expect(JSON.stringify(out)).not.toContain(GONE)
   })
   it('never exports another members income declaration: only the exporters own is an input', () => {
     const json = JSON.stringify(doc)
