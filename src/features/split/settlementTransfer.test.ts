@@ -1,6 +1,6 @@
 // Settlements recorded with a transfer (spec 9.6): the pure helpers and the service calls. Made-up names only.
 import { describe, expect, it, vi } from 'vitest'
-import { linkMap, parseTransferAccounts, settlementPaidText, transferRoute } from './settlementTransfer'
+import { linkMap, parseTransferAccounts, settlementPaidLine, settlementPaidText, transferRoute } from './settlementTransfer'
 import { createSplitService, SplitError } from './splitService'
 
 vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -101,5 +101,26 @@ describe('transferRoutes and transferLinks', () => {
     const out = await createSplitService({ rpc: (...a: unknown[]) => (calls.push(['rpc', ...a]), b) } as never).transferLinks('w1')
     expect(out).toEqual([{ transfer_transaction_id: 't1', payer_user_id: null, receiver_user_id: null, other_wallet: true }])
     expect(calls).toContainEqual(['rpc', 'settlement_transfer_links', { p_wallet_id: 'w1' }])
+  })
+})
+
+describe('settlementPaidLine', () => {
+  const l = { transfer_transaction_id: 't', payer_user_id: 'o2', receiver_user_id: 'me', other_wallet: true, settlement_wallet_id: 'w9' }
+  const v = new Map([['me', 'You'], ['x', 'Xena']])
+  const w = new Map([['me', 'You'], ['o2', 'Bella']])
+  it('names the parties as in the settlement wallet and appends its name', () => {
+    expect(settlementPaidLine(l, { userId: 'me', vLabels: v, wLabels: w, walletName: 'Smoke split' })).toBe('Bella paid you · Smoke split')
+  })
+  it('without that wallet loaded: a member of it, or Another member when its name is unknown; never Former member', () => {
+    expect(settlementPaidLine(l, { userId: 'me', vLabels: v, walletName: 'Smoke split' })).toBe('A member of Smoke split paid you · Smoke split')
+    expect(settlementPaidLine(l, { userId: 'me', vLabels: null })).toBe('Another member paid you')
+  })
+  it('falls back to the transfer wallet name for someone in both', () => {
+    expect(settlementPaidLine({ ...l, payer_user_id: 'x' }, { userId: 'me', vLabels: v })).toBe('Xena paid you')
+  })
+  it('an older link without the wallet, a same-wallet link and a hidden one read as before', () => {
+    expect(settlementPaidLine({ ...l, settlement_wallet_id: undefined }, { userId: 'me', vLabels: v })).toBe('Former member paid you')
+    expect(settlementPaidLine({ transfer_transaction_id: 't', payer_user_id: 'x', receiver_user_id: 'me' }, { userId: 'me', vLabels: v, walletName: 'Home' })).toBe('Xena paid you')
+    expect(settlementPaidLine({ transfer_transaction_id: 't', payer_user_id: null, receiver_user_id: null, other_wallet: true, settlement_wallet_id: null }, { userId: 'me', vLabels: v })).toBe('from another wallet')
   })
 })

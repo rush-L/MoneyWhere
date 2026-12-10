@@ -18,17 +18,19 @@ vi.mock('../incomePlans/useTransactionPlans', () => ({ useTransactionPlans: () =
 vi.mock('../installments/InstallmentsSection', () => ({ InstallmentsSection: () => null }))
 vi.mock('../transactions/useSpeech', () => ({ useSpeech: () => ({ supported: false, listening: false, error: null, start: vi.fn(), stop: vi.fn() }) }))
 
+const wLabels: { current: Map<string, Map<string, string>> } = { current: new Map() }
 const members: { current: Member[] | null } = { current: null }
 vi.mock('../wallets/membersSnapshot', () => ({
   useWalletMembers: () => ({ members: members.current, labels: members.current ? new Map(members.current.map((m) => [m.userId, m.userId === 'me' ? 'You' : (m.displayName ?? 'Member')])) : null, fromSnapshot: false, loaded: true }),
 }))
+vi.mock('../wallets/memberLabelsOf', () => ({ useMemberLabelsOf: () => wLabels.current }))
 vi.mock('../wallets/membershipService', () => ({ createMembershipService: () => ({ listMembers: async () => members.current ?? [] }) }))
 
 const gcash: Account = { id: 'a1', walletId: 'w1', name: 'GCash', type: 'cash', openingBalanceMinor: 0, holder: null, currency: 'PHP', currentBalanceMinor: 0, hasTransactions: true }
 const bpi: Account = { ...gcash, id: 'a2', name: 'BPI', type: 'bank' }
 const cats: Category[] = [{ id: 'c1', walletId: 'w1', parentId: null, name: 'Groceries', kind: 'expense' }]
 const rows: { current: TransactionRow[] } = { current: [] }
-const links: { current: { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null; other_wallet?: boolean }[] | undefined } = { current: [] }
+const links: { current: { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null; other_wallet?: boolean; settlement_wallet_id?: string | null }[] | undefined } = { current: [] }
 vi.mock('../transactions/transactionService', async (orig) => ({ ...(await orig<typeof import('../transactions/transactionService')>()), createTransactionService: () => ({ list: async () => rows.current, existingIds: async () => [] }) }))
 vi.mock('../accounts/accountService', () => ({ createAccountService: () => ({ list: async () => [gcash, bpi] }) }))
 vi.mock('../categories/categoryService', () => ({ createCategoryService: () => ({ list: async () => cats }) }))
@@ -48,6 +50,7 @@ beforeEach(() => {
   members.current = [member('me', 'Alice', 'owner'), member('b', 'Bella')]
   rows.current = [transfer()]
   links.current = [{ transfer_transaction_id: 'tr1', payer_user_id: 'b', receiver_user_id: 'me' }]
+  wLabels.current = new Map()
   vi.clearAllMocks()
 })
 afterEach(cleanup)
@@ -88,6 +91,30 @@ describe('a transfer that belongs to a settlement in another wallet', () => {
     links.current = [{ transfer_transaction_id: 'tr1', payer_user_id: 'b', receiver_user_id: 'me', other_wallet: true }]
     render(<TransactionsPage wallet={wallet()} userId="me" />)
     expect(await screen.findByText(/Bella paid you/)).toBeTruthy()
+  })
+})
+
+describe('a settlement in a wallet the transfer wallet does not share all members with', () => {
+  const other = { transfer_transaction_id: 'tr1', payer_user_id: 'o2', receiver_user_id: 'me', other_wallet: true, settlement_wallet_id: 'w9' }
+  const smoke = wallet({ id: 'w9', name: 'Smoke split' })
+  it('names the parties as in the settlement wallet, then its name', async () => {
+    links.current = [other]
+    wLabels.current = new Map([['w9', new Map([['me', 'You'], ['o2', 'Bella']])]])
+    render(<TransactionsPage wallet={wallet()} userId="me" wallets={[wallet(), smoke]} />)
+    expect(await screen.findByText(/Bella paid you · Smoke split/)).toBeTruthy()
+    expect(screen.queryByText(/Former member/)).toBeNull()
+  })
+  it('says a member of that wallet, never Former member, while its members are not loaded', async () => {
+    links.current = [other]
+    render(<TransactionsPage wallet={wallet()} userId="me" wallets={[wallet(), smoke]} />)
+    expect(await screen.findByText(/A member of Smoke split paid you · Smoke split/)).toBeTruthy()
+    expect(screen.queryByText(/Former member/)).toBeNull()
+  })
+  it('says Another member and no wallet name when the wallet name is unknown', async () => {
+    links.current = [other]
+    render(<TransactionsPage wallet={wallet()} userId="me" />)
+    expect(await screen.findByText(/Another member paid you/)).toBeTruthy()
+    expect(screen.queryByText(/·.*Smoke/)).toBeNull()
   })
 })
 

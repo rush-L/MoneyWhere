@@ -1,3 +1,5 @@
+import { participantLabel } from '../wallets/membership'
+
 // Settlements recorded with a same-wallet transfer (spec 9.6). Pure helpers shared by the dialog, the history and the transaction list.
 
 /** A transfer that belongs to a settlement, and who paid whom. Saved with the transactions snapshot (optional there: unknown means "behave as before"). */
@@ -7,6 +9,8 @@ export interface SettlementLink {
   receiver_user_id: string | null
   /** The settlement is in another wallet (spec 9.6). Its parties are null when the user is not a member of that wallet. Absent in older snapshots. */
   other_wallet?: boolean
+  /** The settlement's wallet, only when the user is a member of it (null otherwise; absent in older snapshots). */
+  settlement_wallet_id?: string | null
 }
 
 export const ARCHIVED_TRANSFER_MESSAGE = 'This wallet is archived. Unarchive it to record or delete a settlement with a transfer.'
@@ -35,6 +39,24 @@ export const settlementPaidText = (l: SettlementLink, who: (id: string | null) =
   if (l.other_wallet && !l.payer_user_id && !l.receiver_user_id) return 'from another wallet'
   const to = who(l.receiver_user_id)
   return `${who(l.payer_user_id)} paid ${to === 'You' ? 'you' : to}`
+}
+
+/**
+ * Who paid whom for a row of the transaction list. For a settlement in another wallet the user also belongs to, the parties are named as in
+ * *that* wallet (`wLabels`: its members, null while unknown) and followed by its name; the transfer wallet's labels (`vLabels`) are only a
+ * fallback, and an id that is simply not a member there is never called a former member. Everything else reads as `settlementPaidText`.
+ */
+export function settlementPaidLine(l: SettlementLink, o: { userId: string; vLabels: ReadonlyMap<string, string> | null; wLabels?: ReadonlyMap<string, string> | null; walletName?: string }): string {
+  if (!l.other_wallet || !l.settlement_wallet_id) return settlementPaidText(l, (id) => participantLabel(id, o.userId, o.vLabels))
+  const unknown = o.walletName ? `A member of ${o.walletName}` : 'Another member'
+  const who = (id: string | null): string => {
+    if (id === o.userId) return 'You'
+    if (id === null) return 'Another member'
+    if (o.wLabels) return participantLabel(id, o.userId, o.wLabels)
+    return o.vLabels?.get(id) ?? unknown
+  }
+  const text = settlementPaidText(l, who)
+  return o.walletName ? `${text} · ${o.walletName}` : text
 }
 
 /** The same account twice, or one missing: what the dialog blocks before saving. */
