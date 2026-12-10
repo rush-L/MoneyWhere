@@ -17,7 +17,7 @@ import { ConvertToPlanDialog } from '../installments/ConvertToPlanDialog'
 import { InstallmentFields } from '../installments/InstallmentFields'
 import { feeSplitPreview, feeSplitState } from '../installments/installmentSplit'
 import { createInstallmentService } from '../installments/installmentService'
-import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
+import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, planOfExtra, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
 import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
 import { createWishlistService } from '../wishlist/wishlistService'
 import { interestLinkError, interestMarker, interestPrefillNote, isInterestLocked, isInterestPrefill, withInterestLink } from '../cards/cards'
@@ -651,6 +651,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   </div>
                 )}
                 {confirmDelete === t.id && interestOf(t.id) && <small className="note" role="status">Its interest expense of {formatPeso(interestOf(t.id)!.amount_minor)} is deleted with it.</small>}
+                {confirmDelete === t.id && planOfExtra(plans, t.id) && <small className="note" role="status">Deleting it undoes the extra payment and recalculates the schedule.</small>}
                 {planUi.actions(t) && <div className="actions">{planUi.actions(t)}</div>}
                 {!archived && online && canConvertToPlan(t, plans, accounts) && (
                   <div className="actions">
