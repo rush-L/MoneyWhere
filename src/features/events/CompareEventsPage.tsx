@@ -9,10 +9,12 @@ import { percentLabel } from '../../ui/budgetStatus'
 import { formatDate } from '../../ui/formatDate'
 import { colorOf } from '../categories/category'
 import { Swatch } from '../categories/Swatch'
+import { downloadCsv } from '../export/downloadCsv'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import type { Wallet } from '../wallets/wallet'
 import { eventLinks, eventRows, useEventData } from './eventData'
+import { comparisonCategoriesCsv, comparisonFilenames, comparisonTotalsCsv } from './eventCompareCsv'
 import { compareEvents, defaultCompareSelection, newestFirst, seriesOf } from './eventCompareMany'
 import { statusTone } from './EventsView'
 import { eventStatus, STATUS_LABEL } from './events'
@@ -43,6 +45,8 @@ export function CompareEventsPage({ wallet, userId, start, onBack, backLabel = '
   const nameOf = new Map(data.categories.map((c) => [c.id, c.name]))
   const colorOfId = (id: string) => { const c = data.categories.find((x) => x.id === id); return c ? colorOf(c, data.categories) : null }
   const unsynced = syncCounts(items, wallet.id).counted
+  const files = comparisonFilenames(cmp.totals)
+  const csvButton = (label: string, name: string, text: () => string) => <Button variant="secondary" aria-label={label} onClick={() => downloadCsv(name, text())}>Download CSV</Button>
 
   return (
     <>
@@ -74,7 +78,7 @@ export function CompareEventsPage({ wallet, userId, start, onBack, backLabel = '
         <State kind="empty">Choose an event to compare.</State>
       ) : (
         <>
-          <Section title="Totals">
+          <Section title="Totals" actions={csvButton('Download CSV: event totals', files.totals, () => comparisonTotalsCsv(cmp.totals))}>
             <ul className="ev-cmp-cards">
               {cmp.totals.map((t) => (
                 <li key={t.event.id} className="card ev-cmp-card" aria-label={`${t.event.name} totals`}>
@@ -95,7 +99,7 @@ export function CompareEventsPage({ wallet, userId, start, onBack, backLabel = '
             </ul>
           </Section>
 
-          <Section title="By category">
+          <Section title="By category" actions={cmp.byCategory.length > 0 ? csvButton('Download CSV: spending by category', files.categories, () => comparisonCategoriesCsv(cmp, (id) => nameOf.get(id) ?? 'Category')) : undefined}>
             {cmp.byCategory.length === 0 ? (
               <p className="ev-empty">No spending yet.</p>
             ) : (

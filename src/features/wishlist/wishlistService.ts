@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CATEGORY_KIND_CODE } from '../offline/sync/errors'
 import { TRANSACTION_COLUMNS, type TransactionRow } from '../transactions/transaction'
-import { ITEM_COLUMNS, type Decision, type NewItem, type WishlistItem } from './wishlist'
+import { ITEM_COLUMNS, PRICE_COLUMNS, type Decision, type NewItem, type NewPriceCheck, type PriceCheck, type WishlistItem } from './wishlist'
 
 /** Message is always safe to show to the user. */
 export class WishlistError extends Error {}
@@ -20,7 +20,7 @@ function writeMessage(e: unknown, fallback: string): string {
   switch (code(e)) {
     case 'MW005': return LINKED_MESSAGE
     case CATEGORY_KIND_CODE: return 'Choose an expense category.'
-    case '23514': return 'The funding account must be a cash, e-wallet or bank account.'
+    case '23514': return 'Check the funding account (cash, e-wallet or bank) and the link (https:// or http://, no spaces).'
     case '23503': return 'The funding account and category must belong to the item\'s wallet.'
     case '42501': return DENIED
     default: return fallback
@@ -85,6 +85,24 @@ export function createWishlistService(client: SupabaseClient) {
       const { data, error } = await client.from('wishlist_items').update({ decision: 'waiting', wait_until: waitUntil }).eq('id', id).select('id')
       if (error) fail('Could not save your choice. Please try again.', error)
       if (data.length === 0) fail(DENIED, 'no rows updated')
+    },
+    /** Price entries of every item the caller can see (RLS: the item's own visibility). */
+    listPrices(): Promise<PriceCheck[]> {
+      return pageAll<PriceCheck>(
+        (a, b) => client.from('wishlist_price_checks').select(PRICE_COLUMNS).order('created_at').order('id').range(a, b).returns<PriceCheck[]>(),
+        'Could not load the price history. Please try again.',
+      )
+    },
+    /** Log a price someone saw. The database sets the id and who logged it; the target is never changed. */
+    async logPrice(v: NewPriceCheck): Promise<void> {
+      const { error } = await client.from('wishlist_price_checks').insert(v)
+      if (error) fail(code(error) === '42501' ? 'You can no longer see this item.' : code(error) === '23514' ? 'Check the price and the date seen (today or earlier).' : 'Could not save the price. Please try again.', error)
+    },
+    /** The person who logged it, the item's creator or the wallet owner (RLS). No row deleted = not allowed. */
+    async removePrice(id: string): Promise<void> {
+      const { data, error } = await client.from('wishlist_price_checks').delete().eq('id', id).select('id')
+      if (error) fail('Could not delete the price. Please try again.', error)
+      if (data.length === 0) fail('Only the person who logged this price, the person who added the item, or the wallet owner can delete it.', 'no rows deleted')
     },
     /** Back to its creator as a private item. Creator or wallet owner only (the database decides). */
     async unassign(id: string): Promise<void> {

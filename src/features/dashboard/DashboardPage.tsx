@@ -52,7 +52,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd, onWishlist }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void; /** Open the Wishlist tab (the Wishlist card's View wishlist). */ onWishlist: () => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd, onWishlist, onWishlistPrefill }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void; /** Open the Wishlist tab (the Wishlist card's View wishlist). */ onWishlist: () => void; /** The Wishlist card's Add funds / Mark bought (spec 9.4): the form, then back to the Dashboard. */ onWishlistPrefill: (wallet: Wallet, prefill: QuickPrefill) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -86,7 +86,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
   if (!wallet) return <><PageHeader title="Dashboard" /><State kind="empty">No wallets yet.<br />Create a wallet to get started.</State></>
   // Remounting DashboardView on return reloads it, so edits made in Budgets show up.
   if (eventOpen) return <EventPage wallet={wallet} userId={userId} eventId={eventOpen} onBack={() => setEventOpen(null)} backLabel="Dashboard" />
-  if (balancesOpen) return <BalancesView wallet={wallet} userId={userId} initial={balancesOpen.initial} confirmed={balancesOpen.confirmed} onBack={() => setBalancesOpen(null)} />
+  if (balancesOpen) return <BalancesView wallet={wallet} userId={userId} initial={balancesOpen.initial} confirmed={balancesOpen.confirmed} onBack={() => setBalancesOpen(null)} wallets={wallets} />
   if (budgetsOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setBudgetsOpen(false)} />
   if (reservedOpen) return <BudgetsPage wallet={wallet} userId={userId} onBack={() => setReservedOpen(false)} initialView="reserved" onSpend={(p) => onQuickAdd(wallet, p)} />
 
@@ -101,13 +101,13 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} onWishlist={onWishlist} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} onWishlist={onWishlist} onWishlistPrefill={(p) => onWishlistPrefill(wallet, p)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist, onWishlistPrefill }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void; onWishlistPrefill: (p: QuickPrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, budgetItems, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
@@ -225,7 +225,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
           </div>
         )}
       </div>
-      <WishlistCard wallet={wallet} userId={userId} onOpen={onWishlist} />
+      <WishlistCard wallet={wallet} userId={userId} onOpen={onWishlist} onPrefill={onWishlistPrefill} />
     </>
   )
 }

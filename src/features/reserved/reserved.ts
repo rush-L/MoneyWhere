@@ -48,8 +48,11 @@ export interface FundEntry {
   created_at: string
   /** The scheduled occurrence this reserve entry is for (set at creation, never changed). Absent in a snapshot saved before scheduled reserving. */
   occurrence_date?: string | null
+  /** The income plan allocation whose Apply wrote it (Reserve now, spec 12.4); null once that allocation is removed. Absent in an older snapshot. */
+  allocation_id?: string | null
 }
-export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at, occurrence_date'
+export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at, occurrence_date, allocation_id'
+export const FROM_INCOME_PLAN = 'From income plan'
 
 /** One skipped scheduled occurrence of a fund (stored on the server; can be undone). */
 export interface FundSkip {

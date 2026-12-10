@@ -14,6 +14,9 @@ import { enqueueFundEntry, listFundEntryItems, type FundEntryOutboxItem } from '
 import { sendFundEntryItem } from '../sync/sendFundEntryItem'
 import { createReservedFundService, ReservedFundError } from '../../reserved/reservedFundService'
 import type { NewEntry } from '../../reserved/reserved'
+import { dropChoicesFor, hasOpenChoice, listEventChoiceItems, queueEventChoice, type EventChoiceBase, type EventChoiceOutboxItem, type EventChoicePayload } from '../outbox/eventChoiceOutbox'
+import { choiceCall, sendEventChoiceItem } from '../sync/sendEventChoiceItem'
+import { CHOICE_CONFLICT, createEventService, EventError } from '../../events/eventService'
 import { classifyFailure, ITEM_BOUGHT_MESSAGE, ItemBoughtError, OCCURRENCE_TAKEN_MESSAGE, OccurrenceTakenError, PAYMENT_TAKEN_MESSAGE, PaymentTakenError, SplitRefusedError } from '../sync/errors'
 import { subscribeWalletChanges, type RealtimeStatus } from '../realtime/walletChanges'
 import { sendItem } from '../sync/sendItem'
@@ -28,6 +31,8 @@ interface OfflineValue {
   budgetItems: readonly BudgetOutboxItem[]
   /** The signed-in user's queued reserve / release entries, oldest first (all statuses). Never part of `items`. */
   fundEntryItems: readonly FundEntryOutboxItem[]
+  /** The signed-in user's queued event choices, oldest first (all statuses). Never part of `items`. */
+  eventChoiceItems: readonly EventChoiceOutboxItem[]
   /** Bumps whenever a sync run confirmed an item or a Realtime change arrived for the watched wallet; pages reload server data on change. */
   syncedTick: number
   /** Connection state of the watched wallet's Realtime channel. Optional: the app works without it. */
@@ -58,6 +63,13 @@ interface OfflineValue {
    * the network fails): queued with the SAME entry id, so a lost response is safe. Throws a message safe to show.
    */
   saveFundEntry: (walletId: string, fundId: string, entry: NewEntry) => Promise<'synced' | 'queued'>
+  /**
+   * The transaction form's Event choice (spec 12.2, 14), after the transaction itself was saved (`txResult`). An open choice for the
+   * expense is folded into; otherwise, when the transaction reached the server and the device is online, one direct call (a network
+   * failure queues the SAME id); otherwise it is queued after the transaction. 'unchanged' = nothing to send. Throws a message safe to
+   * show (EventError, OutboxBusyError); a conflict throws EventError with the conflict text.
+   */
+  setEventChoice: (walletId: string, a: { transactionId: string; payload: EventChoicePayload; base: EventChoiceBase }, txResult: 'synced' | 'queued') => Promise<'synced' | 'queued' | 'unchanged'>
   /** Keep server version: drop a CONFLICT/BLOCKED item. */
   discardItem: (id: string) => Promise<void>
   /** A FRESH IndexedDB read (not React state): does this user's outbox hold ANY item, in any status? Read-only. */
@@ -87,6 +99,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   const [items, setItems] = useState<readonly OutboxItem[]>([])
   const [budgetItems, setBudgetItems] = useState<readonly BudgetOutboxItem[]>([])
   const [fundEntryItems, setFundEntryItems] = useState<readonly FundEntryOutboxItem[]>([])
+  const [eventChoiceItems, setEventChoiceItems] = useState<readonly EventChoiceOutboxItem[]>([])
   const [syncedTick, setSyncedTick] = useState(0)
   const [watchedWallet, setWatchedWallet] = useState<string | null>(null)
   const [realtime, setRealtime] = useState<RealtimeStatus>('DISCONNECTED')
@@ -111,6 +124,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const budgetService = useMemo(() => (supabase ? createBudgetService(supabase) : null), [])
   const fundService = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
+  const eventService = useMemo(() => (supabase ? createEventService(supabase) : null), [])
   const syncRef = useRef<(() => Promise<void>) | null>(null)
 
   // Outbox view + sync triggers: session available / app start (this effect), browser back online, queueing.
@@ -120,6 +134,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
       void stores.outbox.list(userId).then(setItems, (e) => console.error('[offline]', e))
       void listBudgetItems(stores.outbox, userId).then(setBudgetItems, (e) => console.error('[offline]', e))
       void listFundEntryItems(stores.outbox, userId).then(setFundEntryItems, (e) => console.error('[offline]', e))
+      void listEventChoiceItems(stores.outbox, userId).then(setEventChoiceItems, (e) => console.error('[offline]', e))
     }
     refresh()
     const off = stores.outbox.subscribe(refresh)
@@ -134,6 +149,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
         send: (i) => sendItem(txService, i),
         sendBudget: (i) => sendBudgetItem(budgetService, i),
         sendFundEntry: (i) => sendFundEntryItem(fundService, i),
+        ...(eventService ? { sendEventChoice: (i: EventChoiceOutboxItem) => sendEventChoiceItem(eventService, i, async (id) => (await stores.outbox.list(userId)).find((t) => t.id === id)?.status) } : {}),
       })
       if (r.synced + r.conflicted > 0) setSyncedTick((n) => n + 1)
       return r
@@ -150,7 +166,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
       off()
       removeEventListener('online', onOnline)
     }
-  }, [stores, txService, budgetService, fundService, userId])
+  }, [stores, txService, budgetService, fundService, eventService, userId])
 
   // Realtime = invalidation only: a (debounced) change bumps the same tick a finished sync does, and pages reload.
   // The provider is keyed on the user, so logout / user switch unmounts this effect and closes the channel.
@@ -235,14 +251,41 @@ export function OfflineProvider({ userId, children }: { userId: string; children
     [mutateOrQueue, txService, stores, userId],
   )
   const deleteTransaction = useCallback(
-    (walletId: string, row: TxRef) =>
-      mutateOrQueue(
+    async (walletId: string, row: TxRef) => {
+      const r = await mutateOrQueue(
         row,
         (mid) => txService!.remove(row.id, row.version, mid),
         (mid) => stores!.outbox.remove({ id: row.id, user_id: userId, wallet_id: walletId, expected_version: row.version ?? null, base: row, mutation_id: mid }),
         () => stores!.outbox.remove({ id: row.id, user_id: userId, wallet_id: walletId, expected_version: row.version ?? null, base: row }),
-      ),
+      )
+      await dropChoicesFor(stores!.outbox, userId, row.id) // its never-sent event choice goes with it (spec 14)
+      return r
+    },
     [mutateOrQueue, txService, stores, userId],
+  )
+  const setEventChoice = useCallback(
+    async (walletId: string, a: { transactionId: string; payload: EventChoicePayload; base: EventChoiceBase }, txResult: 'synced' | 'queued') => {
+      if (!stores) throw new Error('Offline storage is unavailable on this device. Connect to the internet and try again.')
+      const item = { transaction_id: a.transactionId, user_id: userId, wallet_id: walletId, payload: a.payload, base: a.base }
+      const queue = async (id?: string) => {
+        const r = await queueEventChoice(stores.outbox, { ...item, ...(id ? { id } : {}) })
+        void syncRef.current?.()
+        return r === 'queued' ? ('queued' as const) : ('unchanged' as const)
+      }
+      if (await hasOpenChoice(stores.outbox, userId, a.transactionId)) return queue() // fold (throws OutboxBusyError if it cannot be)
+      const id = crypto.randomUUID()
+      if (txResult === 'synced' && navigator.onLine && eventService) {
+        try {
+          if ((await eventService.setChoice(choiceCall(item))) === 'CONFLICT') throw new EventError(CHOICE_CONFLICT)
+          return 'synced' as const
+        } catch (e) {
+          if (!(e instanceof EventError) || classifyFailure(e.cause) !== 'network') throw e
+          // unreachable: queue the same id; the call is declarative, so a committed-but-lost one replays as UNCHANGED
+        }
+      }
+      return queue(id)
+    },
+    [stores, eventService, userId],
   )
   // Budgets: the same decision flow as saveTransaction / mutateOrQueue, over the budget outbox items.
   const budgetWrite = useCallback(
@@ -328,8 +371,8 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   const hasPendingChanges = useCallback(async () => (stores ? stores.outbox.hasAny(userId) : false), [stores, userId])
 
   const value = useMemo(
-    () => ({ online, items, budgetItems, fundEntryItems, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, discardItem, hasPendingChanges }),
-    [online, items, budgetItems, fundEntryItems, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, discardItem, hasPendingChanges],
+    () => ({ online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges }),
+    [online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges],
   )
   // Pages load on mount: wait for the (millisecond) IndexedDB open so their first read can already use the snapshot
   // instead of starting a network request that offline can only fail slowly.

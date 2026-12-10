@@ -35,6 +35,8 @@ import { createReportsServiceFor } from './reportsService'
 import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, type ShareReport } from './share'
 import { ReservedFundsSection } from './ReservedFundsSection'
 import { useReportFunds } from './useReportFunds'
+import { EventsReportSection } from './EventsReportSection'
+import { useReportEvents } from './useReportEvents'
 
 const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
 
@@ -104,7 +106,7 @@ type Loaded = { data: ReportInputs; stale: boolean; checking: boolean }
 export function ReportsPage({ userId }: { userId: string }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const service = useMemo(() => (supabase ? createReportsServiceFor(supabase) : null), [])
-  const { items, syncedTick, cache, online } = useOffline()
+  const { items, eventChoiceItems, syncedTick, cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [walletsError, setWalletsError] = useState(false)
   const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
@@ -183,6 +185,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   }, [selectionKeyNow, online])
   const [fundsReload, setFundsReload] = useState(0) // Refresh and Retry also reload the Reserved funds report's fund data
   const reportFunds = useReportFunds(selectedIds, userId, fundsReload)
+  const reportEvents = useReportEvents(selectedIds, userId, fundsReload) // the Events report (17) reloads with the funds data
   const refresh = () => {
     setChanged(false)
     setRefreshTick((n) => n + 1) // the Income plans report reloads its plans and funds too
@@ -323,6 +326,7 @@ export function ReportsPage({ userId }: { userId: string }) {
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
           <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
           <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
+          <EventsReportSection wallets={selected} months={months} events={reportEvents} items={items} choices={eventChoiceItems} now={now} ui={{ Table, CsvButton }} />
         </>
       )}
     </>

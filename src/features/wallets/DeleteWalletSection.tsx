@@ -19,8 +19,8 @@ const OFFLINE_MESSAGE = 'Deleting a wallet needs an internet connection.'
  * states early: offline, or queued changes for this wallet on this device (never discarded by this flow).
  */
 export function DeleteWalletSection({ wallet, userId, otherMembers, onDeleted }: { wallet: Wallet; userId: string; otherMembers: number; onDeleted: () => void }) {
-  const { online, items: txItems, budgetItems, fundEntryItems = NO_ENTRY_ITEMS, cache } = useOffline()
-  const items = useMemo(() => [...txItems, ...budgetItems, ...fundEntryItems], [txItems, budgetItems, fundEntryItems])
+  const { online, items: txItems, budgetItems, fundEntryItems = NO_ENTRY_ITEMS, eventChoiceItems, cache } = useOffline()
+  const items = useMemo(() => [...txItems, ...budgetItems, ...fundEntryItems, ...eventChoiceItems], [txItems, budgetItems, fundEntryItems, eventChoiceItems])
   const itemsRef = useRef(items) // re-read when the delete is confirmed, not as it was when the dialog opened
   useEffect(() => {
     itemsRef.current = items

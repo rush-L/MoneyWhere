@@ -2,6 +2,7 @@ import { withoutLink, type NewTransaction, type TransactionRow } from '../../tra
 import { OUTBOX, committed, request } from '../db/idb'
 import type { BudgetOutboxItem } from './budgetOutbox'
 import type { FundEntryOutboxItem } from './fundEntryOutbox'
+import type { EventChoiceOutboxItem } from './eventChoiceOutbox'
 
 /**
  * PENDING  queued, not yet sent (also: sent but the network failed, will retry)
@@ -57,10 +58,10 @@ export interface OutboxItem {
 
 /**
  * Any record in the one `outbox` store (same status machine, same ids/seq order). Non-transaction items carry a `kind`
- * (`'budget'`: budgetOutbox.ts, `'fund_entry'`: fundEntryOutbox.ts); transaction items have no `kind`. `list()` returns
- * transaction items only.
+ * (`'budget'`: budgetOutbox.ts, `'fund_entry'`: fundEntryOutbox.ts, `'event_choice'`: eventChoiceOutbox.ts); transaction
+ * items have no `kind`. `list()` returns transaction items only.
  */
-export type AnyOutboxItem = OutboxItem | BudgetOutboxItem | FundEntryOutboxItem
+export type AnyOutboxItem = OutboxItem | BudgetOutboxItem | FundEntryOutboxItem | EventChoiceOutboxItem
 /** Any record that is not a transaction item (every other kind carries `kind`). */
 const isKindRecord = (i: AnyOutboxItem): i is Exclude<AnyOutboxItem, OutboxItem> => 'kind' in i && typeof i.kind === 'string'
 
