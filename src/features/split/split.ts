@@ -18,9 +18,11 @@ export interface Settlement {
   created_at: string
   /** The transfer recorded together with it (spec 9.6); null for a plain settlement. Absent in snapshots saved before the transfer existed. */
   transfer_transaction_id?: string | null
+  /** The wallet of that transfer: this wallet or another one (spec 9.6). Absent in older snapshots, where it was always this wallet. */
+  transfer_wallet_id?: string | null
 }
 
-export const SETTLEMENT_COLUMNS = 'id, payer_user_id, receiver_user_id, amount_minor, date, note, created_by, created_at, transfer_transaction_id'
+export const SETTLEMENT_COLUMNS = 'id, payer_user_id, receiver_user_id, amount_minor, date, note, created_by, created_at, transfer_transaction_id, transfer_wallet_id'
 
 /** What the server has for one wallet: every split expense and every settlement. Saved with the dashboard snapshot. */
 export interface SplitBaseline {

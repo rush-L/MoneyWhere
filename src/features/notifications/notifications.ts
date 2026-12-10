@@ -15,6 +15,7 @@ import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/re
 import type { RecurringData } from '../recurring/recurringData'
 import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type WishlistSnapshot } from '../wishlist/wishlist'
 import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
+import type { FundEntryOutboxItem } from '../offline/outbox/fundEntryOutbox'
 import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapshot'
 import { eventProgress } from '../events/events'
 import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits, typedBaseline } from '../split/split'
@@ -196,11 +197,11 @@ function wishlistNotices(snapshot: WishlistSnapshot, wallets: ReadonlyMap<string
  * Reserved funds (spec 12.3 and 16), from the SAME functions the Reserved view and the Upcoming & due card use: buildFunds (pending linked
  * expenses included), scheduledReserves and overReservedAccounts. Keys name the fund (or the account) and its state, never an amount.
  */
-function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: FundsBaseline }, items: readonly OutboxItem[], today: string): Notice[] {
+function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: FundsBaseline }, items: readonly OutboxItem[], today: string, entryItems: readonly FundEntryOutboxItem[]): Notice[] {
   const { wallet } = w
   const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, urgent: false }
   const mine = items.filter((i) => i.wallet_id === wallet.id)
-  const figures = buildFunds(w.funds, mine, wallet.id)
+  const figures = buildFunds(w.funds, mine, wallet.id, entryItems)
   if (figures.funds.length === 0) return []
   const out: Notice[] = []
   const horizon = addDays(today, SOON_DAYS)
@@ -355,7 +356,8 @@ export function sortNotices(notices: readonly Notice[]): Notice[] {
  * Everything listed right now. A wallet (or the wishlist) whose data could not be loaded is left out and reported in
  * `missing`, never treated as having nothing due; its read keys are retained. Archived wallets are not in `b.wallets`.
  */
-export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): Computed {
+/** `entryItems`: queued reserve / release entries, counted in the fund notices like on the Reserved view (spec 14). */
+export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[], entryItems: readonly FundEntryOutboxItem[] = []): Computed {
   const notices: Notice[] = []
   const missing: string[] = []
   const scopes: string[] = []
@@ -371,7 +373,7 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): 
       missing.push(w.wallet.name) // a Split wallet saved before Split mode: never read as settled up
       scopes.push(w.wallet.id)
     } else notices.push(...splitNotices({ ...w, inputs: w.inputs }, outbox, b.today, b.userId))
-    if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today))
+    if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today, entryItems))
     if (w.events) notices.push(...eventNotices(w.events, w.wallet, outbox, b.today))
   }
   if (b.wishlist) notices.push(...wishlistNotices(b.wishlist, new Map(b.wallets.map((w) => [w.wallet.id, w.wallet])), outbox, b.today))

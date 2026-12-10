@@ -1,4 +1,6 @@
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
+import { ALREADY_RESERVED } from '../reserved/reserved'
+import { ENTRY_FUND_GONE, ENTRY_INVALID, ENTRY_NOT_MEMBER } from '../reserved/reservedFundService'
 import type { OutboxStatus } from './outbox/outbox'
 import { BUDGET_CATEGORY_GONE, BUDGET_DUPLICATE_CONFLICT, BUDGET_NOT_OWNER } from './sync/sendBudgetItem'
 import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, SETTLEMENT_TRANSFER_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
@@ -18,6 +20,27 @@ export function syncCounts(items: readonly { wallet_id: string; status: string }
 }
 
 export type SyncTone = 'info' | 'warn' | 'error'
+
+/**
+ * The same for a queued reserve / release entry (spec 14). Entries are never edited, so there is no `editable`. BLOCKED shows the
+ * stored reason (not a member, already recorded) when it is one of ours, else a generic sentence; CONFLICT says the fund is gone.
+ */
+export function describeEntrySync(status: Exclude<OutboxStatus, 'SYNCED'>, lastError?: string | null): { text: string; tone: SyncTone } {
+  switch (status) {
+    case 'PENDING':
+      return { text: '↻ Saved on this device · waiting to sync', tone: 'info' }
+    case 'SYNCING':
+      return { text: '↻ Syncing…', tone: 'info' }
+    case 'FAILED':
+      return { text: '⚠ Not synced yet. It is saved on this device and will be retried automatically.', tone: 'warn' }
+    case 'BLOCKED': {
+      const known = [ENTRY_NOT_MEMBER, ALREADY_RESERVED, ENTRY_INVALID].find((m) => lastError?.includes(m))
+      return { text: `⚠ Not synced: ${known ?? 'the server rejected this entry.'} It is not counted. Dismiss it to remove it from this device.`, tone: 'error' }
+    }
+    case 'CONFLICT':
+      return { text: `⚠ Not recorded: ${ENTRY_FUND_GONE.replace(/^This fund/, 'the fund')}`, tone: 'error' }
+  }
+}
 
 /**
  * The same for a budget change (spec 12): plain language only. `editable`: never sent, so nothing can be in doubt.

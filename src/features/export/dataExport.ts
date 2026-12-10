@@ -16,7 +16,7 @@ import type { Settlement } from '../split/split'
 import type { Allocation, IncomePlan, PlanLine } from '../incomePlans/incomePlans'
 import type { SplitExpense } from '../../domain/finance'
 import type { TransactionRow } from '../transactions/transaction'
-import type { WishlistItem } from '../wishlist/wishlist'
+import type { PriceCheck, WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
 
@@ -61,6 +61,8 @@ export interface ExportInput {
   wallets: readonly WalletExportInput[]
   /** The user's own private wishlist items (no wallet). */
   privateWishlistItems: readonly WishlistItem[]
+  /** Price entries of every item above (spec 9.4), matched by item id. Optional so callers without them still build a file. */
+  wishlistPrices?: readonly PriceCheck[]
   /** The user's own income declaration, never anyone else's. */
   incomeDeclaration: { netMonthlyIncomeMinor: number | null; workHoursPerWeek: number | null }
 }
@@ -76,7 +78,7 @@ function person(id: string | null, names: ReadonlyMap<string, string | null>, no
 }
 
 /** The fields of a wishlist item that are exported, in one place so the private and wallet lists cannot differ. */
-const wishlistFields = (i: WishlistItem, currency: string) => ({
+const wishlistFields = (i: WishlistItem, currency: string, prices: readonly PriceCheck[], names: ReadonlyMap<string, string | null>) => ({
   id: i.id,
   name: i.name,
   target_minor: i.target_minor,
@@ -86,8 +88,15 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
   target_date: i.target_date,
   wait_until: i.wait_until,
   note: i.note,
+  link: i.link ?? null,
   decision: i.decision,
   created_at: i.created_at,
+  price_history: prices
+    .filter((p) => p.item_id === i.id)
+    .map((p) => {
+      const by = person(p.created_by, names)
+      return { id: p.id, price_minor: p.price_minor, currency, seen_on: p.seen_on, note: p.note, created_by: by.id, created_by_label: by.label, created_at: p.created_at }
+    }),
 })
 
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
@@ -151,13 +160,14 @@ export function buildExport(input: ExportInput) {
                 }),
               }
             : null,
+          income_plan_id: r.income_plan_id ?? null, // the plan applied automatically to confirmed incomes (spec 9.3); null = none
         }
       }),
       recurring_skips: recurringSkips.map((s) => ({ rule_id: s.rule_id, occurrence_date: s.occurrence_date })),
       // Wishlist items of this wallet (spec 9.4), field by field. Additive: schema_version stays 1.
       wishlist_items: wishlistItems.map((i) => {
         const by = person(i.created_by, names)
-        return { ...wishlistFields(i, wallet.currency), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
+        return { ...wishlistFields(i, wallet.currency, input.wishlistPrices ?? [], names), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
       }),
       // Installment plans (spec 9.5), field by field. Additive: schema_version stays 1. Nulled purchase / fee ids mean that expense was deleted.
       installment_plans: installmentPlans.map((p) => {
@@ -222,7 +232,7 @@ export function buildExport(input: ExportInput) {
             .filter((e) => e.fund_id === f.id)
             .map((e) => {
               const who = person(e.created_by, names)
-              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, occurrence_date: e.occurrence_date ?? null, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
+              return { id: e.id, kind: e.kind, amount_minor: e.amount_minor, currency: wallet.currency, entry_date: e.entry_date, occurrence_date: e.occurrence_date ?? null, allocation_id: e.allocation_id ?? null, note: e.note, created_by: who.id, created_by_label: who.label, created_at: e.created_at }
             }),
         }
       }),
@@ -260,6 +270,7 @@ export function buildExport(input: ExportInput) {
           created_by_label: by.label,
           created_at: st.created_at,
           transfer_transaction_id: st.transfer_transaction_id ?? null, // the transfer recorded with it (spec 9.6); null for a plain settlement
+          transfer_wallet_id: st.transfer_transaction_id ? (st.transfer_wallet_id ?? wallet.id) : null, // that transfer's wallet: this one or another (spec 9.6)
         }
       }),
       // Income plans (spec 12.4): allowlisted field by field. A line's amount is a percentage (basis points) or a fixed minor amount; a null category_id /
@@ -270,7 +281,7 @@ export function buildExport(input: ExportInput) {
       }),
       income_allocations: incomeAllocations.map((a) => {
         const by = person(a.created_by, names)
-        return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
+        return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, auto_applied: a.auto_applied === true, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
       }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
@@ -332,7 +343,7 @@ export function buildExport(input: ExportInput) {
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.
-    wishlist_private_items: input.privateWishlistItems.map((i) => wishlistFields(i, 'PHP')),
+    wishlist_private_items: input.privateWishlistItems.map((i) => wishlistFields(i, 'PHP', input.wishlistPrices ?? [], new Map([[input.userId, input.profile.displayName]]))),
     income_declaration: { net_monthly_income_minor: input.incomeDeclaration.netMonthlyIncomeMinor, work_hours_per_week: input.incomeDeclaration.workHoursPerWeek },
     wallets,
   }

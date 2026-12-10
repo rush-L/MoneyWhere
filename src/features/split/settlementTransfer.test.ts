@@ -50,7 +50,7 @@ describe('recordWithTransfer', () => {
   it.each([
     [{ code: 'MW002', message: 'wallet is archived' }, 'This wallet is archived. Unarchive it to record or delete a settlement with a transfer.'],
     [{ code: 'MW024', message: 'x' }, 'This transfer belongs to a settlement. Delete the settlement in Balances instead.'],
-    [{ code: '22023', message: 'choose two different accounts of this wallet' }, 'Choose two different accounts of this wallet.'],
+    [{ code: '22023', message: 'choose two different accounts of this wallet' }, 'Choose two different accounts of one wallet you belong to.'],
     [{ code: '22023', message: 'the note is too long' }, 'Check the settlement: two different people of this wallet, an amount above zero, and a note of up to 200 characters.'],
     [{ code: '42501', message: 'not allowed' }, 'You can only record a settlement you pay or receive, unless you are the wallet owner.'],
     [{ code: '500', message: 'boom' }, 'Could not record the settlement. Please try again.'],
@@ -93,14 +93,13 @@ describe('transferRoutes and transferLinks', () => {
     const client = { from: () => ({ select: () => ({ in: () => ({ returns: async () => ({ data: null, error: { message: 'x' } }) }) }) }) } as never
     expect(await createSplitService(client).transferRoutes(['t1'])).toEqual({})
   })
-  it('lists only the settlements that have a transfer', async () => {
+  it('reads the transfers of this wallet that belong to a settlement of any wallet, through the links function', async () => {
     const calls: unknown[][] = []
     const b: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'not', 'order', 'range', 'returns']) b[m] = (...a: unknown[]) => (calls.push([m, ...a]), b)
-    b.then = (res: (x: unknown) => unknown) => Promise.resolve({ data: [{ transfer_transaction_id: 't1', payer_user_id: 'b', receiver_user_id: 'a' }], error: null }).then(res)
-    const out = await createSplitService({ from: () => b } as never).transferLinks('w1')
-    expect(out).toEqual([{ transfer_transaction_id: 't1', payer_user_id: 'b', receiver_user_id: 'a' }])
-    expect(calls).toContainEqual(['not', 'transfer_transaction_id', 'is', null])
-    expect(calls).toContainEqual(['eq', 'wallet_id', 'w1'])
+    b.range = (...a: unknown[]) => (calls.push(['range', ...a]), b)
+    b.then = (res: (x: unknown) => unknown) => Promise.resolve({ data: [{ transfer_transaction_id: 't1', payer_user_id: null, receiver_user_id: null, other_wallet: true }], error: null }).then(res)
+    const out = await createSplitService({ rpc: (...a: unknown[]) => (calls.push(['rpc', ...a]), b) } as never).transferLinks('w1')
+    expect(out).toEqual([{ transfer_transaction_id: 't1', payer_user_id: null, receiver_user_id: null, other_wallet: true }])
+    expect(calls).toContainEqual(['rpc', 'settlement_transfer_links', { p_wallet_id: 'w1' }])
   })
 })

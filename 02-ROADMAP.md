@@ -72,7 +72,7 @@ Explicitly moved out of `01-APP-SPEC.md` (Phase D0). They are ideas to keep, not
 
 ## Split Mode
 
-Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Also promoted (sections 13.1 and 16): a *Whose share* view of Spending by member, and split notifications (owe / owed, settlements recorded by others, 30-day reminders), and (section 9.3) a split template on recurring expense rules that confirming pre-fills, and what is open between two members (pairwise, net of their settlements) in the Balances view, and the *Split* section (default *Split equally*) in wishlist purchases, fund spending, voice add and installment purchases with their fee (sections 9.4, 9.5, 12.3), and split incomes (the receiver owes the others their shares, with *Whose share* in Income by member) and a *Split* section for the fee of a converted installment expense (sections 9.5, 9.6, 13.1), and (section 13.1) a *My share* view of Income vs spending and the category reports by stored split shares, with *My share* of Net Worth adding the user's split balance, and (section 9.6) a settlement optionally recorded together with a transfer between two accounts of the same wallet, in one server call, deleted together. Possible follow-ups, not requirements: settlement transfers across wallets, a transfer amount different from the settlement, linking an existing transfer to a settlement, and offline settlements.
+Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Also promoted (sections 13.1 and 16): a *Whose share* view of Spending by member, and split notifications (owe / owed, settlements recorded by others, 30-day reminders), and (section 9.3) a split template on recurring expense rules that confirming pre-fills, and what is open between two members (pairwise, net of their settlements) in the Balances view, and the *Split* section (default *Split equally*) in wishlist purchases, fund spending, voice add and installment purchases with their fee (sections 9.4, 9.5, 12.3), and split incomes (the receiver owes the others their shares, with *Whose share* in Income by member) and a *Split* section for the fee of a converted installment expense (sections 9.5, 9.6, 13.1), and (section 13.1) a *My share* view of Income vs spending and the category reports by stored split shares, with *My share* of Net Worth adding the user's split balance, and (section 9.6) a settlement optionally recorded together with a transfer between two accounts of the same wallet, in one server call, deleted together, and (section 9.6) that transfer recorded in another wallet of the recorder, or an already recorded transfer linked instead. Possible follow-ups, not requirements: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, and offline settlements.
 
 ## Wallet Archive
 
@@ -90,7 +90,7 @@ Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CH
 
 ## Offline Writes for Non-Transaction Data
 
-Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, funds, plans and rules).
+Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. Reserve and release entries of reserved funds were promoted too (section 14): they are queued and replayed like budgets. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, creating, editing and deleting funds and their schedules and skips, plans and allocations, rules, wishlist items and settlements).
 
 ## Notifications
 
@@ -142,7 +142,7 @@ Buy
 
 The feature should discourage impulsive purchases and unnecessary debt.
 
-Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), actions on the Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Also promoted (section 9.4): Keep, Drop, Ask me later, Add funds and Mark bought on the Dashboard card, one product link per item and a manually logged price history. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), item photos (need private file storage, with receipt uploads), price alerts or prices read from the link, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 
@@ -167,7 +167,7 @@ Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset
 
 ## Events / Event Planning
 
-Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form and a *Compare events* page for several events of a wallet. What follows here remains future work: automatic next events, overlapping events with different covers, event reports across wallets or in Reports, and comparing payers across events.
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form (queued offline with its transaction), a *Compare events* page with CSVs, and an Events report in Reports listing several wallets' events side by side. What follows here remains future work: automatic next events, overlapping events with different covers, offline adjustments from the event page, a by-category comparison across wallets, and comparing payers across events.
 
 Treat events as **future financial commitments**, not merely calendar reminders.
 
@@ -224,7 +224,7 @@ The goal is to allow users to learn from previous events and improve future plan
 
 # Income Planning
 
-Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, a monthly planned-vs-actual view, and an Income plans report over a period in Reports (section 13.1). Applying a plan moves no money and writes no budget or reserve entry. What follows here remains future work: plans that reserve or budget when applied, income frequency support, wishlist/event/debt destinations, and adaptive suggestions.
+Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, a monthly planned-vs-actual view, and an Income plans report over a period in Reports (section 13.1). Applying a plan moves no money and writes no budget; a person may tick and confirm *Reserve now* on fund lines to write reserve entries in the same step, and an income recurring rule can carry a plan that is applied automatically (advisory only) to each confirmed occurrence (sections 9.3, 12.4). What follows here remains future work: plans that budget or transfer when applied, scaling fixed amounts by pay frequency and irregular-income support, wishlist/event/debt destinations, and adaptive suggestions.
 
 ## Income Budgeting Plans
 

@@ -58,6 +58,8 @@ export interface Allocation {
   plan_name: string | null
   created_by: string | null
   created_at: string
+  /** Made by the server from a recurring income rule's plan (spec 9.3). Absent in a snapshot saved before this field: read as false. */
+  auto_applied?: boolean
   lines: PlanLine[]
   income: AllocatedIncome
 }
@@ -410,8 +412,73 @@ export function destLabel(l: PlanLine, names: LineNames): string {
   return l.other_label ?? ''
 }
 
-/** "Plan · Normal Salary", "Plan" when started blank, "Plan · From a deleted plan" when the plan is gone. */
-export function allocationBadge(a: Pick<Allocation, 'plan_id' | 'plan_name'>): string {
-  if (a.plan_name === null) return 'Plan'
-  return a.plan_id === null ? `Plan · ${DELETED_PLAN}` : `Plan · ${a.plan_name}`
+/** "Plan · Normal Salary", "Plan" when started blank, "Plan · From a deleted plan" when the plan is gone; "· automatic" from a recurring rule. */
+export function allocationBadge(a: Pick<Allocation, 'plan_id' | 'plan_name'> & { auto_applied?: boolean }): string {
+  const base = a.plan_name === null ? 'Plan' : a.plan_id === null ? `Plan · ${DELETED_PLAN}` : `Plan · ${a.plan_name}`
+  return a.auto_applied ? `${base} · automatic` : base
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Reserve now (spec 12.4): opt-in reserve entries written with the allocation. UI rules only; the server computes the amounts.
+// ---------------------------------------------------------------------------------------------------------
+export interface ReserveFundInfo {
+  name: string
+  accountId: string
+  accountName: string
+}
+
+/** A fund line that can be reserved now: its fund still exists, its account's Free money is known, and it comes to more than ₱0. */
+export interface ReserveRow {
+  fundId: string
+  name: string
+  accountId: string
+  accountName: string
+  amount: Minor
+}
+
+/** The fund lines of the preview that may get a Reserve now box, in line order. */
+export function reserveRows(income: Minor, drafts: readonly LineDraft[], funds: ReadonlyMap<string, ReserveFundInfo>, free: ReadonlyMap<string, Minor>): ReserveRow[] {
+  const rows: ReserveRow[] = []
+  const seen = new Set<string>()
+  for (const d of drafts) {
+    if (d.kind !== 'fund' || d.deleted || !d.fundId || seen.has(d.fundId)) continue
+    const f = funds.get(d.fundId)
+    const amount = draftAmount(income, d)
+    if (!f || !free.has(f.accountId) || amount === null || amount <= 0) continue
+    seen.add(d.fundId)
+    rows.push({ fundId: d.fundId, name: f.name, accountId: f.accountId, accountName: f.accountName, amount })
+  }
+  return rows
+}
+
+export interface ReserveCheck {
+  /** The ticked rows that still exist, in line order. */
+  ticked: ReserveRow[]
+  total: Minor
+  /** Accounts whose ticked amounts add up to more than their Free money, with that Free money (never below 0). */
+  short: Map<string, Minor>
+}
+
+/** Sums the ticked rows and checks them against each account's Free money (the reserve form's cap, spec 12.3). */
+export function reserveCheck(rows: readonly ReserveRow[], ticked: ReadonlySet<string>, free: ReadonlyMap<string, Minor>): ReserveCheck {
+  const chosen = rows.filter((r) => ticked.has(r.fundId))
+  const perAccount = new Map<string, bigint>()
+  for (const r of chosen) perAccount.set(r.accountId, (perAccount.get(r.accountId) ?? 0n) + BigInt(r.amount))
+  const short = new Map<string, Minor>()
+  for (const [acc, sum] of perAccount) {
+    const f = free.get(acc) ?? 0
+    if (sum > BigInt(f)) short.set(acc, Math.max(0, f))
+  }
+  return { ticked: chosen, total: clamp(chosen.reduce((n, r) => n + BigInt(r.amount), 0n)), short }
+}
+
+export const shortNote = (accountName: string, free: Minor) => `Only ${formatPeso(free)} free on ${accountName}`
+export const reserveKeepNote = (amount: Minor) => `The ${formatPeso(amount)} reserved from this income stays reserved. Release it from the fund if you need to.`
+
+/** What the reserve entries linked to one allocation add up to (entries are only ever reserves). */
+export const reservedFromAllocation = (entries: readonly { allocation_id?: string | null; kind: string; amount_minor: Minor }[], allocationId: string): Minor =>
+  clamp(entries.reduce((n, e) => (e.allocation_id === allocationId && e.kind === 'reserve' ? n + BigInt(e.amount_minor) : n), 0n))
+
+/** The confirm form's hint for a recurring income rule with a plan (spec 9.3). null = the plan's name is not known on this device. */
+export const rulePlanHint = (planName: string | null) =>
+  `${planName === null ? "The rule's income plan" : `Plan "${planName}"`} will be applied to this income when it is saved, if it fits the amount.`

@@ -25,9 +25,10 @@ import { createReservedFundService } from '../reserved/reservedFundService'
 import { participantLabel } from '../wallets/membership'
 import { useWalletMembers } from '../wallets/membersSnapshot'
 import { partyLabeler, projectSplits, memberName, splitsTyped } from '../split/split'
+import { rulePlanHint } from '../incomePlans/incomePlans'
 import { useTransactionPlans } from '../incomePlans/useTransactionPlans'
 import { createSplitService } from '../split/splitService'
-import { linkMap, SETTLEMENT_LOCKED_NOTE, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
+import { linkMap, lockedNote, settlementPaidText, type SettlementLink } from '../split/settlementTransfer'
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
@@ -39,10 +40,9 @@ import { recentCategories } from './recentCategories'
 import { useSpeech } from './useSpeech'
 import { parseVoice } from './voiceEntry'
 import { Badge } from '../../ui/Badge'
-import { eventLinks, eventRows, pendingTransactionIds, useEventData } from '../events/eventData'
-import { adjustmentState, choiceHint, choiceOps, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, nowEventOf, showEventChoice, type EventChoice } from '../events/eventChoice'
+import { eventLinks, eventRows, useEventData } from '../events/eventData'
+import { adjustmentState, choiceBase, choiceHint, choiceOps, choicePayload, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, nowEventOf, showEventChoice, type EventChoice } from '../events/eventChoice'
 import { EventChoiceField } from '../events/EventChoiceField'
-import { createEventService } from '../events/eventService'
 import { eventTags, type EventTx } from '../events/events'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -80,7 +80,7 @@ const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinat
 export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved }: { wallet: Wallet; userId: string; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
-  const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem } = useOffline()
+  const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem, setEventChoice: sendEventChoice } = useOffline()
   useWatchWallet(wallet.id)
   const seq = useRef(0) // newest load wins
   const [stale, setStale] = useState(false) // showing the last saved snapshot because the server is unreachable
@@ -192,14 +192,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const labels = fromSnapshot ? null : memberLabelMap
   const people = useMemo<Participant[] | null>(() => (members ? members.map((m) => ({ id: m.userId, name: memberName(m) })) : null), [members])
   // Event: Trip (spec 12.2): which event each expense counts toward, from the events snapshot (nothing is written to a transaction).
-  const { data: eventData, stale: eventStale, reload: reloadEvents } = useEventData(wallet.id, userId)
+  const { data: eventData, serverAdjustments, reload: reloadEvents } = useEventData(wallet.id, userId)
   const eventTagById = useMemo(
     () => (eventData && shown && eventData.events.length > 0 ? eventTags(eventData.events, eventData.adjustments, shown as unknown as EventTx[], eventData.categories) : new Map<string, { name: string; added: boolean }>()),
     [eventData, shown],
   )
   const splitById = useMemo(() => new Map(projectSplits(txSplits ?? [], txs ?? [], items, wallet.id).expenses.map((x) => [x.id, x])), [txSplits, txs, items, wallet.id])
   const splitsKnown = txSplits !== undefined
-  const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
+  const planUi = useTransactionPlans({ wallet, userId, categories, fundNames, accounts: localAccounts, onNotice: setNotice }) // income plans (spec 12.4): marker, Plan this income, Edit plan, Remove plan
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const categoryName = (id: string | null) => (id ? (categories.find((c) => c.id === id)?.name ?? 'Unknown category') : '—')
@@ -301,12 +301,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const amountMinor = parseMinorStrict(form.amount)
   const payerForSplit = payerId || null
 
-  // Event choice (spec 12.2): adjustments are sent only after the transaction reached the server, never queued (see finishEventChoice).
-  const eventService = useMemo(() => (supabase ? createEventService(supabase) : null), [])
+  // Event choice (spec 12.2, 14): one call sent after the transaction reached the server, or queued after a queued transaction (see finishEventChoice).
+  // `eventData.adjustments` include this device's waiting choices (the form starts from them); the base sent is the server's state.
   const eventKey = `${formOpen}|${editing?.id ?? ''}|${form.type}`
   const [eventKeySeen, setEventKeySeen] = useState(eventKey)
   if (eventKeySeen !== eventKey) { setEventKeySeen(eventKey); setEventChoice(null) } // a form opening, closing, another expense or a type change starts the choice again
-  const evShown = !!eventData && showEventChoice({ type: form.type, role: wallet.role, userId, adjusters: eventData.adjusters, online, stale: eventStale, archived, eventsCount: eventData.events.length, installment: instOn, editingPending: !!editing && pendingTransactionIds(items, wallet.id).has(editing.id) })
+  const evShown = !!eventData && showEventChoice({ type: form.type, role: wallet.role, userId, adjusters: eventData.adjusters, comparable: eventData.comparable, archived, eventsCount: eventData.events.length, installment: instOn })
   const evDate = eventData && evShown ? dateEventFor(eventData.events, { date: form.date, account_id: form.accountId, category_id: form.categoryId || null }, eventData.categories) : null
   const evStart: EventChoice = eventData && editing ? currentChoice(editing.id, eventData.adjustments, dateEventFor(eventData.events, editing, eventData.categories), eventData.events) : { kind: 'date' }
   const evChoice = effectiveChoice(eventChoice ?? evStart, evDate)
@@ -376,9 +376,12 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     setFormError(null)
     setNotice(null)
     const newId = crypto.randomUUID()
-    const evOps = evShown && eventData && eventChoice ? choiceOps(adjustmentState(editing?.id ?? newId, eventData.adjustments, eventData.events), evChoice, evDate?.id ?? null) : []
+    const evTxId = editing?.id ?? newId
+    const evChanged = !!(evShown && eventData && eventChoice) && choiceOps(adjustmentState(evTxId, eventData.adjustments, eventData.events), evChoice, evDate?.id ?? null).length > 0
+    const evBase = choiceBase(adjustmentState(evTxId, serverAdjustments ?? [], eventData?.events ?? []))
     const afterSave = async (result: 'synced' | 'queued', txId: string) => {
-      const done = await finishEventChoice({ result, ops: evOps, txId, service: eventService, savedNotice: result === 'queued' ? 'Saved to device · Pending sync' : SAVED })
+      const send = () => sendEventChoice(wallet.id, { transactionId: txId, payload: choicePayload(evChoice, evDate?.id ?? null), base: evBase }, result)
+      const done = await finishEventChoice({ changed: evChanged, send, savedNotice: result === 'queued' ? 'Saved to device · Pending sync' : SAVED })
       setNotice(done.notice)
       if (done.reload) void reloadEvents()
     }
@@ -583,7 +586,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     </>
                   )
                 })()}
-                {linkOf(t) && <small className="note">{SETTLEMENT_LOCKED_NOTE}</small>}
+                {linkOf(t) && <small className="note">{lockedNote(linkOf(t)!)}</small>}
                 {!archived && !linkOf(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
@@ -635,6 +638,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
             {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link, formatPeso)}</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
+            {link && isRecurringPrefill(link) && link.incomePlanId && <p className="note info">{rulePlanHint(planUi.planName(link.incomePlanId))}</p>}
             {splitVisible && templateStart?.notes.map((n) => <p key={n} role="status" className="note">{n}</p>)}
             <fieldset className="segmented" disabled={busy || !!link || fundLocked}>
               <legend>Type</legend>
