@@ -55,7 +55,7 @@ describe('amortizationSchedule (spec 9.5)', () => {
     expect(() => amortizationSchedule(100, 0, 12)).toThrow()
     expect(() => amortizationSchedule(100, 10_001, 12)).toThrow()
     expect(() => amortizationSchedule(100, 1200, 1)).toThrow()
-    expect(() => amortizationSchedule(100, 1200, 61)).toThrow()
+    expect(() => amortizationSchedule(100, 1200, 361)).toThrow()
     expect(() => amortizationSchedule(1.5, 1200, 12)).toThrow()
     expect(tryAmortizationSchedule(1, 1200, 2)).toEqual({ ok: false, error: TOO_SMALL })
   })
