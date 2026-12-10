@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Settlement parties named in the other wallet (2026-12-10)
 
-Fixes spec section 9.6. **State: committed on branch `batch/36`, not pushed. Migration `20261204000000_settlement_link_wallet.sql` is not yet applied to DEV or production.** In the transfer's wallet, a member of both wallets saw a party who was not a member of that wallet as *Former member*.
+Fixes spec section 9.6. **State: committed on branch `batch/36`, not pushed. Migration `20261204000000_settlement_link_wallet.sql` applied to DEV 2026-12-10 (hosted verify 12/12), not yet applied to production.** In the transfer's wallet, a member of both wallets saw a party who was not a member of that wallet as *Former member*.
 
 - **Migration:** `settlement_transfer_links` also returns `settlement_wallet_id`, the settlement's wallet, null unless the caller is a member of it (like the parties), so nothing new is revealed. Existing columns unchanged.
 - **App:** the row reads *Settlement · Bella paid you · Household*: parties named from the settlement wallet's members (`useMemberLabelsOf`, same snapshot fallback), then its name. While those members are not loaded: *A member of Household* (or *Another member* if the name is unknown), never *Former member*. Older snapshots without the new field and same-wallet settlements read as before.
