@@ -197,10 +197,15 @@ export function buildExport(input: ExportInput) {
           ended: p.ended_at !== null,
           annual_rate_bp: p.annual_rate_bp ?? 0, // loan schedules (spec 9.5): 0 = no interest
           interest_category_id: p.interest_category_id ?? null,
+          interest_method: p.interest_method ?? 'annuity', // loan schedules with a rate (spec 9.5, Loan follow-ups): 'annuity' or 'add_on'
           created_by: by.id,
           created_by_label: by.label,
         }
       }),
+      // Extra payments of loan schedules (spec 9.5, Loan follow-ups): exactly these seven fields, read from each plan's extras. created_by is null for a former member. Additive: schema_version stays 1.
+      loan_extra_payments: installmentPlans.flatMap((p) =>
+        (p.extras ?? []).map((x) => ({ id: x.id, plan_id: p.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: person(x.created_by, names).id })),
+      ),
       // Events (spec 12.2), field by field. Additive: schema_version stays 1. They carry no user reference.
       events: events.map((e) => ({
         id: e.id,
@@ -351,6 +356,7 @@ export function buildExport(input: ExportInput) {
       recurring_skips: sum((w) => w.recurring_skips.length),
       wishlist_items: sum((w) => w.wishlist_items.length) + input.privateWishlistItems.length,
       installment_plans: sum((w) => w.installment_plans.length),
+      loan_extra_payments: sum((w) => w.loan_extra_payments.length),
       reserved_funds: sum((w) => w.reserved_funds.length),
       splits: sum((w) => w.splits.length),
       settlements: sum((w) => w.settlements.length),

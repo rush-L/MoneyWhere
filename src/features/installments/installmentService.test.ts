@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { createAccountService } from '../accounts/accountService'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import type { Account } from '../accounts/account'
-import { createInstallmentService, createMessage, InstallmentError } from './installmentService'
+import { createInstallmentService, createMessage, extraMessage, InstallmentError } from './installmentService'
+import { EXTRA_REST_TOO_SMALL, EXTRA_TOO_LARGE } from '../../domain/finance'
 import { type NewPlan } from './installments'
 
 type Result = { data?: unknown; error?: { code?: string; message?: string } | null }
@@ -96,7 +97,7 @@ describe('create', () => {
 describe('load, update, end, delete', () => {
   it('loads plans and the payment links together, or fails as a whole', async () => {
     const ok = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { data: [{ installment_plan_id: 'plan-1', installment_number: 1 }] } } })
-    expect(await createInstallmentService(ok.client).load('w1')).toEqual({ plans: [planRow], planLinks: [{ installment_plan_id: 'plan-1', installment_number: 1 }] })
+    expect(await createInstallmentService(ok.client).load('w1')).toEqual({ plans: [{ ...planRow, extras: [] }], planLinks: [{ installment_plan_id: 'plan-1', installment_number: 1 }] })
     const bad = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { error: { code: 'x' } } } })
     await expect(createInstallmentService(bad.client).load('w1')).rejects.toBeInstanceOf(InstallmentError)
   })
@@ -147,9 +148,11 @@ describe('loan schedules with a rate (spec 9.5)', () => {
     await createInstallmentService(client).create({ ...LOAN, rateBp: 0, interestCategoryId: null })
     expect(rpcCalls[0]).toEqual({
       fn: 'create_loan_schedule',
-      args: { p_plan_id: 'plan-1', p_account_id: 'car', p_principal_minor: 1000000, p_payment_count: 3, p_first_payment_date: '2026-11-15', p_annual_rate_bp: 1250, p_interest_category_id: 'int', p_pay_from_account_id: 'cash', p_note: 'Laptop' },
+      args: { p_plan_id: 'plan-1', p_account_id: 'car', p_principal_minor: 1000000, p_payment_count: 3, p_first_payment_date: '2026-11-15', p_annual_rate_bp: 1250, p_interest_category_id: 'int', p_pay_from_account_id: 'cash', p_note: 'Laptop', p_interest_method: 'annuity' },
     })
     expect(rpcCalls[1]!.args).toMatchObject({ p_annual_rate_bp: 0, p_interest_category_id: null })
+    await createInstallmentService(client).create({ ...LOAN, interestMethod: 'add_on' })
+    expect(rpcCalls[2]!.args).toMatchObject({ p_interest_method: 'add_on' })
   })
   it('refusals become plain messages', () => {
     expect(createMessage({ code: 'MW006', message: 'the amount is too small for this rate and number of payments' })).toBe('The amount is too small for this rate and number of payments.')
@@ -169,5 +172,62 @@ describe('loan schedules with a rate (spec 9.5)', () => {
     const { client } = fakeClient({ tables: { installment_plans: { data: [{ note: 'Car' }] } } })
     expect(await createInstallmentService(client).categoryInUseMessage('int')).toBe('This category is the interest category of the loan schedule "Car". Change its interest category first.')
     expect(await createInstallmentService(fakeClient({ tables: { installment_plans: { data: [] } } }).client).categoryInUseMessage('int')).toBeNull()
+  })
+})
+
+describe('extra payments (spec 9.5, Loan follow-ups)', () => {
+  const extraRows = [
+    { id: 'x1', plan_id: 'plan-1', transaction_id: 't1', after_payment: 2, amount_minor: 5000, created_at: '2026-12-01T00:00:00+00:00', created_by: 'me' },
+    { id: 'x2', plan_id: 'other', transaction_id: 't2', after_payment: 0, amount_minor: 100, created_at: '2026-12-01T00:00:00+00:00', created_by: null },
+  ]
+  it('list reads only the allowed columns of loan_extra_payments and attaches them to their plans (without plan_id)', async () => {
+    const { client, log } = fakeClient({ tables: { installment_plans: { data: [planRow, { ...planRow, id: 'plan-2' }] }, loan_extra_payments: { data: extraRows.slice(0, 1) } } })
+    const plans = await createInstallmentService(client).list('w1')
+    expect(plans[0]!.extras).toEqual([{ id: 'x1', transaction_id: 't1', after_payment: 2, amount_minor: 5000, created_at: '2026-12-01T00:00:00+00:00', created_by: 'me' }])
+    expect(plans[1]!.extras).toEqual([])
+    const sel = log.find((l) => l.table === 'loan_extra_payments' && l.op === 'select')!
+    expect(sel.args[0]).toBe('id, plan_id, transaction_id, after_payment, amount_minor, created_at, created_by')
+  })
+  it('load fails as a whole when the extras cannot be read', async () => {
+    const bad = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { data: [] }, loan_extra_payments: { error: { code: 'x' } } } })
+    await expect(createInstallmentService(bad.client).load('w1')).rejects.toBeInstanceOf(InstallmentError)
+  })
+  const CALL = { extraId: 'e1', transactionId: 'tx1', planId: 'plan-1', fromAccountId: 'cash', amount: 250000, date: '2026-12-10', note: null }
+  it('recordExtra is one RPC call with the ids from the device; a retry sends the same ids', async () => {
+    const { client, rpcCalls, log } = fakeClient({ rpc: { data: { id: 'e1' } } })
+    const svc = createInstallmentService(client)
+    await svc.recordExtra(CALL)
+    await svc.recordExtra(CALL)
+    expect(rpcCalls).toHaveLength(2)
+    expect(rpcCalls[0]).toEqual({ fn: 'record_loan_extra_payment', args: { p_extra_id: 'e1', p_transaction_id: 'tx1', p_plan_id: 'plan-1', p_from_account_id: 'cash', p_amount_minor: 250000, p_date: '2026-12-10', p_note: null } })
+    expect(rpcCalls[1]).toEqual(rpcCalls[0])
+    expect(log).toEqual([])
+  })
+  it('refusals become plain messages', () => {
+    const m = (code: string, message: string) => extraMessage({ code, message })
+    expect(m('MW002', 'wallet archived')).toBe(ARCHIVED_MESSAGE)
+    expect(m('42501', 'not allowed')).toBe('Only current members of the wallet can record an extra payment.')
+    expect(m('MW006', 'record payment 4 first')).toBe('Record payment 4 first.')
+    expect(m('MW006', 'the extra payment is more than the amount still owed')).toBe(EXTRA_TOO_LARGE)
+    expect(m('MW006', 'the rest cannot be spread over the remaining payments')).toBe(EXTRA_REST_TOO_SMALL)
+    expect(m('MW006', 'the loan is already paid off')).toBe('This loan is already paid off.')
+    expect(m('MW006', 'the plan is ended')).toBe('This plan has ended.')
+    expect(m('MW006', 'the plan is completed')).toBe('Every payment of this plan is already recorded.')
+    expect(m('MW006', 'extra payments are for loan schedules')).toBe('Extra payments are only for loan schedules.')
+    expect(m('22023', 'choose a cash, e-wallet or bank account of this wallet')).toBe('Pay from must be a cash, e-wallet or bank account of this wallet.')
+    expect(m('XX000', 'secret internals')).toMatch(/Nothing was saved/)
+    expect(m('XX000', 'secret internals')).not.toContain('secret')
+  })
+  it('a network failure says it needs a connection; errors are InstallmentError', async () => {
+    const net = (await createInstallmentService(fakeClient({ rpc: { error: { message: 'TypeError: Failed to fetch' } } }).client).recordExtra(CALL).catch((x: unknown) => x)) as Error
+    expect(net).toBeInstanceOf(InstallmentError)
+    expect(net.message).toMatch(/internet connection/)
+    const refused = (await createInstallmentService(fakeClient({ rpc: { error: { code: 'MW006', message: 'record payment 2 first' } } }).client).recordExtra(CALL).catch((x: unknown) => x)) as Error
+    expect(refused.message).toBe('Record payment 2 first.')
+  })
+  it('createMessage knows the new count and add-on refusals', () => {
+    expect(createMessage({ code: 'MW006', message: 'payments must be 2 to 60 for a card' })).toMatch(/2 to 60/)
+    expect(createMessage({ code: 'MW006', message: 'add-on interest needs an interest rate' })).toMatch(/needs an interest rate/)
+    expect(createMessage({ code: '23514', message: 'x' })).toMatch(/2 to 60 payments for a card, 2 to 360 for a loan/)
   })
 })
