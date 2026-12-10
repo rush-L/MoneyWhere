@@ -138,3 +138,36 @@ describe('accounts in use', () => {
     await expect(createAccountService(client).update(account, { name: 'Car', type: 'cash', openingBalanceMinor: 0, holder: null, creditLimitMinor: null, dueDay: null })).rejects.toThrow(/installment plan uses this account/)
   })
 })
+
+describe('loan schedules with a rate (spec 9.5)', () => {
+  const LOAN: NewPlan = { ...NEW, accountId: 'car', fee: 0, feeTransactionId: null, feeCategoryId: null, newPurchase: null, rateBp: 1250, interestCategoryId: 'int' }
+  it('go through create_loan_schedule with the rate and interest category, and only the loan fields', async () => {
+    const { client, rpcCalls } = fakeClient({ rpc: { data: planRow } })
+    await createInstallmentService(client).create(LOAN)
+    await createInstallmentService(client).create({ ...LOAN, rateBp: 0, interestCategoryId: null })
+    expect(rpcCalls[0]).toEqual({
+      fn: 'create_loan_schedule',
+      args: { p_plan_id: 'plan-1', p_account_id: 'car', p_principal_minor: 1000000, p_payment_count: 3, p_first_payment_date: '2026-11-15', p_annual_rate_bp: 1250, p_interest_category_id: 'int', p_pay_from_account_id: 'cash', p_note: 'Laptop' },
+    })
+    expect(rpcCalls[1]!.args).toMatchObject({ p_annual_rate_bp: 0, p_interest_category_id: null })
+  })
+  it('refusals become plain messages', () => {
+    expect(createMessage({ code: 'MW006', message: 'the amount is too small for this rate and number of payments' })).toBe('The amount is too small for this rate and number of payments.')
+    expect(createMessage({ code: 'MW006', message: 'the total of the payments is too large' })).toBe('The total of the payments is too large.')
+    expect(createMessage({ code: 'MW006', message: 'a loan schedule needs a loan account' })).toBe('A loan schedule is for a Loan account.')
+    expect(createMessage({ code: 'MW006', message: 'an interest rate needs an interest category' })).toMatch(/needs an interest category/)
+    expect(createMessage({ code: '23503', message: 'fk' })).toMatch(/expense category of this wallet/)
+  })
+  it('the interest category is sent on update only when given, and a wrong one says so', async () => {
+    const { client, log } = fakeClient({ tables: { installment_plans: { data: [{ id: 'plan-1' }] } } })
+    await createInstallmentService(client).update('plan-1', { note: null, pay_from_account_id: null, interest_category_id: 'int2' })
+    expect(log.find((l) => l.op === 'update')!.args[0]).toEqual({ note: null, pay_from_account_id: null, interest_category_id: 'int2' })
+    const bad = fakeClient({ tables: { installment_plans: { error: { code: 'MW001' } } } })
+    await expect(createInstallmentService(bad.client).update('plan-1', { note: null, pay_from_account_id: null, interest_category_id: 'inc' })).rejects.toThrow(/expense category of this wallet/)
+  })
+  it('a category used as a plan\'s interest category names the plan when it cannot be deleted', async () => {
+    const { client } = fakeClient({ tables: { installment_plans: { data: [{ note: 'Car' }] } } })
+    expect(await createInstallmentService(client).categoryInUseMessage('int')).toBe('This category is the interest category of the loan schedule "Car". Change its interest category first.')
+    expect(await createInstallmentService(fakeClient({ tables: { installment_plans: { data: [] } } }).client).categoryInUseMessage('int')).toBeNull()
+  })
+})

@@ -8,6 +8,7 @@ import { isCreditType } from '../accounts/account'
 import type { Category } from '../categories/category'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { pendingEffect, type LocalTransaction } from '../offline/outbox/projection'
+import type { InterestPrefill } from '../cards/cards'
 import type { InstallmentPrefill } from '../installments/installments'
 import type { ConfirmPrefill } from '../recurring/recurring'
 import type { FundPrefill, FundsBaseline, ReservedFund } from '../reserved/reserved'
@@ -29,11 +30,25 @@ export interface WishlistItem {
   target_date: string | null
   wait_until: string | null
   note: string | null
+  /** One web address (http or https), spec 9.4 Link. Absent in a snapshot saved before links existed. */
+  link?: string | null
   decision: Decision
   created_at: string
 }
 
-export const ITEM_COLUMNS = 'id, wallet_id, created_by, name, target_minor, funding_account_id, category_id, target_date, wait_until, note, decision, created_at'
+export const ITEM_COLUMNS = 'id, wallet_id, created_by, name, target_minor, funding_account_id, category_id, target_date, wait_until, note, link, decision, created_at'
+
+/** A price someone saw for an item (spec 9.4 Price history). Never changes the target, Funded or the status. */
+export interface PriceCheck {
+  id: string
+  item_id: string
+  created_by: string | null // null once the person deleted their account
+  price_minor: Minor
+  seen_on: string
+  note: string | null
+  created_at: string
+}
+export const PRICE_COLUMNS = 'id, item_id, created_by, price_minor, seen_on, note, created_at'
 
 /** The signed-in user's own private declaration (spec 9.4 Money-time conversion). Never shown to anyone else. */
 export interface IncomeDeclaration {
@@ -63,6 +78,8 @@ export interface WishlistSnapshot {
   linked: TransactionRow[]
   wallets: WishlistWalletData[]
   declaration: IncomeDeclaration | null
+  /** Price entries of every visible item. Absent in a snapshot saved before price history existed: no prices are shown then. */
+  prices?: PriceCheck[]
 }
 
 export const wishlistKey = (userId: string) => `${userId}:wishlist`
@@ -243,6 +260,7 @@ export interface ItemInput {
   categoryId: string
   targetDate: string
   note: string
+  link: string
   wait: WaitChoice
   waitDate: string
 }
@@ -255,16 +273,17 @@ export interface NewItem {
   category_id: string | null
   target_date: string | null
   note: string | null
+  link: string | null
   /** Absent when an edit keeps the waiting period as it is. */
   decision?: Decision
   wait_until?: string | null
 }
 
-export const blankItem = (): ItemInput => ({ name: '', target: '', walletId: '', fundingAccountId: '', categoryId: '', targetDate: '', note: '', wait: 'none', waitDate: '' })
+export const blankItem = (): ItemInput => ({ name: '', target: '', walletId: '', fundingAccountId: '', categoryId: '', targetDate: '', note: '', link: '', wait: 'none', waitDate: '' })
 
 export const itemToInput = (i: WishlistItem): ItemInput => ({
   name: i.name, target: formatMinor(i.target_minor), walletId: i.wallet_id ?? '', fundingAccountId: i.funding_account_id ?? '', categoryId: i.category_id ?? '',
-  targetDate: i.target_date ?? '', note: i.note ?? '', wait: 'keep', waitDate: i.wait_until ?? '',
+  targetDate: i.target_date ?? '', note: i.note ?? '', link: i.link ?? '', wait: 'keep', waitDate: i.wait_until ?? '',
 })
 
 /** Mirrors the DB CHECKs. A funding account or category needs a wallet; the server validates everything again. `today` is the device's local date. */
@@ -283,9 +302,11 @@ export function parseItem(i: ItemInput, today: string): { ok: true; value: NewIt
   if (i.targetDate && !isCalendarDate(i.targetDate)) return { ok: false, error: 'Choose a valid target date, or leave it empty.' }
   const note = i.note.trim() || null
   if (note && note.length > 500) return { ok: false, error: 'The note must be 500 characters or fewer.' }
+  const link = parseLink(i.link)
+  if (!link.ok) return link
   const value: NewItem = {
     wallet_id: i.walletId || null, name, target_minor: target, funding_account_id: i.fundingAccountId || null, category_id: i.categoryId || null,
-    target_date: i.targetDate || null, note,
+    target_date: i.targetDate || null, note, link: link.value,
   }
   if (i.wait === 'none') {
     value.decision = 'planned'
@@ -327,7 +348,7 @@ export interface WishlistPrefill {
 }
 
 /** What a page that opens the transaction form from elsewhere may carry. */
-export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill | FundPrefill
+export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill | FundPrefill | InterestPrefill
 export const isWishlistPrefill = (p: QuickPrefill | null | undefined): p is WishlistPrefill => !!p && 'wishlistItemId' in p
 /** Confirming a recurring occurrence (spec 9.3): neither a wishlist nor an installment prefill. */
 export const isRecurringPrefill = (p: QuickPrefill | null | undefined): p is ConfirmPrefill => !!p && 'ruleId' in p
@@ -458,4 +479,106 @@ export function wishlistCard(snapshot: Pick<WishlistSnapshot, 'items' | 'linked'
   let totalLeft = 0
   for (const r of open) totalLeft = assertMinor(totalLeft + r.figures.left)
   return { count: open.length, totalLeft, shown: open.slice(0, CARD_MAX_ITEMS), more: Math.max(0, open.length - CARD_MAX_ITEMS) }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Link (spec 9.4)
+// ---------------------------------------------------------------------------------------------------------
+export const MAX_LINK_LENGTH = 2000
+const LINK_RE = /^https?:\/\/\S+$/i
+
+/** Mirrors the DB CHECK: http(s) only, no whitespace, at most 2,000 characters. Empty clears it. */
+export function parseLink(raw: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  const v = raw.trim()
+  if (!v) return { ok: true, value: null }
+  if (v.length > MAX_LINK_LENGTH) return { ok: false, error: 'The link must be 2,000 characters or fewer.' }
+  if (!LINK_RE.test(v)) return { ok: false, error: 'Enter a web address starting with https:// (or http://), without spaces.' }
+  return { ok: true, value: v }
+}
+
+/** What "Open link" shows, and whether it may be rendered as a link at all. null = not a safe http(s) address (never rendered). */
+export function linkTarget(link: string | null | undefined): { href: string; host: string } | null {
+  if (!link || !LINK_RE.test(link) || link.length > MAX_LINK_LENGTH) return null
+  try {
+    const u = new URL(link)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
+    return { href: u.href, host: u.host || link }
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Price history (spec 9.4)
+// ---------------------------------------------------------------------------------------------------------
+export const MAX_PRICE_NOTE = 80
+
+export interface PriceInput {
+  amount: string
+  seenOn: string
+  note: string
+}
+export interface NewPriceCheck {
+  item_id: string
+  price_minor: Minor
+  seen_on: string
+  note: string | null
+}
+
+export const blankPrice = (today: string): PriceInput => ({ amount: '', seenOn: today, note: '' })
+
+/** Amount > 0, a seen date today or earlier (device's local date), a note of at most 80 characters. */
+export function parsePrice(itemId: string, i: PriceInput, today: string): { ok: true; value: NewPriceCheck } | { ok: false; error: string } {
+  let price: Minor
+  try {
+    price = assertMinor(parseMinor(i.amount.trim()))
+  } catch {
+    return { ok: false, error: 'Enter a valid price, e.g. 25000 or 1499.50.' }
+  }
+  if (price <= 0) return { ok: false, error: 'The price must be greater than zero.' }
+  if (!isCalendarDate(i.seenOn)) return { ok: false, error: 'Choose the date you saw this price.' }
+  if (i.seenOn > today) return { ok: false, error: 'The date seen cannot be in the future.' }
+  const note = i.note.trim() || null
+  if (note && note.length > MAX_PRICE_NOTE) return { ok: false, error: `The note must be ${MAX_PRICE_NOTE} characters or fewer.` }
+  return { ok: true, value: { item_id: itemId, price_minor: price, seen_on: i.seenOn, note } }
+}
+
+export interface PriceSummary {
+  /** Newest seen date first; a tie goes to the last logged. */
+  entries: PriceCheck[]
+  latest: PriceCheck | null
+  /** Only with two or more entries. */
+  lowest: Minor | null
+}
+
+const byNewest = (a: PriceCheck, b: PriceCheck) =>
+  a.seen_on !== b.seen_on ? (a.seen_on < b.seen_on ? 1 : -1) : a.created_at !== b.created_at ? (a.created_at < b.created_at ? 1 : -1) : a.id < b.id ? 1 : -1
+
+export function priceSummary(all: readonly PriceCheck[] | undefined, itemId: string): PriceSummary {
+  const entries = (all ?? []).filter((p) => p.item_id === itemId).sort(byNewest)
+  const lowest = entries.length >= 2 ? entries.reduce((m, p) => Math.min(m, p.price_minor), entries[0]!.price_minor) : null
+  return { entries, latest: entries[0] ?? null, lowest }
+}
+
+/** UX mirror of the delete policy: the person who logged it, or whoever may delete the item (creator or wallet owner). */
+export const canDeletePrice = (p: Pick<PriceCheck, 'created_by'>, userId: string, canManage: boolean): boolean =>
+  canManage || (p.created_by !== null && p.created_by === userId)
+
+/** "Use as target": the edit form with that price as the target amount. */
+export const priceAsTarget = (item: WishlistItem, p: Pick<PriceCheck, 'price_minor'>): ItemInput => ({ ...itemToInput(item), target: formatMinor(p.price_minor) })
+
+// ---------------------------------------------------------------------------------------------------------
+// Dashboard card actions (spec 9.4): Keep / Drop / Ask me later on Still want it?, Add funds / Mark bought otherwise
+// ---------------------------------------------------------------------------------------------------------
+export interface CardActions {
+  decide: boolean
+  fund: boolean
+  buy: boolean
+}
+
+export function cardActions(item: Pick<WishlistItem, 'wallet_id' | 'funding_account_id'>, status: ItemStatus, walletArchived: boolean): CardActions {
+  if (status === 'still_want') return { decide: true, fund: false, buy: false }
+  if (status !== 'waiting' && status !== 'planned') return { decide: false, fund: false, buy: false }
+  const caps = capabilities(item, status, walletArchived)
+  return { decide: false, fund: caps.fund, buy: caps.buy && item.wallet_id !== null }
 }

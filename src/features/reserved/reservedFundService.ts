@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { SendFailure } from '../offline/sync/errors'
 import { TRANSACTION_COLUMNS, type TransactionRow } from '../transactions/transaction'
 import { accountInUseMessage, ALREADY_RESERVED, ENTRY_COLUMNS, FUND_COLUMNS, type FundEntry, type FundSkip, type FundsBaseline, type NewEntry, type NewFund, type ReservedFund } from './reserved'
 
@@ -16,6 +17,24 @@ export const DENIED = 'Only the person who created this fund, or the wallet owne
 export const CREDIT_MESSAGE = 'A reserved fund must be held on a cash, e-wallet or bank account.'
 export const ACCOUNT_LOCKED_MESSAGE = 'The account cannot change while expenses have been spent from this fund.'
 export const LINK_TAKEN_MESSAGE = 'That wishlist item or event already has a reserved fund.'
+export const ENTRY_FUND_GONE = 'This fund was deleted, so the entry was not recorded.'
+export const ENTRY_INVALID = 'Check the entry: the amount, date or note is not valid.'
+export const ENTRY_NOT_MEMBER = 'Only members of this wallet can reserve or release money.'
+
+/** What add_fund_entry answers (spec 14): APPLIED and ALREADY_APPLIED are success, the rest write nothing. */
+export type FundEntryOutcome = { status: 'APPLIED' | 'ALREADY_APPLIED' | 'FORBIDDEN' | 'FUND_GONE' | 'OCCURRENCE_TAKEN' }
+
+/** The sentence for a refused entry, or null on success. */
+export function entryRefusal(status: FundEntryOutcome['status']): string | null {
+  switch (status) {
+    case 'APPLIED':
+    case 'ALREADY_APPLIED': return null
+    case 'FUND_GONE': return ENTRY_FUND_GONE
+    case 'FORBIDDEN': return ENTRY_NOT_MEMBER
+    case 'OCCURRENCE_TAKEN': return ALREADY_RESERVED
+    default: return 'Could not save the entry. Please try again.'
+  }
+}
 const SKIP_REFUSED_CODE = 'MW010' // the database refuses a skip when a reserve entry is already linked to the occurrence
 
 /** Database refusals as a sentence the person can act on. Anything unknown keeps the fallback. */
@@ -87,10 +106,26 @@ export function createReservedFundService(client: SupabaseClient) {
       if (error) fail(writeMessage(error, 'Could not save the fund. Please try again.'), error)
       if (data.length === 0) fail('This fund no longer exists, or you are not a member of the wallet.', 'no rows updated')
     },
-    /** Entries are never edited. A mistake is corrected by an opposite entry. */
-    async addEntry(fundId: string, v: NewEntry): Promise<void> {
-      const { error } = await client.from('reserved_fund_entries').insert({ fund_id: fundId, ...v })
-      if (error) fail(v.occurrence_date && code(error) === '23505' ? ALREADY_RESERVED : writeMessage(error, v.kind === 'reserve' ? 'Could not reserve the money. Please try again.' : 'Could not release the money. Please try again.'), error)
+    /**
+     * The one write path for an entry (online and offline replay, spec 14): add_fund_entry with the entry's client UUID, so a replay
+     * never writes a second entry. Outcomes are data; real failures are thrown raw ({code, message, status}) for the sync engine.
+     */
+    async entryMutate(m: { id: string; walletId: string; fundId: string; entry: NewEntry }): Promise<FundEntryOutcome> {
+      const { data, error, status } = await client.rpc('add_fund_entry', {
+        p_id: m.id, p_wallet_id: m.walletId, p_fund_id: m.fundId, p_kind: m.entry.kind, p_amount_minor: m.entry.amount_minor, p_entry_date: m.entry.entry_date, p_note: m.entry.note, p_occurrence_date: m.entry.occurrence_date ?? null,
+      })
+      if (error) throw { code: error.code, message: error.message, status } satisfies SendFailure
+      return data as FundEntryOutcome
+    },
+    /**
+     * Entries are never edited. A mistake is corrected by an opposite entry. `id` is made once by the caller (an offline item keeps
+     * it). Throws ReservedFundError with the raw failure as `cause` (the caller queues on a network failure).
+     */
+    async addEntry(walletId: string, fundId: string, v: NewEntry, id: string = crypto.randomUUID()): Promise<void> {
+      const fallback = v.kind === 'reserve' ? 'Could not reserve the money. Please try again.' : 'Could not release the money. Please try again.'
+      const r = await this.entryMutate({ id, walletId, fundId, entry: v }).catch((e) => fail(/^(22|23)/.test(code(e) ?? '') ? ENTRY_INVALID : fallback, e))
+      const message = entryRefusal(r.status)
+      if (message) fail(message, r)
     },
     /** Marks one scheduled occurrence handled without reserving. Any member may. Already skipped counts as done. */
     async skip(fundId: string, date: string): Promise<void> {
