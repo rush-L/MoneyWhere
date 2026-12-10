@@ -17,7 +17,7 @@ function fakeClient(tables: Tables, opts: { failOn?: string } = {}) {
       return Promise.resolve({ data: slice ? rows.slice(slice[0], slice[1] + 1) : rows, error: null })
     }
     const b: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'order', 'gte', 'lt']) b[m] = () => b
+    for (const m of ['select', 'eq', 'order', 'gte', 'lt', 'not']) b[m] = () => b
     b.range = (a: number, z: number) => ((slice = [a, z]), b)
     b.returns = result
     b.maybeSingle = () => result().then((r) => ({ ...r, data: (r.data as unknown[] | null)?.[0] ?? null }))

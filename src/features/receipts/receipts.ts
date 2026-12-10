@@ -84,3 +84,27 @@ export function parseReceipt(raw: unknown): Receipt | null {
   if (!mime || !Number.isSafeInteger(size)) return null
   return { id: r.id, transactionId: typeof r.transaction_id === 'string' ? r.transaction_id : null, path: r.path, mimeType: mime, sizeBytes: size, createdAt: r.created_at }
 }
+
+/** A receipt as the data export and the receipts download need it (spec 17.1): no path, only who uploaded it. */
+export interface ExportReceipt {
+  id: string
+  transactionId: string
+  mimeType: ReceiptMime
+  sizeBytes: number
+  createdAt: string
+  uploadedBy: string | null
+  /** Storage path: used only to download the file, never written to the export. */
+  path: string
+}
+
+/** An attached receipt row for the export; rows without a transaction (waiting for clean-up) or with unexpected values are dropped. */
+export function parseExportReceipt(raw: unknown): ExportReceipt | null {
+  const base = parseReceipt(raw)
+  if (!base || base.transactionId === null) return null
+  const u = (raw as { uploaded_by?: unknown }).uploaded_by
+  return { id: base.id, transactionId: base.transactionId, mimeType: base.mimeType, sizeBytes: base.sizeBytes, createdAt: base.createdAt, uploadedBy: typeof u === 'string' ? u : null, path: base.path }
+}
+
+const EXT: Record<ReceiptMime, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }
+/** Where a receipt file sits in the receipts ZIP and what the JSON export's `file` says (spec 17.1). */
+export const receiptZipPath = (walletId: string, transactionId: string, receiptId: string, mime: ReceiptMime) => `receipts/${walletId}/${transactionId}/${receiptId}.${EXT[mime]}`

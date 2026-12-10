@@ -139,7 +139,7 @@ export function DeleteAccountSection({ userId }: { userId: string }) {
             {step.plan.willDelete.length > 0 ? (
               <>
                 <p><strong>These wallets, with all their accounts, categories, budgets, transactions and receipts, will be permanently deleted:</strong></p>
-                <p className="note">Receipt files are not part of the export. Open and save any you want to keep first.</p>
+                <p className="note">Export your data and download your receipts (Profile → Export your data) first if you want a copy.</p>
                 <ul>{step.plan.willDelete.map((w) => <li key={w.id}>{w.name}</li>)}</ul>
               </>
             ) : <p>You own no wallets that would be deleted.</p>}

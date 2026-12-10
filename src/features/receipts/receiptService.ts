@@ -1,12 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { classifyFailure } from '../offline/sync/errors'
-import { chunk, MSG, parseReceipt, SIGNED_LINK_SECONDS, type Receipt, type ReceiptMime } from './receipts'
+import { chunk, MSG, parseExportReceipt, parseReceipt, SIGNED_LINK_SECONDS, type ExportReceipt, type Receipt, type ReceiptMime } from './receipts'
 
 /** Message is always safe to show. */
 export class ReceiptError extends Error {}
 
 const BUCKET = 'receipts'
 const COLUMNS = 'id, transaction_id, path, mime_type, size_bytes, created_at'
+const EXPORT_COLUMNS = 'id, transaction_id, path, mime_type, size_bytes, created_at, uploaded_by'
 const NETWORK = 'Could not reach the server. Check your connection and try again.'
 
 type Err = { code?: string; message?: string; status?: number; statusCode?: string | number }
@@ -63,6 +64,20 @@ export function createReceiptService(client: SupabaseClient) {
 
   return {
     list,
+
+    /** Attached receipts of a wallet for the data export and the receipts download (spec 17.1). */
+    async listForExport(walletId: string): Promise<ExportReceipt[]> {
+      const { data, error } = await client.from('receipts').select(EXPORT_COLUMNS).eq('wallet_id', walletId).not('transaction_id', 'is', null).order('created_at', { ascending: true })
+      if (error) fail('Could not load the receipts.', error)
+      return ((data ?? []) as unknown[]).map(parseExportReceipt).filter((r): r is ExportReceipt => r !== null)
+    },
+
+    /** The file itself, read as the signed-in user (Storage policies decide). */
+    async download(path: string): Promise<Blob> {
+      const { data, error } = await bucket().download(path)
+      if (error || !data) fail('Could not download the receipt.', error ?? 'no file')
+      return data
+    },
 
     /** Creates the record (server checks rights, type, size and limits), then uploads to its path. A failed upload removes the record again. */
     async add(transactionId: string, file: Blob, mime: ReceiptMime): Promise<void> {

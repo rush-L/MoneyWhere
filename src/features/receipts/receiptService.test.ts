@@ -10,6 +10,7 @@ interface Script {
   remove?: Res
   rowDelete?: (ids: string[]) => Res
   sign?: Res
+  download?: Res
 }
 
 /** A stand-in for supabase-js: the receipts table, the add_receipt rpc and the Storage bucket. Records every call in order. */
@@ -23,6 +24,7 @@ function fake(s: Script) {
       eq: (...a: unknown[]) => { calls.push(['eq', ...a]); if (a[0] === 'id') ids = [a[1] as string]; return b },
       in: (...a: unknown[]) => { calls.push(['in', ...a]); ids = a[1] as string[]; return b },
       order: () => b,
+      not: (...a: unknown[]) => { calls.push(['not', ...a]); return b },
       delete: () => { op = 'delete'; calls.push(['row.delete']); return b },
       then: (res: (v: Res) => unknown, rej?: (e: unknown) => unknown) =>
         Promise.resolve(op === 'delete' ? (s.rowDelete?.(ids) ?? { data: ids.map((id) => ({ id })), error: null }) : (s.list ?? { data: [], error: null })).then(res, rej),
@@ -36,6 +38,7 @@ function fake(s: Script) {
       from: (bucket: string) => ({
         upload: (path: string, _b: Blob, o: unknown) => { calls.push(['upload', bucket, path, o]); return Promise.resolve(s.upload ?? { data: {}, error: null }) },
         remove: (paths: string[]) => { calls.push(['remove', bucket, paths]); return Promise.resolve(s.remove ?? { data: [], error: null }) },
+        download: (path: string) => { calls.push(['download', bucket, path]); return Promise.resolve(s.download ?? { data: new Blob(['x']), error: null }) },
         createSignedUrl: (path: string, secs: number) => { calls.push(['sign', bucket, path, secs]); return Promise.resolve(s.sign ?? { data: { signedUrl: 'https://x.supabase.co/s' }, error: null }) },
       }),
     },
@@ -128,5 +131,32 @@ describe('isReceiptsBlock', () => {
     expect(isReceiptsBlock({ code: '23503', message: 'violates foreign key constraint "budgets_category_id_fkey"' })).toBe(false)
     expect(isReceiptsBlock({ code: '42501', message: m })).toBe(false)
     expect(isReceiptsBlock(null)).toBe(false)
+  })
+})
+
+describe('listForExport and download (spec 17.1)', () => {
+  it('reads the attached receipts of a wallet with the uploader and drops detached or odd rows', async () => {
+    const { client, calls } = fake({ list: { data: [{ ...row('r1', 't1'), uploaded_by: 'u1' }, row('r2', 't2'), row('r3', null), { ...row('r4', 't4'), mime_type: 'text/html' }], error: null } })
+    const out = await createReceiptService(client).listForExport('w1')
+    expect(out.map((r) => [r.id, r.transactionId, r.uploadedBy])).toEqual([['r1', 't1', 'u1'], ['r2', 't2', null]])
+    expect(calls).toContainEqual(['select', 'id, transaction_id, path, mime_type, size_bytes, created_at, uploaded_by'])
+    expect(calls).toContainEqual(['eq', 'wallet_id', 'w1'])
+    expect(calls).toContainEqual(['not', 'transaction_id', 'is', null])
+  })
+  it('fails with a safe message when the list cannot be read', async () => {
+    const { client } = fake({ list: { data: null, error: { code: 'XX', message: 'secret detail' } } })
+    await expect(createReceiptService(client).listForExport('w1')).rejects.toThrow('Could not load the receipts.')
+  })
+  it('downloads a file from the receipts bucket', async () => {
+    const { client, calls } = fake({})
+    const blob = await createReceiptService(client).download('w/r.jpg')
+    expect(blob.size).toBe(1)
+    expect(calls).toContainEqual(['download', 'receipts', 'w/r.jpg'])
+  })
+  it('wraps a download error in a safe message', async () => {
+    const { client } = fake({ download: { data: null, error: { message: 'Object not found at https://x' } } })
+    const err = await createReceiptService(client).download('w/r.jpg').catch((e) => e)
+    expect(err).toBeInstanceOf(ReceiptError)
+    expect(err.message).toBe('Could not download the receipt.')
   })
 })

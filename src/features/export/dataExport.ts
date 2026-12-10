@@ -4,6 +4,7 @@
  * field that is not named here (an email, an avatar of someone else, a token) can never reach the file, whatever the
  * input carries.
  */
+import { receiptZipPath, type ExportReceipt } from '../receipts/receipts'
 import type { Account } from '../accounts/account'
 import type { Budget } from '../budgets/budget'
 import type { CardTermsRow, InterestSkip } from '../cards/cards'
@@ -56,6 +57,8 @@ export interface WalletExportInput {
   /** Card terms and Not charged marks (spec 7.2). Optional so callers without them still build a file. */
   cardTerms?: readonly CardTermsRow[]
   cardInterestSkips?: readonly InterestSkip[]
+  /** Receipts attached to this wallet's transactions (spec 17.1). Optional so callers without them still build a file. */
+  receipts?: readonly ExportReceipt[]
 }
 
 export interface ExportInput {
@@ -106,7 +109,7 @@ const wishlistFields = (i: WishlistItem, currency: string, prices: readonly Pric
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [], cardTerms = [], cardInterestSkips = [] }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [], cardTerms = [], cardInterestSkips = [], receipts = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -290,6 +293,11 @@ export function buildExport(input: ExportInput) {
         const by = person(a.created_by, names)
         return { id: a.id, transaction_id: a.transaction_id, plan_id: a.plan_id, plan_name: a.plan_name, auto_applied: a.auto_applied === true, currency: wallet.currency, created_by: by.id, created_by_label: by.label, created_at: a.created_at, lines: a.lines.map(exportLine) }
       }),
+      // Receipt details (spec 17.1), field by field: never the storage path or a link. `file` is the entry's name in the receipts ZIP. Additive: schema_version stays 1.
+      receipts: receipts.map((r) => {
+        const by = person(r.uploadedBy, names)
+        return { id: r.id, transaction_id: r.transactionId, mime_type: r.mimeType, size_bytes: r.sizeBytes, created_at: r.createdAt, uploaded_by: by.id, uploaded_by_label: by.label, file: receiptZipPath(wallet.id, r.transactionId, r.id, r.mimeType) }
+      }),
       transactions: transactions.map((t) => {
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
@@ -348,6 +356,7 @@ export function buildExport(input: ExportInput) {
       settlements: sum((w) => w.settlements.length),
       income_plans: sum((w) => w.income_plans.length),
       income_allocations: sum((w) => w.income_allocations.length),
+      receipts: sum((w) => w.receipts.length),
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.
