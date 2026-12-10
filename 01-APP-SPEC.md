@@ -225,6 +225,8 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
 | Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
 | Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
+| Log a price on any wallet wishlist item; delete **own** price entries (section 9.4) | Yes | Yes |
+| Delete **another member's** or an anonymized price entry | Yes | Only on an item the member created |
 | Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet; set, change or remove its reserve schedule, reserve or skip its occurrences (section 12.3) | Yes | Yes |
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
@@ -566,6 +568,7 @@ Category             optional; an active expense category of the item's wallet; 
 Target date          optional
 Wait until           optional; the end of the waiting period
 Note                 optional, up to 500 characters
+Link                 optional; one web address starting with https:// or http://, up to 2,000 characters, no spaces
 Decision             waiting, planned or cancelled
 created_by           system-set
 ```
@@ -620,6 +623,19 @@ The status is computed from the stored decision and the linked purchase:
 
 Deleting an item never deletes or changes a transaction. Linked transfers and the purchase keep their link and show *From a deleted wishlist item*. A queued linked transaction whose item was deleted in the meantime is still recorded, without the link. An account or category stays deletable under its own rules: deleting the category clears it from the item, and a funding account with linked transfers already cannot be deleted (section 8).
 
+**Link**
+
+- The link is an item field like the note: whoever may edit the item may set, change or clear it, and it is shared with the wallet's members (private with a private item). The server refuses anything that does not start with `https://` or `http://`, contains spaces or is longer than 2,000 characters.
+- The item shows **Open link** (the address's host name, for example *shop.example.com*), which opens the page in a new tab without passing on the app's address. The app never fetches the page, shows a preview or reads a price from it.
+
+**Price history**
+
+- Anyone who can see an item can **log a price** they saw: amount (greater than zero, integer minor units, the item's currency), the date it was seen (today or earlier, default today) and an optional note up to 80 characters (for example the shop). Logging a price never changes the target amount.
+- An entry cannot be edited. It can be deleted by the person who logged it (while they can see the item), or by whoever may delete the item (its creator while still a member, or the wallet owner; the creator for a private item).
+- The item view lists the entries, newest seen date first, each with amount, date, note and who logged it (*Former member* once that person left or deleted their account). The item shows **Latest price ₱X** (the newest seen date; a tie goes to the last logged) and, with two or more entries, **Lowest ₱Y**. *Use as target* opens Edit with that price as the target amount.
+- Entries belong to the item: they move with it to another wallet or to private, and are deleted with the item (or its wallet). Price entries change no transaction, Funded, Left or status.
+- Logging and deleting need a connection, in an archived wallet too (like item edits). Entries show offline from the wishlist snapshot.
+
 **Money-time conversion**
 
 - On Profile, a person may declare their **net monthly income** (integer minor units, greater than zero) and **work hours per week** (1 to 80, default 40). Both are optional and can be cleared.
@@ -636,7 +652,8 @@ For an item with a wallet that is not yet funded, the item shows *"Your wallet's
 - **Wishlist tab:** sections for *Still want it?*, *Waiting*, *Planned* (sorted by target date, then name) and a collapsed *Bought & cancelled*. Each item shows name, status, target, funded and left with a progress bar, work time, target date, wallet (or *Private*) and creator.
 - The item view lists its linked transfers and purchase.
 - In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
-- **Dashboard card** (section 13): a *Wishlist* card for the selected wallet's open items (Still want it?, Waiting and Planned). Private items and other wallets' items are not on it. It shows the number of open items and the total Left to fund, then at most 3 items: *Still want it?* first, then the others by target date (none last), then name. Each shows name, status (or *Funded*), a progress bar, *Funded ₱X of ₱Y* and the target date. *+N more* names how many are not shown, and **View wishlist** opens the Wishlist tab. The card has no other actions and is hidden when the wallet has no open item.
+- **Dashboard card** (section 13): a *Wishlist* card for the selected wallet's open items (Still want it?, Waiting and Planned). Private items and other wallets' items are not on it. It shows the number of open items and the total Left to fund, then at most 3 items: *Still want it?* first, then the others by target date (none last), then name. Each shows name, status (or *Funded*), a progress bar, *Funded ₱X of ₱Y* and the target date. *+N more* names how many are not shown, and **View wishlist** opens the Wishlist tab. The card is hidden when the wallet has no open item.
+- **Card actions**, with the same rules, permissions and messages as on the Wishlist tab: a *Still want it?* item offers **Keep**, **Drop** and **Ask me later** (online only, disabled offline); a Waiting or Planned item offers **Add funds** (when it has a funding account) and **Mark bought**, in an active wallet only (they work offline). Add funds and Mark bought open the same prefilled form as on the tab; after saving, the app returns to the Dashboard. Withdraw, Edit, Delete, *Make private*, the link and price history stay on the Wishlist tab. After Keep, Drop or Ask me later the card reloads; a dropped item leaves it.
 - The card uses the same status, Funded and Left as the Wishlist tab (pending outbox items included) and the same per-user wishlist snapshot, so it works offline. If the wishlist cannot be loaded and no snapshot exists, the card is left out silently; the rest of the Dashboard does not depend on it.
 - *Still want it?*, a near target date and *fully funded* also appear in the notification centre (section 16).
 
@@ -1310,7 +1327,7 @@ Change note: the dashboard's single "Spent" figure already summed every expense 
 
 - **Reserved** and **Available to spend** (Total Balance − Reserved), shown only when the wallet has at least one reserved fund, and *₱X reserved* on each asset account that holds a fund (section 12.3).
 
-- **Wishlist** card with the selected wallet's open wishlist items and a link to the Wishlist tab (section 9.4), shown only when the wallet has an open item. Wishlist actions stay on the Wishlist tab.
+- **Wishlist** card with the selected wallet's open wishlist items and a link to the Wishlist tab (section 9.4), shown only when the wallet has an open item. It offers Keep, Drop, Ask me later, Add funds and Mark bought for the items it shows; every other wishlist action stays on the Wishlist tab.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -1524,8 +1541,9 @@ Transactions must not be silently lost.
 **Wishlist (section 9.4):**
 
 - *Add funds*, *Withdraw* and *Mark bought* work offline. They queue normal transaction CREATEs with a new client UUID and the `wishlist_item_id` link. Funded, Left, the Bought status and the Total Balance hint include pending outbox items at once.
-- Creating, editing and deleting items, Keep, Drop and *Ask me later*, and the Profile income declaration need a connection. They are never queued.
-- The Dashboard's *Wishlist* card reads the same snapshot, so it shows offline and counts pending outbox items like the tab.
+- Creating, editing and deleting items (including the link), Keep, Drop and *Ask me later*, logging and deleting prices, and the Profile income declaration need a connection. They are never queued.
+- The Dashboard's *Wishlist* card reads the same snapshot, so it shows offline and counts pending outbox items like the tab. Its Add funds and Mark bought work offline; Keep, Drop and Ask me later are disabled offline.
+- The snapshot also keeps each item's link and price entries, so they show offline. A snapshot saved before price history existed shows no prices until the tab loads again.
 - The Wishlist tab works from a per-user snapshot of the items the user can see, saved when it last loaded, plus server and outbox transactions. It is removed on sign-out like every other snapshot. The income declaration is kept in that user's snapshot so work time shows offline.
 - A replay that hits the one-purchase key becomes **BLOCKED** with *"This item was already bought."* It is never retried, dropped or turned into a different transaction. Outbox items in every status count as the purchase on this device, so the item is not bought twice here. Dismissing the blocked item lets the device show the server's state again.
 - A replay for an item that was deleted in the meantime is recorded without the link. A replay for a wallet that was archived meanwhile is BLOCKED, as for any transaction.
@@ -1697,7 +1715,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
@@ -1715,6 +1733,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. In a rule's split template the user becomes an anonymous (null) participant, which confirming drops like a former member. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
+| Wishlist price entries (section 9.4) | Deleted with a deleted private item. On items in a wallet they are **retained** with `created_by` anonymized; the owner or the item's creator can delete them. |
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Split shares and settlements (section 9.6) | **Retained** with the user anonymized (null) as participant, settlement party and `created_by`, so the other members' balances do not change. They show as *Deleted account*. Only the owner can delete an anonymized settlement. |
 | Income plans and allocations (section 12.4) | **Retained** with `created_by` anonymized. Only the owner can manage an anonymized plan or allocation. Those of a wallet deleted with the account go with it. |
@@ -1919,6 +1938,9 @@ Test:
 - Wallet and funding account cannot change once linked transactions exist; funding account must be an asset account of the item's wallet
 - Work time: hourly rate rounding, less than 1 hour, hours, weeks, no declaration; uses the viewer's own declaration
 - Total Balance hint at, below and above the amount left, including pending outbox items
+- Card actions: Keep, Drop and Ask me later on a Still want it? item (disabled offline, by a member who did not create the item, the card reloads and a dropped item leaves it); Add funds and Mark bought on Waiting and Planned items open the same prefilled form as the tab (with the item's fund link on Mark bought), work offline, are hidden in an archived wallet and without a funding account (Add funds), and return to the Dashboard after saving
+- Link: https and http accepted; other schemes (javascript:, data:, ftp:), spaces and over 2,000 characters refused by the server and the form; cleared with an empty field; opens in a new tab with no referrer; shown as the host name; private item's link visible to its creator only
+- Price history: any member logs a price (also on another member's item and in an archived wallet); amount > 0 and a seen date not in the future; target unchanged; latest by seen date then logged time, lowest with two or more; delete own entry, item creator or owner deletes any, another member cannot; a former member cannot read or write, their entries stay; another wallet's member and anon see nothing; entries follow a moved or private item (then visible to the creator only) and go with a deleted item or wallet; account deletion keeps wallet entries anonymized and deletes a private item's; offline from the snapshot, writes disabled
 - RLS: a private item is visible and writable only by its creator (another user, a co-member and anon denied); a wallet item is visible and editable by every current member and denied to non-members, former members, other wallets and anon; delete, unassign and move by creator or owner only (owner also for anonymized); the income declaration is readable and writable by its owner only and never through co-member functions
 - Account deletion deletes private items and anonymizes wallet items; export includes visible items, link fields and the user's own declaration only
 
@@ -2089,7 +2111,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Receipts and file storage | Includes upload validation and private storage |
 | Web push and email reminders, notification settings, cross-device read state | The in-app notification centre is built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
-| Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
+| Wishlist follow-ups: reminders outside the app (Web Push, email), item photos (need private file storage, with receipts), price alerts or prices read from the link, several links per item, Withdraw and Edit on the Dashboard card | Wishlist with waiting, funding transfers and purchase, *Ask me later*, a link and price history per item, and the Dashboard card with Keep, Drop, Ask me later, Add funds and Mark bought is built (section 9.4) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, event choice queued offline, event comparisons across wallets, in Reports or by payer, comparison CSV | Events with a budget, summary, cover, adjustments (also from the transaction form), repeat with *Create next*, comparison, *Compare events* and notifications are in section 12.2 |
 | Offline writes for other non-transaction data (wallets, accounts, categories, membership, events, funds, plans, rules) | Offline writes cover transactions and monthly budgets (section 14) |
 | Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions | Advisory income plans with starters, allocations per income, a monthly planned-vs-actual view (section 12.4) and the Income plans report over a period (section 13.1) are built |
