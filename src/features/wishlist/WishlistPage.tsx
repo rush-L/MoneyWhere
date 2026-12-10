@@ -12,6 +12,7 @@ import { State } from '../../ui/State'
 import { CategoryPicker } from '../categories/CategoryPicker'
 import { buildFunds, type FundView } from '../reserved/reserved'
 import { projectAccounts } from '../offline/localFinance'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { describeSync, staleNote } from '../offline/syncLabels'
 import { formatDay, todayLocal } from '../transactions/transaction'
@@ -40,7 +41,7 @@ interface Row {
 
 export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: string; onPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; onOpenProfile: () => void }) {
   const service = useMemo(() => (supabase ? createWishlistService(supabase) : null), [])
-  const { online, items: outbox, discardItem } = useOffline()
+  const { online, items: outbox, fundEntryItems = NO_ENTRY_ITEMS, discardItem } = useOffline()
   const { data, stale, checking, error, reload } = useWishlistData(userId)
   const today = todayLocal()
   const [notice, setNotice] = useState<string | null>(null)
@@ -66,13 +67,13 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     const funds = new Map<string, FundView[]>()
     for (const wd of data.wallets) {
       totals.set(wd.wallet.id, walletTotals(projectAccounts({ accounts: wd.accounts, confirmed: wd.confirmed }, outbox, wd.wallet.id)).totalBalance)
-      if (wd.funds) funds.set(wd.wallet.id, buildFunds(wd.funds, outbox, wd.wallet.id).funds)
+      if (wd.funds) funds.set(wd.wallet.id, buildFunds(wd.funds, outbox, wd.wallet.id, fundEntryItems).funds)
     }
     return data.items.map((item) => {
       const wd = item.wallet_id ? data.wallets.find((w) => w.wallet.id === item.wallet_id) : undefined
       return { item, status: itemStatus(item, bought.has(item.id), today), figures: itemFigures(item, view.counted), wd, totalBalance: wd ? (totals.get(wd.wallet.id) ?? null) : null, fund: wd ? funds.get(wd.wallet.id)?.find((f) => f.fund.wishlist_item_id === item.id) : undefined }
     })
-  }, [data, view, outbox, today])
+  }, [data, view, outbox, fundEntryItems, today])
   const sections = useMemo(() => sectionItems(rows), [rows])
   const declaration = data?.declaration ?? null
   const hasDeclaration = !!declaration?.net_monthly_income_minor

@@ -1,4 +1,5 @@
 import type { BudgetOutboxItem } from '../outbox/budgetOutbox'
+import type { FundEntryOutboxItem } from '../outbox/fundEntryOutbox'
 import type { EventChoiceOutboxItem } from '../outbox/eventChoiceOutbox'
 import type { Outbox, OutboxItem } from '../outbox/outbox'
 import { classifyFailure, describeFailure, IntegrityError } from './errors'
@@ -20,6 +21,8 @@ export interface SyncDeps {
    * 'conflict': the budget was changed by someone else first. Without it a budget item is BLOCKED, never sent.
    */
   sendBudget?: (item: BudgetOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /** The same for reserve / release entries (kind 'fund_entry'). Without it an entry item is BLOCKED, never sent. */
+  sendFundEntry?: (item: FundEntryOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
   /** The same for queued event choices (kind 'event_choice'). Without it such an item is BLOCKED, never sent. */
   sendEventChoice?: (item: EventChoiceOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
 }
@@ -49,12 +52,15 @@ export async function syncOutbox(d: SyncDeps): Promise<SyncResult> {
     if (!live) continue
     try {
       const isBudget = 'kind' in live && live.kind === 'budget'
+      const isEntry = 'kind' in live && live.kind === 'fund_entry'
       const isChoice = 'kind' in live && live.kind === 'event_choice'
       if (isBudget && !d.sendBudget) throw new IntegrityError('No budget sender; budget change not sent.')
+      if (isEntry && !d.sendFundEntry) throw new IntegrityError('No entry sender; entry not sent.')
       if (isChoice && !d.sendEventChoice) throw new IntegrityError('No event choice sender; event choice not sent.')
-      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : isChoice ? d.sendEventChoice!(live as EventChoiceOutboxItem) : d.send(live as OutboxItem))
+      if ('kind' in live && !isBudget && !isEntry && !isChoice) throw new IntegrityError('Unknown change type; not sent.')
+      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : isEntry ? d.sendFundEntry!(live as FundEntryOutboxItem) : isChoice ? d.sendEventChoice!(live as EventChoiceOutboxItem) : d.send(live as OutboxItem))
       if (result === 'conflict' || (typeof result === 'object' && result !== null)) {
-        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isChoice ? 'The event choice was not applied: someone changed it first.' : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
+        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isEntry ? 'The fund was changed first; the server version was kept.' : isChoice ? 'The event choice was not applied: someone changed it first.' : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
         conflicted++ // like BLOCKED: independent of later items, never retried
         continue
       }

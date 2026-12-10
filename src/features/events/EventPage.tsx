@@ -10,6 +10,7 @@ import { formatDate } from '../../ui/formatDate'
 import { supabase } from '../../lib/supabase'
 import { colorOf } from '../categories/category'
 import { Swatch } from '../categories/Swatch'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { buildFunds } from '../reserved/reserved'
@@ -32,7 +33,7 @@ const FORMER_LABEL = 'A former member'
 
 /** One event: spent vs budget and, once it has started, the summary (spec 12.2). Owners also edit, end it early and delete it here. */
 export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1, onCompareSeries }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2; onCompareSeries?: (eventId: string) => void }) {
-  const { items, online, eventChoiceItems } = useOffline()
+  const { items, online, fundEntryItems = NO_ENTRY_ITEMS, eventChoiceItems } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
   const { data: fundsData } = useFundsBaseline(wallet.id, userId) // "Reserved for this event" (spec 12.3); nothing shown while unknown
@@ -83,7 +84,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
   const previous = previousFigures(event, data.events, rows, data.categories, links)
   const repeat = repeatLabel(event.repeat)
   const total = totalLine(s.progress)
-  const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id).funds.find((f) => f.fund.event_id === event.id) : undefined
+  const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id, fundEntryItems).funds.find((f) => f.fund.event_id === event.id) : undefined
   const nameOf = new Map(data.categories.map((c) => [c.id, c.name]))
   const colorOfId = (id: string) => { const c = data.categories.find((x) => x.id === id); return c ? colorOf(c, data.categories) : null }
   const labels = data.labels ? new Map(data.labels) : null

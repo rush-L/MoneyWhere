@@ -5,6 +5,7 @@ import { currentMonth, monthLabel } from '../budgets/budget'
 import { ActiveEventCard } from '../events/ActiveEventCard'
 import { EventPage } from '../events/EventPage'
 import { readThrough, walletsKey, type ReadResult } from '../offline/db/cache'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import { loadDashboard, projectDashboard } from '../offline/localFinance'
 import { staleNote } from '../offline/syncLabels'
@@ -109,7 +110,7 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
 function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist, onWishlistPrefill }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void; onWishlistPrefill: (p: QuickPrefill) => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
-  const { items, budgetItems, syncedTick, cache, online } = useOffline()
+  const { items, budgetItems, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
   useWatchWallet(wallet.id)
   const seq = useRef(0) // newest load wins: an older fetch resolving late must not overwrite fresher data
   const itemsRef = useRef(items)
@@ -134,7 +135,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
     void load(syncedTick === tick0.current)
   }, [load, syncedTick]) // syncedTick: a queued transaction just synced, so the server is the baseline now
   // Server baseline + pending outbox items; recomputed live, no refetch when the queue changes.
-  const data = useMemo(() => (snap ? projectDashboard(snap, items, wallet.id, undefined, budgetItems) : null), [snap, items, budgetItems, wallet.id])
+  const data = useMemo(() => (snap ? projectDashboard(snap, items, wallet.id, undefined, budgetItems, fundEntryItems) : null), [snap, items, budgetItems, fundEntryItems, wallet.id])
   useEffect(() => {
     if (!autoBalances || !snap) return
     onAutoBalances()
