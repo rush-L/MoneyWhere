@@ -1,5 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { formatPeso } from '../../domain/finance'
+import { formatPeso, formatRate } from '../../domain/finance'
+import { CategoryPicker } from '../categories/CategoryPicker'
+import type { Category } from '../categories/category'
 import { supabase } from '../../lib/supabase'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { planSnapshot, type RecurringSnapshot } from '../recurring/recurring'
@@ -13,10 +15,13 @@ import { Field } from '../../ui/Field'
 import { Money } from '../../ui/Money'
 import { createInstallmentService } from './installmentService'
 import {
-  canManagePlan, defaultFirstPayment, handledPayments, isAssetAccountType as isAsset, NEEDS_CONNECTION, PAYMENT_STATUS_LABEL, parseLoanForm, paymentStatus, planAmounts, planDates, planProgress, planTitle, previewText, progressText, type InstallmentPlan,
+  canManagePlan, defaultFirstPayment, handledPayments, isAssetAccountType as isAsset, loanPreviewText, NEEDS_CONNECTION, PAYMENT_STATUS_LABEL, parseLoanForm, paymentStatus, planAmortization, planAmounts, planDates, planProgress, planRate, planTitle, progressText, type InstallmentPlan,
 } from './installments'
 
-const blankLoan = () => ({ accountId: '', principal: '', count: '12', firstDate: '', payFromId: '', note: '' })
+const blankLoan = () => ({ accountId: '', principal: '', count: '12', firstDate: '', payFromId: '', note: '', rate: '', interestCategoryId: '' })
+
+/** The interest category a new schedule starts with: an active expense category named like "interest", else none. */
+const defaultInterestCategory = (cats: readonly Category[]) => cats.find((c) => c.kind !== 'income' && !c.archivedAt && /interest/i.test(c.name))?.id ?? ''
 
 /**
  * The Recurring page's "Installments" section (spec 9.5): the wallet's plans with progress, a plan view (purchase, fee, payments),
@@ -26,7 +31,7 @@ const blankLoan = () => ({ accountId: '', principal: '', count: '12', firstDate:
 export function InstallmentsSection({ wallet, userId, data, items, online, canEditNow, archived, isOwner, labels, reload }: {
   wallet: { id: string }
   userId: string
-  data: RecurringSnapshot & { accounts: Account[] }
+  data: RecurringSnapshot & { accounts: Account[]; categories?: Category[] }
   items: readonly OutboxItem[]
   online: boolean
   /** Online and showing server data (never change anything from an unconfirmed snapshot). */
@@ -44,7 +49,7 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
 
   const [viewId, setViewId] = useState<string | null>(null)
   const [editing, setEditing] = useState<InstallmentPlan | null>(null)
-  const [editForm, setEditForm] = useState({ note: '', payFromId: '' })
+  const [editForm, setEditForm] = useState({ note: '', payFromId: '', interestCategoryId: '' })
   const [loanOpen, setLoanOpen] = useState(false)
   const [loan, setLoan] = useState(blankLoan)
   const [loanId, setLoanId] = useState(() => crypto.randomUUID()) // one id per opening: a retry after a lost response finds the plan
@@ -55,6 +60,8 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
   const [pageError, setPageError] = useState<string | null>(null)
 
   const accounts = data.accounts
+  const categories = data.categories ?? []
+  const categoryName = (id: string | null | undefined) => categories.find((c) => c.id === id)?.name ?? 'Unknown category'
   const loans = accounts.filter((a) => a.type === 'loan')
   const sources = accounts.filter((a) => isAsset(a.type))
   const accountName = (id: string | null) => accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
@@ -75,14 +82,15 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
 
   function openLoan() {
     const first = loans.length === 1 ? loans[0] : undefined
-    setLoan({ ...blankLoan(), accountId: first?.id ?? '', firstDate: defaultFirstPayment(today, first?.dueDay) })
+    setLoan({ ...blankLoan(), accountId: first?.id ?? '', firstDate: defaultFirstPayment(today, first?.dueDay), interestCategoryId: defaultInterestCategory(categories) })
     setLoanId(crypto.randomUUID())
     setFormError(null)
     setLoanOpen(true)
   }
   const loanFirst = loan.firstDate || defaultFirstPayment(today, loans.find((a) => a.id === loan.accountId)?.dueDay)
   const loanParsed = parseLoanForm({ ...loan, firstDate: loanFirst }, loanId)
-  const loanPreview = loanParsed.ok ? previewText(loanParsed.value.principal ?? 0, 0, loanParsed.value.count, formatPeso) : null
+  const loanPreview = loanParsed.ok ? loanPreviewText(loanParsed.value.principal ?? 0, loanParsed.value.rateBp ?? 0, loanParsed.value.count, formatPeso) : null
+  const loanHasRate = loan.rate.trim() !== '' && Number(loan.rate) !== 0
 
   async function saveLoan(ev: FormEvent) {
     ev.preventDefault()
@@ -103,7 +111,7 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
 
   function openEdit(p: InstallmentPlan) {
     setEditing(p)
-    setEditForm({ note: p.note ?? '', payFromId: p.pay_from_account_id && sources.some((a) => a.id === p.pay_from_account_id) ? p.pay_from_account_id : '' })
+    setEditForm({ note: p.note ?? '', payFromId: p.pay_from_account_id && sources.some((a) => a.id === p.pay_from_account_id) ? p.pay_from_account_id : '', interestCategoryId: p.interest_category_id ?? '' })
     setFormError(null)
   }
   async function saveEdit(ev: FormEvent) {
@@ -114,7 +122,9 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
     setBusy(true)
     setFormError(null)
     try {
-      await service!.update(editing.id, { note, pay_from_account_id: editForm.payFromId || null })
+      const rated = planRate(editing) > 0
+      if (rated && !editForm.interestCategoryId) return setFormError('Choose a category for the interest.')
+      await service!.update(editing.id, { note, pay_from_account_id: editForm.payFromId || null, ...(rated ? { interest_category_id: editForm.interestCategoryId } : {}) })
       setEditing(null)
       setNotice('Plan saved. The schedule is unchanged.')
       await reload()
@@ -152,7 +162,7 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
                 <div className="rec-top">
                   <div className="rec-body">
                     <strong className="rec-title">{title}</strong>
-                    <small className="tx-meta">{progressText(g, formatPeso)}</small>
+                    <small className="tx-meta">{progressText(g, formatPeso)}{planRate(p) > 0 ? ` · ${formatRate(planRate(p))} a year` : ''}</small>
                     <small className="tx-meta">
                       {g.next && g.state === 'active' ? <>Next: payment {g.next.number} on <time dateTime={g.next.date}>{formatDay(g.next.date)}</time></> : g.state === 'completed' ? 'All payments recorded' : 'No payment due'}
                       {' · '}Created by {participantLabel(p.created_by, userId, labels)}
@@ -191,12 +201,15 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
       )}
 
       <Dialog open={viewing !== null} onClose={() => setViewId(null)} sheet title={viewing ? planTitle(viewing, accounts) : 'Installment plan'}>
-        {viewing && <PlanView plan={viewing} isCard={accounts.find((a) => a.id === viewing.account_id)?.type === 'credit_card'} accountName={accountName} handled={handled} today={today} />}
+        {viewing && <PlanView plan={viewing} isCard={accounts.find((a) => a.id === viewing.account_id)?.type === 'credit_card'} accountName={accountName} categoryName={categoryName} handled={handled} today={today} />}
       </Dialog>
 
       <Dialog open={editing !== null} onClose={() => setEditing(null)} dismissible={!busy} sheet title="Edit installment plan">
         <form onSubmit={(e) => void saveEdit(e)} noValidate>
-          <p className="note">The account, amounts, number of payments and first payment date are fixed. To change the schedule, delete the plan and create it again.</p>
+          <p className="note">The account, amounts, {editing && planRate(editing) > 0 ? 'interest rate, ' : ''}number of payments and first payment date are fixed. To change the schedule, delete the plan and create it again.</p>
+          {editing && planRate(editing) > 0 && (
+            <CategoryPicker categories={categories} kind="expense" value={editForm.interestCategoryId} onChange={(interestCategoryId) => setEditForm({ ...editForm, interestCategoryId })} disabled={busy} label="Interest category" />
+          )}
           <Field label="Note (optional)"><input value={editForm.note} maxLength={500} onChange={(e) => setEditForm({ ...editForm, note: e.target.value })} disabled={busy} /></Field>
           <Field label="Pay from (optional)">
             <select value={editForm.payFromId} onChange={(e) => setEditForm({ ...editForm, payFromId: e.target.value })} disabled={busy}>
@@ -212,14 +225,18 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
 
       <Dialog open={loanOpen} onClose={() => setLoanOpen(false)} dismissible={!busy} sheet title="New loan schedule">
         <form onSubmit={(e) => void saveLoan(e)} noValidate>
-          <p className="note">A schedule only. The borrowing is already recorded, so nothing is added to your accounts now.</p>
+          <p className="note">A schedule only. The borrowing is already recorded, so nothing is added to your accounts now. With an interest rate, each payment's interest is recorded as an expense on the loan when you confirm that payment.</p>
           <Field label="Loan account">
             <select value={loan.accountId} onChange={(e) => setLoan({ ...loan, accountId: e.target.value })} disabled={busy}>
               <option value="">Choose…</option>
               {loans.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </Field>
-          <Field label="Amount to repay (₱)"><input inputMode="decimal" enterKeyHint="next" value={loan.principal} placeholder="0.00" onChange={(e) => setLoan({ ...loan, principal: e.target.value })} disabled={busy} /></Field>
+          <Field label={loanHasRate ? 'Amount still owed (₱)' : 'Amount to repay (₱)'}><input inputMode="decimal" enterKeyHint="next" value={loan.principal} placeholder="0.00" onChange={(e) => setLoan({ ...loan, principal: e.target.value })} disabled={busy} /></Field>
+          <Field label="Interest rate (% per year, optional)" hint="Leave empty for no interest. Interest is charged monthly at the yearly rate ÷ 12.">
+            <input inputMode="decimal" value={loan.rate} placeholder="e.g. 12.5" onChange={(e) => setLoan({ ...loan, rate: e.target.value })} disabled={busy} />
+          </Field>
+          {loanHasRate && <CategoryPicker categories={categories} kind="expense" value={loan.interestCategoryId} onChange={(interestCategoryId) => setLoan({ ...loan, interestCategoryId })} disabled={busy} label="Interest category" />}
           <div className="inst-row">
             <Field label="Number of payments (2 to 60)"><input inputMode="numeric" value={loan.count} onChange={(e) => setLoan({ ...loan, count: e.target.value })} disabled={busy} /></Field>
             <Field label="First payment date"><input type="date" value={loanFirst} onChange={(e) => setLoan({ ...loan, firstDate: e.target.value })} disabled={busy} /></Field>
@@ -242,14 +259,21 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
 }
 
 /** The plan view: the purchase, the fee and every payment with its state (spec 9.5). */
-function PlanView({ plan, isCard, accountName, handled, today }: { plan: InstallmentPlan; isCard: boolean; accountName: (id: string | null) => string; handled: ReadonlySet<string>; today: string }) {
+function PlanView({ plan, isCard, accountName, categoryName, handled, today }: { plan: InstallmentPlan; isCard: boolean; accountName: (id: string | null) => string; categoryName: (id: string | null | undefined) => string; handled: ReadonlySet<string>; today: string }) {
   const amounts = planAmounts(plan)
+  const amort = planAmortization(plan)
   const dates = planDates(plan)
   const g = planProgress(plan, handled)
   return (
     <div className="inst-view">
       <p className="note">{accountName(plan.account_id)} · {progressText(g, formatPeso)}{plan.pay_from_account_id ? ` · Pay from ${accountName(plan.pay_from_account_id)}` : ''}</p>
       {plan.note?.trim() && <p>{plan.note}</p>}
+      {amort && (
+        <p className="note">
+          {formatRate(planRate(plan))} a year on <Money minor={plan.principal_minor} /> · interest recorded as {categoryName(plan.interest_category_id)} when each payment is confirmed · total interest{' '}
+          <Money minor={amort.reduce((s, r) => s + r.interest, 0)} />
+        </p>
+      )}
       <ul className="due-list">
         {isCard && (
           <li className="due-item">
@@ -285,6 +309,13 @@ function PlanView({ plan, isCard, accountName, handled, today }: { plan: Install
                 </div>
                 <strong className="due-amount"><Money minor={amount} /></strong>
               </div>
+              {amort?.[i] && (
+                <dl className="amort-split">
+                  <div><dt>Interest</dt><dd><Money minor={amort[i].interest} /></dd></div>
+                  <div><dt>Principal</dt><dd><Money minor={amort[i].principal} /></dd></div>
+                  <div><dt>Left after</dt><dd><Money minor={amort[i].balance} /></dd></div>
+                </dl>
+              )}
             </li>
           )
         })}

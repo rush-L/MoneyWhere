@@ -492,6 +492,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // A transfer into a credit account reads as a Payment; it stays a transfer in every other respect (filters, figures, form).
   const creditIds = useMemo(() => new Set(accounts.filter((a) => isCreditType(a.type)).map((a) => a.id)), [accounts])
   const settleLinks = useMemo(() => linkMap(settlementLinks), [settlementLinks])
+  // The interest expense the server recorded with a loan payment (spec 9.5), by payment id: deleting the payment deletes it too.
+  const interestByPayment = useMemo(() => new Map((shown ?? []).filter((t) => t.interest_for_transaction_id).map((t) => [t.interest_for_transaction_id!, t])), [shown])
+  const interestOf = (paymentId: string) => interestByPayment.get(paymentId)
   const linkOf = (t: TransactionRow) => (t.type === 'transfer' ? settleLinks.get(t.id) : undefined)
   const typeLabel = (t: TransactionRow) => (linkOf(t) ? 'Settlement' : isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
   const typeSign = (t: TransactionRow) => (t.type === 'transfer' ? '↔' : t.type === 'income' ? '+' : '−')
@@ -597,6 +600,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     )}
                   </div>
                 )}
+                {confirmDelete === t.id && interestOf(t.id) && <small className="note" role="status">Its interest expense of {formatPeso(interestOf(t.id)!.amount_minor)} is deleted with it.</small>}
                 {planUi.actions(t) && <div className="actions">{planUi.actions(t)}</div>}
                 {!archived && online && canConvertToPlan(t, plans, accounts) && (
                   <div className="actions">
@@ -632,7 +636,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {link && isWishlistPrefill(link) && <p role="status" className="note">{prefillNote(link)}{link.reservedFundId && link.mode === 'buy' && <> {link.capMinor !== undefined ? `Spent from the fund "${link.fundName}".` : `If you pay from the fund's account, it is spent from the fund "${link.fundName}".`}</>}</p>}
             {link && isFundPrefill(link) && <p role="status" className="note">{fundPrefillNote(link)}</p>}
             {fundLocked && <p role="status" className="note">This expense was spent from a reserved fund, so its account and type can&apos;t change.</p>}
-            {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link)}</p>}
+            {link && isInstallmentPrefill(link) && <p role="status" className="note">{installmentPrefillNote(link, formatPeso)}</p>}
             {link && isRecurringPrefill(link) && <p role="status" className="note">Confirming a recurring occurrence. Change the amount, date, account, category, who paid or the note if this one differs.</p>}
             {link && isRecurringPrefill(link) && link.incomePlanId && <p className="note info">{rulePlanHint(planUi.planName(link.incomePlanId))}</p>}
             {splitVisible && templateStart?.notes.map((n) => <p key={n} role="status" className="note">{n}</p>)}

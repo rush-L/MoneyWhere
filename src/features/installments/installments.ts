@@ -3,7 +3,7 @@
  * Payments are computed here from the plan row and are never stored. A plan only DESCRIBES monthly payments into a Credit
  * Card or Loan account; a person confirms each one, which records a normal transfer carrying the plan link.
  */
-import { addDays, assertMinor, classifyOccurrences, formatMinor, isCalendarDate, occurrenceAt, occurrenceKey, dayInMonthOf, parseMinor, type Minor, type RecurringRuleRef, type SplitData } from '../../domain/finance'
+import { addDays, amortizationSchedule, assertMinor, classifyOccurrences, formatMinor, isCalendarDate, occurrenceAt, occurrenceKey, dayInMonthOf, parseMinor, parseRateBp, tryAmortizationSchedule, type AmortizationRow, type Minor, type RecurringRuleRef, type SplitData } from '../../domain/finance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import type { NewTransaction } from '../transactions/transaction'
 
@@ -29,9 +29,13 @@ export interface InstallmentPlan {
   ended_at: string | null
   /** null once the creator deleted their account (Former member; only the wallet owner manages the plan). */
   created_by: string | null
+  /** Loan only: yearly rate in basis points, 0 = no interest (spec 9.5). Absent in a snapshot saved before loan interest: 0. */
+  annual_rate_bp?: number
+  /** Required exactly when the rate is above 0: the expense category of the interest recorded at each confirmation. */
+  interest_category_id?: string | null
 }
 
-export const PLAN_COLUMNS = 'id, wallet_id, account_id, pay_from_account_id, principal_minor, fee_minor, payment_count, first_payment_date, note, purchase_transaction_id, fee_transaction_id, ended_at, created_by'
+export const PLAN_COLUMNS = 'id, wallet_id, account_id, pay_from_account_id, principal_minor, fee_minor, payment_count, first_payment_date, note, purchase_transaction_id, fee_transaction_id, ended_at, created_by, annual_rate_bp, interest_category_id'
 
 /** The (plan, payment number) pair a server transaction is linked to. */
 export interface PaymentLink {
@@ -45,6 +49,7 @@ export interface InstallmentSnapshot {
   planLinks: PaymentLink[]
 }
 
+export const LOAN_INTEREST_LABEL = 'Loan interest'
 export const NEEDS_CONNECTION = 'Creating and changing installment plans needs an internet connection. Confirming a payment still works offline.'
 export const ALREADY_PAID = 'This payment was already recorded.'
 
@@ -76,8 +81,16 @@ export function paymentDates(firstDate: string, count: number): string[] {
   return Array.from({ length: count }, (_, k) => occurrenceAt(s, k))
 }
 
-/** The same figures for a plan, memoisable by the caller. */
-export const planAmounts = (p: Pick<InstallmentPlan, 'principal_minor' | 'fee_minor' | 'payment_count'>) => paymentAmounts(planTotal(p), p.payment_count)
+/** The plan's rate (0 = none; a snapshot saved before loan interest has no field). */
+export const planRate = (p: Pick<InstallmentPlan, 'annual_rate_bp'>) => p.annual_rate_bp ?? 0
+
+/** A loan with a rate: its amortization rows (payment, interest, principal part, balance after). null for a plan without interest. */
+export const planAmortization = (p: Pick<InstallmentPlan, 'principal_minor' | 'payment_count' | 'annual_rate_bp'>): AmortizationRow[] | null =>
+  planRate(p) > 0 ? amortizationSchedule(p.principal_minor, planRate(p), p.payment_count).rows : null
+
+/** The same figures for a plan, memoisable by the caller. A plan with a rate pays its amortized amounts (spec 9.5). */
+export const planAmounts = (p: Pick<InstallmentPlan, 'principal_minor' | 'fee_minor' | 'payment_count' | 'annual_rate_bp'>): Minor[] =>
+  planAmortization(p)?.map((r) => r.payment) ?? paymentAmounts(planTotal(p), p.payment_count)
 export const planDates = (p: Pick<InstallmentPlan, 'first_payment_date' | 'payment_count'>) => paymentDates(p.first_payment_date, p.payment_count)
 
 /** The first payment date a new plan starts with: the card's next due date after the purchase when it has a due day, else one month after. */
@@ -228,13 +241,15 @@ export const progressText = (g: PlanProgress, format: (m: Minor) => string) => `
  *   payment            "Payment 3/12 · Laptop"
  *   purchase or fee    "Installment · Laptop"
  *   link, plan deleted "From a deleted installment plan"
+ *   interest expense   "Loan interest" (recorded by the server with a payment of a plan with a rate)
  * `plans` undefined (snapshot saved before installments, or labels not loaded) falls back to a plain label.
  */
 export function installmentMarker(
-  t: { id: string; installment_plan_id?: string | null; installment_number?: number | null },
+  t: { id: string; installment_plan_id?: string | null; installment_number?: number | null; interest_for_transaction_id?: string | null },
   plans: readonly InstallmentPlan[] | undefined,
   accounts: readonly AccountRef[],
 ): string | null {
+  if (t.interest_for_transaction_id) return LOAN_INTEREST_LABEL
   if (t.installment_plan_id) {
     const p = plans?.find((x) => x.id === t.installment_plan_id)
     return p ? `Payment ${t.installment_number}/${p.payment_count} · ${planShortName(p, accounts)}` : `Payment ${t.installment_number ?? ''}`.trim()
@@ -286,6 +301,9 @@ export interface NewPlan {
   /** Splits of the new purchase and of the fee (spec 9.5), null = not split. Only a new card purchase (path a) carries them; the fee split needs a fee. */
   purchaseSplit: SplitData | null
   feeSplit: SplitData | null
+  /** Loan schedules only (spec 9.5): yearly rate in basis points (0 = none) and the interest category (set exactly when the rate is above 0). */
+  rateBp?: number
+  interestCategoryId?: string | null
 }
 
 export const emptyPlanForm = (): PlanFormInput => ({ fee: '', feeCategoryId: '', count: '3', firstDate: '', payFromId: '', note: '' })
@@ -320,9 +338,9 @@ export function parsePlanForm(
   }
 }
 
-/** A loan schedule: principal to repay, count, first payment date. No purchase, no fee. */
+/** A loan schedule: principal (to repay, or still owed when there is a rate), count, first payment date, optional rate. No purchase, no fee. */
 export function parseLoanForm(
-  i: { accountId: string; principal: string; count: string; firstDate: string; payFromId: string; note: string },
+  i: { accountId: string; principal: string; count: string; firstDate: string; payFromId: string; note: string; rate?: string; interestCategoryId?: string },
   planId: string,
 ): { ok: true; value: NewPlan } | { ok: false; error: string } {
   if (!i.accountId) return { ok: false, error: 'Choose the loan account.' }
@@ -333,8 +351,25 @@ export function parseLoanForm(
     return { ok: false, error: 'Enter a valid amount, e.g. 50000 or 250.50.' }
   }
   if (principal <= 0) return { ok: false, error: 'The amount must be greater than zero.' }
+  const rateBp = parseRateBp(i.rate ?? '')
+  if (rateBp === null) return { ok: false, error: 'Enter an interest rate from 0.01 to 100 (% per year, up to two decimals), or leave it empty.' }
   const r = parsePlanForm({ fee: '', feeCategoryId: '', count: i.count, firstDate: i.firstDate, payFromId: i.payFromId, note: i.note }, { planId, feeId: '', accountId: i.accountId, principal, purchaseDate: '0001-01-01', existingPurchaseId: null, newPurchase: null })
-  return r
+  if (!r.ok || rateBp === 0) return r.ok ? { ok: true, value: { ...r.value, rateBp: 0, interestCategoryId: null } } : r
+  if (!i.interestCategoryId) return { ok: false, error: 'Choose a category for the interest.' }
+  const s = tryAmortizationSchedule(principal, rateBp, r.value.count)
+  if (!s.ok) return s
+  return { ok: true, value: { ...r.value, rateBp, interestCategoryId: i.interestCategoryId } }
+}
+
+/** Preview of a loan with a rate: "11 payments of ₱8,884.88, then ₱8,884.85 (total ₱106,618.53, interest ₱6,618.53)". null when invalid. */
+export function loanPreviewText(principal: Minor, rateBp: number, count: number, format: (m: Minor) => string): string | null {
+  if (rateBp === 0) return previewText(principal, 0, count, format)
+  const s = tryAmortizationSchedule(principal, rateBp, count)
+  if (!s.ok) return null
+  const first = s.value.rows[0]!.payment
+  const last = s.value.rows[count - 1]!.payment
+  const head = first === last ? `${count} payments of ${format(first)}` : `${count - 1} payments of ${format(first)}, then ${format(last)}`
+  return `${head} (total ${format(s.value.total)}, interest ${format(s.value.totalInterest)})`
 }
 
 /** Preview line for the form: the payment amounts before saving. */
@@ -366,6 +401,9 @@ export interface InstallmentPrefill {
   categoryId: ''
   amount: string
   note: ''
+  /** A plan with a rate: the scheduled interest and principal part of this payment (spec 9.5). Absent without a rate. */
+  interest?: Minor
+  principalPart?: Minor
 }
 
 export const isInstallmentPrefill = (p: unknown): p is InstallmentPrefill => !!p && typeof p === 'object' && 'planId' in p
@@ -374,7 +412,11 @@ export function installmentPrefill(p: InstallmentPlan, number: number, accounts:
   const amount = planAmounts(p)[number - 1]
   const date = planDates(p)[number - 1]
   if (amount === undefined || date === undefined) throw new RangeError(`Payment ${number} is outside the plan`)
-  return { planId: p.id, number, count: p.payment_count, planName: planTitle(p, accounts), date, type: 'transfer', accountId: p.pay_from_account_id ?? '', destinationAccountId: p.account_id, categoryId: '', amount: formatMinor(amount), note: '' }
+  const row = planAmortization(p)?.[number - 1]
+  return {
+    planId: p.id, number, count: p.payment_count, planName: planTitle(p, accounts), date, type: 'transfer', accountId: p.pay_from_account_id ?? '', destinationAccountId: p.account_id, categoryId: '', amount: formatMinor(amount), note: '',
+    ...(row && row.interest > 0 ? { interest: row.interest, principalPart: row.principal } : {}),
+  }
 }
 
 /** The transaction a confirmation records: the parsed form plus the link (set at creation only). */
@@ -384,7 +426,10 @@ export const withInstallmentLink = (t: NewTransaction, p: Pick<InstallmentPrefil
 export const installmentLinkError = (p: Pick<InstallmentPrefill, 'destinationAccountId' | 'planName'>, t: Pick<NewTransaction, 'type' | 'destination_account_id'>): string | null =>
   t.type !== 'transfer' || t.destination_account_id !== p.destinationAccountId ? `A payment of ${p.planName} is a transfer into that account.` : null
 
-export const installmentPrefillNote = (p: Pick<InstallmentPrefill, 'planName' | 'number' | 'count'>) => `Confirming payment ${p.number} of ${p.count} for ${p.planName}. Change the source, amount, date or note if this one differs.`
+export const installmentPrefillNote = (p: Pick<InstallmentPrefill, 'planName' | 'number' | 'count' | 'interest' | 'principalPart'>, format: (m: Minor) => string = (m) => `₱${formatMinor(m)}`) =>
+  `Confirming payment ${p.number} of ${p.count} for ${p.planName}.` +
+  (p.interest ? ` ${format(p.interest)} interest + ${format(p.principalPart ?? 0)} principal. The interest is recorded as an expense on the loan when this payment is saved (offline: when it syncs).` : '') +
+  ' Change the source, amount, date or note if this one differs.'
 
 // ---------------------------------------------------------------------------------------------------------
 // Permissions (UX only; the server enforces them)

@@ -508,6 +508,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 .inst-fields, .inst-view { display: grid; gap: var(--s-3); min-width: 0; }
 .inst-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
 .inst-fields .note, .inst-view .note { overflow-wrap: anywhere; }
+/* Amortization figures of one payment (spec 9.5): three equal columns that shrink with the sheet, label above the amount. */
+.amort-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); margin: 0; }
+.amort-split div { min-width: 0; }
+.amort-split dt { font-size: .75rem; color: var(--c-muted); }
+.amort-split dd { margin: 0; font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (min-width: 420px) {
   .inst-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }

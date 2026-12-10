@@ -185,6 +185,8 @@ export function buildExport(input: ExportInput) {
           purchase_transaction_id: p.purchase_transaction_id,
           fee_transaction_id: p.fee_transaction_id,
           ended: p.ended_at !== null,
+          annual_rate_bp: p.annual_rate_bp ?? 0, // loan schedules (spec 9.5): 0 = no interest
+          interest_category_id: p.interest_category_id ?? null,
           created_by: by.id,
           created_by_label: by.label,
         }
@@ -304,6 +306,7 @@ export function buildExport(input: ExportInput) {
           installment_plan_id: t.installment_plan_id ?? null, // null with a number = from a deleted installment plan
           installment_number: t.installment_number ?? null,
           reserved_fund_id: t.reserved_fund_id ?? null, // null with no fund = not linked; an id with no fund in this file = from a deleted fund
+          interest_for_transaction_id: t.interest_for_transaction_id ?? null, // the loan payment this interest expense was recorded with (spec 9.5)
         }
       }),
     }

@@ -152,7 +152,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number', 'reserved_fund_id',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number', 'reserved_fund_id', 'interest_for_transaction_id',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)
@@ -168,7 +168,7 @@ describe('installment plans (spec 9.5)', () => {
   it('plans: exact allowlisted keys, integer amounts and the currency', () => {
     expect(Object.keys(p('ip1'))).toEqual([
       'id', 'account_id', 'pay_from_account_id', 'principal_minor', 'fee_minor', 'currency', 'payment_count', 'first_payment_date', 'note',
-      'purchase_transaction_id', 'fee_transaction_id', 'ended', 'created_by', 'created_by_label',
+      'purchase_transaction_id', 'fee_transaction_id', 'ended', 'annual_rate_bp', 'interest_category_id', 'created_by', 'created_by_label',
     ])
     expect(p('ip1')).toMatchObject({ principal_minor: 1000000, fee_minor: 30000, currency: 'PHP', payment_count: 3, first_payment_date: '2026-11-15', ended: false, created_by: ME, created_by_label: 'Me Myself' })
     expect(Number.isInteger(p('ip1').principal_minor)).toBe(true)
