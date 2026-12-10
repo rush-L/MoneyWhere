@@ -169,7 +169,7 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
                     <strong className="rec-title">{title}</strong>
                     <small className="tx-meta">{progressText(g, formatPeso)}{planRate(p) > 0 ? ` · ${formatRate(planRate(p))} a year${planMethod(p) === 'add_on' ? ' · add-on' : ''}` : ''}</small>
                     <small className="tx-meta">
-                      {g.next && g.state === 'active' ? <>Next: payment {g.next.number} on <time dateTime={g.next.date}>{formatDay(g.next.date)}</time></> : g.state === 'completed' ? (g.paidOff ? 'Paid off early' : 'All payments recorded') : 'No payment due'}
+                      {g.next && g.state === 'active' ? <>Next: payment {g.next.number} on <time dateTime={g.next.date}>{formatDay(g.next.date)}</time></> : g.state === 'completed' ? (g.paidOff ? 'No payments left' : 'All payments recorded') : 'No payment due'}
                       {' · '}Created by {participantLabel(p.created_by, userId, labels)}
                     </small>
                     <span className="rec-badges">
@@ -177,7 +177,7 @@ export function InstallmentsSection({ wallet, userId, data, items, online, canEd
                       {p.purchase_transaction_id === null && accounts.find((a) => a.id === p.account_id)?.type === 'credit_card' && <Badge tone="caution">Purchase deleted</Badge>}
                     </span>
                   </div>
-                  <strong className="rec-amount"><Money minor={g.next?.amount ?? amounts[0] ?? 0} /> <small className="tx-meta">each</small></strong>
+                  {!g.paidOff && <strong className="rec-amount"><Money minor={g.next?.amount ?? amounts[0] ?? 0} /> <small className="tx-meta">each</small></strong>}
                 </div>
                 <div className="actions">
                   <Button variant="secondary" onClick={() => setViewId(p.id)} aria-label={`View ${title}`}>View</Button>

@@ -40,7 +40,8 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
   )
   const totalInterest = amort?.reduce((s, r) => s + r.interest, 0) ?? 0
   const items: ReactNode[] = []
-  if (win.start === 0) extrasAfter(0).forEach((x) => items.push(extraRow(x)))
+  // Extras placed before the first listed payment (after payment `start`) lead the list, so a just-recorded extra is always visible.
+  extrasAfter(win.start).forEach((x) => items.push(extraRow(x)))
   for (let i = win.start; i < win.end; i++) {
     const amount = amounts[i]!
     const row = amort?.[i]
