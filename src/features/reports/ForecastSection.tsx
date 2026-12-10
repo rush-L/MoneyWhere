@@ -74,7 +74,7 @@ export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf
                 <Table label="Scheduled by month" head={['Month', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments']}>
                   {f.scheduled.map((m, i) => (
                     <tr key={m.month}>
-                      <th scope="row">{monthLabel(m.month)}{i === 0 ? ' (still to come)' : ''}</th>
+                      <th scope="row">{monthLabel(m.month)}{i === 0 && <><br /><span className="muted">still to come</span></>}</th>
                       <td><Money minor={m.income} /></td>
                       <td><Money minor={m.spent} /></td>
                       <td><Money minor={m.interest} /></td>
