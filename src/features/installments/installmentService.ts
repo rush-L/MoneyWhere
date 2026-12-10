@@ -108,7 +108,7 @@ export function createInstallmentService(client: SupabaseClient) {
           'Could not load extra payments. Please try again.',
         ),
       ])
-      return plans.map((p) => ({ ...p, extras: extras.filter((x) => x.plan_id === p.id).map(({ plan_id: _plan, ...row }) => row) }))
+      return plans.map((p) => ({ ...p, extras: extras.filter((x) => x.plan_id === p.id).map((x) => ({ id: x.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: x.created_by })) }))
     },
     /** The (plan, payment) pairs that already have a server transaction. Pairs only, never the history itself. */
     listLinks(walletId: string): Promise<PaymentLink[]> {

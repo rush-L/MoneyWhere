@@ -660,3 +660,19 @@ export function extraPreviewText(p: InstallmentPlan, k: number, amount: Minor, f
   const saved = before.ok ? before.value.totalInterest - after.value.totalInterest : 0
   return `${head}${planRate(p) > 0 && saved > 0 ? ` (interest ${format(saved)} less than before)` : ''}.`
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Long plans in the plan view
+// ---------------------------------------------------------------------------------------------------------
+export const LONG_PLAN = 24
+export const WINDOW_SIZE = 12
+
+/**
+ * Which payments the plan view lists (0-based, end exclusive). A plan with more than 24 payments shows 12 from the next payment not
+ * yet handled (the last 12 when all are handled) unless `showAll`; shorter plans always show everything.
+ */
+export function planViewWindow(count: number, nextNumber: number | null, showAll: boolean): { start: number; end: number; windowed: boolean } {
+  if (showAll || count <= LONG_PLAN) return { start: 0, end: count, windowed: false }
+  const start = nextNumber === null ? count - WINDOW_SIZE : Math.min(Math.max(nextNumber - 1, 0), count - 1)
+  return { start, end: Math.min(count, start + WINDOW_SIZE), windowed: true }
+}
