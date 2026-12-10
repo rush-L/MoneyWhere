@@ -8,6 +8,7 @@ import { createProfileService } from '../profile/profileService'
 import { createIncomePlanService } from '../incomePlans/incomePlanService'
 import { createInstallmentService } from '../installments/installmentService'
 import { createRecurringService } from '../recurring/recurringService'
+import { createReceiptService } from '../receipts/receiptService'
 import { createReservedFundService } from '../reserved/reservedFundService'
 import { createSplitService } from '../split/splitService'
 import { createWishlistService } from '../wishlist/wishlistService'
@@ -46,13 +47,14 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
   const splits = createSplitService(client)
   const incomePlans = createIncomePlanService(client)
   const cards = createCardService(client)
+  const receipts = createReceiptService(client)
   try {
     onProgress({ done: 0, total: 1, label: 'Loading your profile and wallets…' })
     const [profile, mine, allItems, prices] = await Promise.all([profiles.get(userId), wallets.list(userId), wishlist.list(), wishlist.listPrices()]) // RLS: own private items + items of the user's wallets
     const out: WalletExportInput[] = []
     for (const [i, wallet] of mine.entries()) {
       onProgress({ done: i + 1, total: mine.length + 1, label: `Loading wallet ${i + 1} of ${mine.length}: ${wallet.name}…` })
-      const [m, a, c, b, ev, eva, evu, t, rules, skips, plans, rf, rfe, rfs, sp, se, ip, ia, ct, cs] = await Promise.all([
+      const [m, a, c, b, ev, eva, evu, t, rules, skips, plans, rf, rfe, rfs, sp, se, ip, ia, ct, cs, rc] = await Promise.all([
         members.listMembers(wallet.id),
         accounts.list(wallet.id),
         categories.list(wallet.id),
@@ -73,8 +75,9 @@ export async function loadExport(client: SupabaseClient, userId: string, onProgr
         incomePlans.allocations(wallet.id),
         cards.listTerms(wallet.id),
         cards.listSkips(wallet.id),
+        receipts.listForExport(wallet.id),
       ])
-      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, eventAdjustments: eva, eventAdjusters: evu, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe, reservedFundSkips: rfs, splits: sp, settlements: se, incomePlans: ip, incomeAllocations: ia, cardTerms: ct, cardInterestSkips: cs })
+      out.push({ wallet, members: m, accounts: a, categories: c, budgets: b, events: ev, eventAdjustments: eva, eventAdjusters: evu, transactions: t, recurringRules: rules, recurringSkips: skips, wishlistItems: allItems.filter((i) => i.wallet_id === wallet.id), installmentPlans: plans, reservedFunds: rf, reservedFundEntries: rfe, reservedFundSkips: rfs, splits: sp, settlements: se, incomePlans: ip, incomeAllocations: ia, cardTerms: ct, cardInterestSkips: cs, receipts: rc })
     }
     onProgress({ done: mine.length + 1, total: mine.length + 1, label: 'Building the file…' })
     return buildExport({ userId, exportedAt: new Date(), profile, wallets: out, privateWishlistItems: allItems.filter((i) => i.wallet_id === null), wishlistPrices: prices, incomeDeclaration: { netMonthlyIncomeMinor: profile.netMonthlyIncomeMinor, workHoursPerWeek: profile.workHoursPerWeek } })

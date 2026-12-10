@@ -2,6 +2,25 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Receipts: attach while adding, receipts in the data export (2026-12-10)
+
+Implements spec sections 9.7.1, 9.7, 14, 17.1, 21 and 25 (spec commit 4246295). **State: committed on branch `batch/39`, not pushed. No migration, no new RPC, no policy change, no new dependency.** Keeping a receipt on the device until a queued transaction syncs stays deferred (spec 25).
+
+- **Attach while adding (9.7.1):** the add form (every new transaction, confirmations and prefills included, and a card purchase in installments) has *Receipts (optional)*. Files are checked and prepared when picked (type, photo resized to JPEG, 2 MB), up to 5, listed with Remove, held in memory only.
+  - The transaction is saved first. Only when it was saved online are the files uploaded to its id (the purchase id for installments), one by one through the existing `add_receipt` + Storage path. A failed receipt keeps the transaction and the others; the notice counts them and gives the reason.
+  - A queued save uploads and stores nothing; the notice says the receipts were not kept. Offline the section shows a note and no picker.
+  - New `pendingReceipts.ts` (notice + sequential upload, pure) and `PickReceipts.tsx`.
+- **Export (17.1):** each wallet's JSON gains `receipts` with only `id`, `transaction_id`, `mime_type`, `size_bytes`, `created_at`, `uploaded_by` / `uploaded_by_label` and `file` (never the storage path or a link); detached receipts are left out; counts include `receipts`; `schema_version` stays 1 (additive).
+  - *Download receipts* builds one ZIP on the device (new `zip.ts`, STORE method, CRC-32, zip32 limits checked) with each file at `receipts/{wallet}/{transaction}/{receipt}.{ext}`, read through Storage as the user. An unreadable file is left out and counted. The section shows the count and total size first.
+  - Wallet-delete and account-delete notes now point to export and Download receipts.
+- **Tests (suite 3355 on this branch):** `zip.test.ts`, `receiptDownload.test.ts`, `pendingReceipts.test.ts`, `PickReceipts.test.tsx` (new); `dataExport`, `exportService` and `receiptService` tests extended. Typecheck, lint and build clean.
+- **DEV check (2026-12-10):** no migration. Browser-checked against DEV (local app on port 5511) with one throwaway @example.com user (tag mwb39) and a made-up 40×30 image:
+  - picking the image plus a text file listed the photo (resized to JPEG) and showed the type refusal; saving an expense gave *Saved · 1 receipt added.* and the row showed *Receipts · 1*; offline the form showed the note and no picker;
+  - Profile showed *1 receipt · 769 B*; *Download receipts* gave *Downloaded 1 receipt.* and a ZIP that Python's `zipfile` reads with a valid CRC; the JSON's receipt had only the allowlisted keys and its `file` matched the ZIP entry;
+  - at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no page overflow, nothing past the dialog or section, buttons 44 px;
+  - found and fixed: a pick refusal stayed visible after a save.
+  - The receipt file and record were removed, then the user and wallet through `delete_my_account` (sign-in refused). A DEV query found 0 mwb39 users, 0 test wallets and 0 receipt files without a record. Downloaded test files were deleted.
+
 ## Reports: smarter Forecast (2026-12-10)
 
 Implements spec section 13.1 report 18 with sections 21 and 25 (spec commit ae8f1b8). **State: committed on branch `batch/38`, not pushed. No migration, no new RPC, no policy change, no new dependency.** Budgets and reserved funds in the forecast, and scheduled items overdue from before the current month, stay deferred (spec 25).

@@ -96,7 +96,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2, income_plans: 0, income_allocations: 0 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2, income_plans: 0, income_allocations: 0, receipts: 0 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -109,7 +109,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'card_terms', 'card_interest_skips', 'wishlist_items', 'installment_plans', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'card_terms', 'card_interest_skips', 'wishlist_items', 'installment_plans', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'receipts', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -442,4 +442,22 @@ describe('income plans (spec 12.4)', () => {
     expect(out.wallets[0]!.income_plans).toEqual([])
     expect(out.wallets[0]!.income_allocations).toEqual([])
   })
+})
+
+describe('receipts (spec 17.1)', () => {
+  const rec = (o: object = {}) => ({ id: 'r1', transactionId: 't1', mimeType: 'image/jpeg' as const, sizeBytes: 1234, createdAt: '2026-10-02T00:00:00Z', uploadedBy: BELLA, path: 'w1/secret/r1.jpg', ...o })
+  const withReceipts = (rs: object[]) => buildExport({ ...input, wallets: [{ ...input.wallets[0]!, receipts: rs as never }] })
+  it('exports details only, with the ZIP file name, and no path or link', () => {
+    const d = withReceipts([{ ...rec(), signedUrl: 'https://x/s?token=abc', extra: 'nope' }, rec({ id: 'r2', mimeType: 'application/pdf', uploadedBy: ME })])
+    expect(d.wallets[0]!.receipts[0]).toEqual({ id: 'r1', transaction_id: 't1', mime_type: 'image/jpeg', size_bytes: 1234, created_at: '2026-10-02T00:00:00Z', uploaded_by: BELLA, uploaded_by_label: 'Bella', file: 'receipts/w1/t1/r1.jpg' })
+    expect(d.wallets[0]!.receipts[1]!.file).toBe('receipts/w1/t1/r2.pdf')
+    const json = JSON.stringify(d)
+    expect(json).not.toMatch(/secret|token=abc|nope|signedUrl|"path"/)
+    expect(d.counts.receipts).toBe(2)
+  })
+  it('a former member or unknown uploader is null with the Former member label', () => {
+    const d = withReceipts([rec({ uploadedBy: GONE }), rec({ id: 'r3', uploadedBy: null })])
+    for (const r of d.wallets[0]!.receipts) expect(r).toMatchObject({ uploaded_by: null, uploaded_by_label: 'Former member' })
+  })
+  it('is empty without receipts', () => expect(w.receipts).toEqual([]))
 })

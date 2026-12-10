@@ -518,7 +518,7 @@ occurrence_date           (set together with recurring_rule_id)
 Split                     (optional; expense and income only, section 9.6)
 ```
 
-Receipts (photos or PDFs) can be attached to a saved transaction (section 9.7).
+Receipts (photos or PDFs) can be attached while adding a transaction or to a saved one (section 9.7).
 
 Users must be able to:
 
@@ -1012,7 +1012,18 @@ A transaction (expense, income or transfer) can carry up to **5 receipts**: phot
 - **Edit dialog:** a *Receipts* section lists the transaction's receipts (thumbnail for a photo, *PDF* for a document, with size and date), with **Open**, **Remove** (asks to confirm) and **Add receipt** (camera or file picker). Receipt changes are saved at once, separately from *Save Changes*, and the section says so.
 - **Transaction list:** a transaction with receipts shows a **Receipts · N** button that opens the same list for every member, with Add and Remove only for those allowed.
 - **Online only.** Receipts need a connection: offline the section and the button are hidden and the Edit dialog says *"Receipts need a connection."* A transaction that has not synced yet cannot get a receipt (*"Sync this transaction first, then add a receipt."*). Uploads are never queued in the outbox.
-- Attaching a receipt while **adding** a transaction is not in this slice (section 25): save it, then add the receipt from Edit.
+- **While adding** a transaction (section 9.7.1, below).
+
+### 9.7.1 Receipts while adding a transaction
+
+The add form (a new expense, income or transfer, including a recurring confirmation, *Mark bought*, *Spend from fund*, an interest charge, an installment payment and a card purchase paid in installments) has an optional **Receipts** section with **Add receipt** (camera or file picker). The financial write always comes first: a receipt never blocks, delays or undoes saving the transaction.
+
+- **Picking:** up to **5** files. Each file is checked and prepared on the device when it is picked (type, photo resized to JPEG, 2 MB), so a refused file shows its message before Save. Picked files are listed (*Photo* or *PDF*, size) with **Remove**, which needs no confirmation because nothing is stored yet. They stay with a half-typed transaction when the form is closed, like its other values, and are cleared after a save or when an unsaved confirmation is dismissed.
+- **Offline:** while the device is offline the section shows *"Receipts need a connection. Add them from Edit once this transaction has synced."* and no picker; files already picked stay listed but are only uploaded under the rule below.
+- **On Save:** the transaction is saved first (the usual online or queued path, section 14). Only when the **server has the transaction** (saved online) are the files uploaded to it, one by one, under the same rules, limits and checks as Add receipt in Edit (the creator may always add to their own transaction; the server enforces the 5 / 100 limits). For a card purchase paid in installments the receipts go to the purchase, after the plan is created.
+- **A receipt that fails** (server refusal, wallet limit, lost connection) leaves the transaction saved and the other receipts added. The notice says how many were added and why the others were not, e.g. *"Saved. 1 of 2 receipts was not added: This wallet has reached its 100 receipts. Add it from Edit."*
+- **Queued instead of saved:** when the transaction is queued in the outbox (the connection dropped while saving), the picked files are **not kept**: the notice says *"Saved to device · Pending sync. The receipts were not kept: add them from Edit once this transaction has synced."* Receipts are never queued or stored in IndexedDB (keeping them on the device until the transaction syncs is Deferred, section 25).
+- Editing a saved transaction is unchanged: its receipts are managed in the Edit dialog's *Receipts* section above.
 
 **What happens to the files when something is deleted** (no file is left behind, nothing is deleted without being shown)
 
@@ -1025,7 +1036,7 @@ A transaction (expense, income or transfer) can carry up to **5 receipts**: phot
 | The user's account (section 17.2) | Wallets deleted with the account lose their receipts the same way, before the account is deleted. In wallets the user only leaves, their receipts stay with the transactions and `uploaded_by` becomes null. |
 | A member leaves or is removed | Their receipts stay with the wallet; they lose access with their membership. |
 
-Receipt files are **not part of the data export** (section 17.1); the export and wallet-delete dialogs say so, and receipts can be opened and saved one by one beforehand.
+Receipts are part of the **data export** (section 17.1): their details in the JSON file, and the files themselves through **Download receipts**, a ZIP built on the device. The wallet-delete and account-delete dialogs suggest exporting and downloading receipts first.
 
 ---
 
@@ -1713,7 +1724,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 
 The application must support offline transaction entry.
 
-Offline writes cover **transaction create, edit and delete**, **setting, changing and removing a monthly budget** (Monthly budgets below), and **reserving into and releasing from a reserved fund** (Reserve and release below). Receipts (section 9.7) need a connection and are never queued. Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
+Offline writes cover **transaction create, edit and delete**, **setting, changing and removing a monthly budget** (Monthly budgets below), and **reserving into and releasing from a reserved fund** (Reserve and release below). Receipts (section 9.7) need a connection and are never queued: a receipt picked while adding a transaction is uploaded only once the server has the transaction, and is not kept when the transaction is queued (section 9.7.1). Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
 
 When offline:
 
@@ -1978,7 +1989,9 @@ Do not expose private wallet data between unrelated users.
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
 - Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules (with an income rule's plan id) and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date and income plan allocation id) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id and that transfer's wallet id (section 9.6); income plans with their lines and allocations with their lines, income transaction id and whether they were applied automatically (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
-- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox. Receipt files and their records (section 9.7) are not exported.
+- **Receipts** (section 9.7): each wallet lists its attached receipts (a receipt detached by a transaction delete and waiting for clean-up is left out) with only these fields: `id`, `transaction_id`, `mime_type`, `size_bytes`, `created_at`, `uploaded_by` (the id while that person is a current member, otherwise null and *Former member*, like a creator) and `file`, the path of the file inside the receipts ZIP. The storage path and signed links are not exported. The summary counts include `receipts`.
+- **Download receipts:** a second button in the same section saves one **ZIP** of the receipt files the user can view, built on the device from the same reads as *Open* (nothing is uploaded, no elevated access, no new service). Each file is at `receipts/{wallet_id}/{transaction_id}/{receipt_id}.{jpg|png|webp|pdf}`, matching `file` in the JSON. Files are stored without further compression (photos and PDFs are already compressed). Before downloading, the section shows how many receipts and their total size; with none the button is disabled (*"No receipts to download."*). Online only, like the export. A file that cannot be read (for example missing in storage) is left out and the result says how many were left out; the ZIP holds the rest.
+- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
 - Export is offered before account deletion.
 
 ## 17.2 Account deletion
@@ -2324,6 +2337,8 @@ Test:
 - Validation: allowed and refused types; photo resized to at most 2000 px as JPEG; a file over 2 MB refused on the device and by the storage bucket; a 6th receipt on a transaction and a 101st in a wallet refused by the server
 - RLS and storage: owner adds to any transaction, member to own only; member cannot add to or remove from another's transaction; anonymized transaction owner-only; every member views all; non-member, another wallet's member, former member and anon denied on records and files; archived wallet refuses add and remove except the owner's removal; a record cannot be deleted while its file exists; a file cannot be uploaded without a record
 - Deleting a transaction detaches its receipts and the next clean-up deletes their files and records; a wallet with receipt records cannot be deleted, and is after its receipts are removed; account deletion removes receipts of deleted wallets and anonymizes `uploaded_by` elsewhere
+- While adding (9.7.1): a refused file is reported at pick time and never uploaded; at most 5 picked; offline shows the note and no picker; receipts are uploaded only after an online save, to the new transaction's id (an installment purchase's id); a failed receipt keeps the transaction and the other receipts and the notice counts them; a queued save uploads nothing, stores nothing and says the receipts were not kept
+- Export: each wallet's attached receipts with the allowlisted fields only (no path, no link), detached receipts left out, `uploaded_by` of a former member null with *Former member*, counts include receipts; the ZIP holds each readable file at its `file` path with correct ZIP structure (CRC, sizes, central directory), an unreadable file is left out and counted, no receipts disables the button
 
 ---
 
@@ -2398,7 +2413,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 |---|---|
 | Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: add-on (flat) interest, variable or changing rates, recalculating after extra payments, more than 60 payments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
-| Receipt follow-ups: attaching while adding a transaction (and offline), receipts in the data export, receipts on wishlist items or events, scanning amounts from a receipt | Receipts on saved transactions with private storage, validation, limits and clean-up on delete are built (section 9.7) |
+| Receipt follow-ups: keeping a receipt on the device until a queued transaction syncs (offline receipts), receipts on wishlist items or events, scanning amounts from a receipt | Receipts on saved transactions with private storage, validation, limits and clean-up on delete, attaching while adding a transaction (uploaded once the server has it), and receipts in the data export (details in the JSON, files in a ZIP) are built (section 9.7) |
 | Web push and email reminders (alerts while the app is closed), muting in the centre, cross-device read state | The in-app notification centre and device alerts while the app is running, with a per-group setting on Profile, are built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, offline adjustments from the event page, a by-category comparison across wallets, comparing payers across events | Events with a budget, summary, cover, adjustments (also from the transaction form, queued offline with the transaction), repeat with *Create next*, comparison, *Compare events* with CSVs and notifications are in section 12.2; the Events report lists the events of several wallets side by side (section 13.1, report 19) |

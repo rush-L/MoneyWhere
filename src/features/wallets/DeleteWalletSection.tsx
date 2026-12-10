@@ -90,7 +90,7 @@ export function DeleteWalletSection({ wallet, userId, otherMembers, onDeleted }:
       <Dialog open={open} onClose={close} title={`Delete “${wallet.name}”?`} dismissible={!busy && !exporting}>
         <p><strong>This permanently deletes the wallet with all its accounts, categories, budgets, transactions and receipts.</strong></p>
         {otherMembers > 0 && <p>{otherMembers} other member{otherMembers === 1 ? '' : 's'} will lose access immediately and keep nothing. Transactions they have not synced yet may not be saved.</p>}
-        <p className="note">Export your data first if you want a copy. Receipt files are not part of the export: open and save any you want to keep first.</p>
+        <p className="note">Export your data and download your receipts (Profile → Export your data) first if you want a copy.</p>
         <div className="actions">
           <Button variant="secondary" onClick={exportFirst} disabled={busy || exporting || !online}>{exporting ? 'Exporting…' : 'Export my data first'}</Button>
         </div>
