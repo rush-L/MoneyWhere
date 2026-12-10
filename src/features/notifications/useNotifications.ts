@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useOffline } from '../offline/hooks/OfflineProvider'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { loadBaseline } from './notificationData'
 import { activityOnOpen, createNotificationService, loadReadState, saveReadState } from './notificationService'
 import { deliverAlert } from './deviceAlertService'
@@ -16,7 +17,7 @@ const MIN_RELOAD_MS = 10_000
  * buildNotifications, so a queued confirmation drops its notification at once, like the Upcoming & due card.
  */
 export function useNotifications(userId: string) {
-  const { cache, items, syncedTick, online } = useOffline()
+  const { cache, items, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, online } = useOffline()
   const service = useMemo(() => (supabase ? createNotificationService(supabase) : null), [])
   const [read, setRead] = useState<ReadState | null>(null) // null until this user's record has been read
   const [baseline, setBaseline] = useState<Baseline | null>(null)
@@ -24,6 +25,7 @@ export function useNotifications(userId: string) {
   const [openedWith, setOpenedWith] = useState<ReadonlySet<string>>(new Set()) // keys already read when the centre opened: the rest are "New"
   const [activity, setActivity] = useState<ActivityState>({ kind: 'idle' })
   const itemsRef = useRef(items)
+  const entryItemsRef = useRef(fundEntryItems)
   const readRef = useRef(read)
   const baselineRef = useRef<Baseline | null>(null)
   const openRef = useRef(open)
@@ -35,11 +37,12 @@ export function useNotifications(userId: string) {
   const loadedAt = useRef(0)
   useEffect(() => {
     itemsRef.current = items
+    entryItemsRef.current = fundEntryItems
     readRef.current = read
     baselineRef.current = baseline
     openRef.current = open
     onlineRef.current = online
-  }, [items, read, baseline, open, online])
+  }, [items, fundEntryItems, read, baseline, open, online])
 
   useEffect(() => {
     const scope = { live: true }
@@ -60,7 +63,7 @@ export function useNotifications(userId: string) {
   }, [cache, userId])
 
   const settle = useCallback((b: Baseline, isOpen: boolean) => {
-    const c = buildNotifications(b, itemsRef.current)
+    const c = buildNotifications(b, itemsRef.current, entryItemsRef.current)
     const now = new Date().toISOString()
     const cur = readRef.current
     setRead((prev) => (prev ? settleAlerts(settleRead(prev, c, isOpen, now), c.notices) : prev))
@@ -74,7 +77,7 @@ export function useNotifications(userId: string) {
       persisted.current = s
       const b = baselineRef.current // a load that finished before the record was read is settled now
       if (!b) return setRead(s)
-      const c = buildNotifications(b, itemsRef.current)
+      const c = buildNotifications(b, itemsRef.current, entryItemsRef.current)
       setRead(settleAlerts(settleRead(s, c, openRef.current, new Date().toISOString()), c.notices))
       if (!openRef.current) alert(newForAlert(s, c.notices))
     })
@@ -108,7 +111,7 @@ export function useNotifications(userId: string) {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [refresh])
 
-  const computed = useMemo(() => (baseline ? buildNotifications(baseline, items) : null), [baseline, items])
+  const computed = useMemo(() => (baseline ? buildNotifications(baseline, items, fundEntryItems) : null), [baseline, items, fundEntryItems])
 
   useEffect(() => {
     if (!read || read === persisted.current) return

@@ -279,6 +279,18 @@ button:disabled { opacity: 0.6; cursor: default; }
 .account-limit { display: grid; gap: var(--s-1); width: 100%; justify-items: start; }
 .account-limit .meter { width: 100%; }
 .account-available, .account-due { color: var(--c-muted); }
+/* Card statements (spec 7.2): phone first, one column; long lines wrap instead of overflowing. */
+.card-statement { display: grid; gap: var(--s-1); width: 100%; min-width: 0; padding-top: var(--s-2); border-top: 1px solid var(--c-border); }
+.card-statement small { overflow-wrap: anywhere; }
+.card-statement .actions .btn { flex: 1 1 auto; }
+.statement-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.statement-item { display: grid; gap: var(--s-1); padding-bottom: var(--s-3); border-bottom: 1px solid var(--c-border); min-width: 0; }
+.statement-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.statement-item small { overflow-wrap: anywhere; }
+.statement-head { display: flex; justify-content: space-between; gap: var(--s-3); }
+@media (min-width: 640px) {
+  .card-statement .actions .btn { flex: 0 0 auto; }
+}
 @media (min-width: 640px) { .account-list { grid-template-columns: 1fr 1fr; align-items: start; } }
 @media (min-width: 1024px) { .account-groups { padding-bottom: 0; } }
 
@@ -475,8 +487,14 @@ button:disabled { opacity: 0.6; cursor: default; }
 .wl-tx li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding-bottom: var(--s-3); border-bottom: 1px solid var(--c-border); }
 .wl-tx li:last-child { padding-bottom: 0; border-bottom: 0; }
 .wl-tx li > small, .wl-tx li > .actions { grid-column: 1 / -1; }
+.wl-link { display: inline-flex; align-items: center; min-height: var(--tap); max-width: 100%; color: var(--c-brand); overflow-wrap: anywhere; }
+.wl-extra { align-items: center; }
+.wl-prices { display: grid; gap: var(--s-3); margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--c-border); min-width: 0; }
+.wl-prices h3 { margin: 0; }
+.wl-price-form { display: grid; gap: var(--s-2); }
+.wl-card-actions .btn { flex: 1 1 auto; }
 .link { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--c-brand); font: inherit; text-decoration: underline; cursor: pointer; }
-@media (min-width: 640px) { .wl-actions .btn, .wl-decide .btn { flex: 0 0 auto; } }
+@media (min-width: 640px) { .wl-actions .btn, .wl-decide .btn, .wl-card-actions .btn { flex: 0 0 auto; } }
 
 /* ---- Notification centre (spec 16). Phone first: a full-screen panel; a side panel from 640px. ---- */
 .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); padding: 0; background: none; color: var(--c-brand); }
@@ -502,6 +520,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 .inst-fields, .inst-view { display: grid; gap: var(--s-3); min-width: 0; }
 .inst-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
 .inst-fields .note, .inst-view .note { overflow-wrap: anywhere; }
+/* Amortization figures of one payment (spec 9.5): three equal columns that shrink with the sheet, label above the amount. */
+.amort-split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); margin: 0; }
+.amort-split div { min-width: 0; }
+.amort-split dt { font-size: .75rem; color: var(--c-muted); }
+.amort-split dd { margin: 0; font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (min-width: 420px) {
   .inst-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
@@ -564,6 +587,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 .ev-cmp-name small, .ev-cmp-dates { color: var(--c-muted); }
 .ev-cmp-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
 .ev-cmp-card { display: grid; gap: var(--s-2); min-width: 0; }
+/* Queued event choices that did not sync (spec 14): message then Dismiss, stacked on a phone. */
+.ev-choice-issues { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.ev-choice-issues li { display: grid; gap: var(--s-2); justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.ev-choice-issues p { margin: 0; }
 .ev-cmp-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-width: 0; overflow-wrap: anywhere; }
 .ev-cmp-figs { display: grid; gap: var(--s-1); margin: 0; }
 .ev-cmp-figs > div { display: flex; justify-content: space-between; gap: var(--s-3); min-width: 0; }
@@ -665,6 +692,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 .ip-figures > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2); }
 .ip-figures dt { color: var(--c-muted); }
 .ip-figures dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.ip-reserve { display: grid; gap: var(--s-1); min-width: 0; margin: 0; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.ip-reserve legend { padding: 0 var(--s-1); font-size: var(--t-sm); font-weight: 600; color: var(--c-muted); }
+.ip-reserve .note, .ip-short { margin: 0; }
+.ip-reserve .check { min-width: 0; }
 .ip-rows, .ip-list, .ip-plan-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .ip-plan-lines { gap: var(--s-1); }
 .ip-plan-lines li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s-2); min-width: 0; overflow-wrap: anywhere; }
@@ -684,3 +715,17 @@ button:disabled { opacity: 0.6; cursor: default; }
 
 /* Who may adjust event expenses (spec 12.2): the switch sits on its own line under the member (flex-wrap). */
 .member-adjust { flex: 1 1 100%; min-width: 0; }
+
+/* Receipts (spec 9.7). Phone: thumbnail + text on one row, actions wrap below; 420px+: actions sit beside the text. */
+.receipts { display: grid; gap: var(--s-2); min-width: 0; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.receipts-title { margin: 0; font-size: var(--t-base); }
+.receipt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.receipt-item { display: grid; grid-template-columns: var(--tap) minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: center; }
+.receipt-thumb { width: var(--tap); height: var(--tap); display: grid; place-items: center; overflow: hidden; border-radius: var(--r-1); background: var(--c-surface-2); color: var(--c-muted); font-size: 12px; font-weight: 600; }
+.receipt-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.receipt-info { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.receipt-actions { grid-column: 1 / -1; }
+@media (min-width: 420px) {
+  .receipt-item { grid-template-columns: var(--tap) minmax(0, 1fr) auto; }
+  .receipt-actions { grid-column: auto; justify-content: flex-end; }
+}

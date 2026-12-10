@@ -75,7 +75,7 @@ Laptop Purchase = ₱5,000 reserved
 
 Money that can reasonably be spent without violating the user's financial plan: **Available to spend** = Total Balance − Reserved (section 12.3).
 
-An **income plan** (section 12.4) says how an income should be split between categories, funds and other purposes. It is advisory: it changes none of the four figures above.
+An **income plan** (section 12.4) says how an income should be split between categories, funds and other purposes. It is advisory: it changes none of the four figures above, unless the person explicitly chooses and confirms *Reserve now* for a fund line when applying it, which writes normal reserve entries (Reserved goes up, Available to spend goes down, no money moves).
 
 The UI should make these concepts understandable without requiring accounting knowledge.
 
@@ -171,7 +171,7 @@ Only the owner changes the mode, online, and not while the wallet is archived. T
 
 ## Wallet lifecycle
 
-- A wallet is **active** or **archived**. A wallet can be created, renamed, archived, unarchived and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets and transactions for all members.
+- A wallet is **active** or **archived**. A wallet can be created, renamed, archived, unarchived and **deleted** by its owner. Deleting a wallet permanently deletes its accounts, categories, budgets, transactions and receipts (section 9.7) for all members.
 
 ### Wallet archive
 
@@ -185,7 +185,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
   - viewing everything, for all members
   - data export (17.1)
   - owner management of accounts, categories and budgets, and renaming
-  - recording and deleting split settlements (section 9.6), except a settlement **with a transfer**, which is a transaction write and is refused like one (recording one, and deleting one that has a transfer); the mode itself cannot be changed while archived
+  - recording and deleting split settlements (section 9.6), except a settlement **with a transfer**, which is a transaction write and is refused like one (recording one, and deleting one whose transfer is deleted with it, section 9.6); the mode itself cannot be changed while archived
   - managing income plans and allocations (section 12.4)
   - removing a member, leaving, transferring ownership (the new owner may unarchive) and deleting the wallet
   - unarchiving
@@ -225,6 +225,8 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Create a wishlist item in the wallet; edit, fund, withdraw from or mark bought any of its items (section 9.4) | Yes | Yes |
 | Delete, unassign or move **own** wallet wishlist items | Yes | Yes |
 | Delete, unassign or move **another member's** or an anonymized wishlist item | Yes | No |
+| Log a price on any wallet wishlist item; delete **own** price entries (section 9.4) | Yes | Yes |
+| Delete **another member's** or an anonymized price entry | Yes | Only on an item the member created |
 | Create reserved funds; edit, reserve into, release from or spend from any fund of the wallet; set, change or remove its reserve schedule, reserve or skip its occurrences (section 12.3) | Yes | Yes |
 | Delete **own** reserved funds | Yes | Yes |
 | Delete **another member's** or an anonymized reserved fund | Yes | No |
@@ -238,6 +240,8 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | Delete **own** settlements | Yes | Yes |
 | Delete **another member's** or an anonymized settlement | Yes | No |
 | Record a settlement **with a transfer** between two accounts of the wallet (section 9.6) | Yes (whoever may record that settlement) | Yes (whoever may record that settlement) |
+| Record a settlement with a transfer between two accounts of **another wallet** (section 9.6) | Yes, if they are also a current member of that wallet | Yes, if they are also a current member of that wallet |
+| Link a transfer **already recorded** to a settlement (section 9.6) | Yes, for a transfer they recorded, or any transfer of a wallet they own | Yes, for a transfer they recorded |
 | Rename wallet | Yes | No |
 | Invite members / revoke invites | Yes | No |
 | Remove a member | Yes | No |
@@ -357,7 +361,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 **Due day.**
 
 - The next due date is the due day in the current month if that date is today or later. Otherwise it is the due day in the next month. Day 29-31 falls on the month's last day, as for recurring rules (section 9.3). "Today" is the device's local date.
-- The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. The app does not track statements, so it never claims a payment is late or paid.
+- The account shows *Due in N days*, *Due tomorrow* or *Due today*, **only while something is owed**. This label never claims a payment is late or paid; a card with card terms also shows its statement status (section 7.2).
 
 **Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days, and so does the notification centre (section 16). Reminders by push or email stay deferred.
 
@@ -365,7 +369,83 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Installments and loan schedules** are in section 9.5.
 
-**Not in this slice:** interest, minimum payments and statement cycles (all in `02-ROADMAP.md`).
+**Statements, minimum payment and interest** for credit cards are in section 7.2. Interest on loan schedules is in section 9.5.
+
+## 7.2 Card statements, minimum payment and interest
+
+A Credit Card can have **card terms**. With them the app computes each monthly **statement**, its **minimum payment**, whether it was **paid in full**, and the **interest charge** that follows a statement not paid in full. Like a recurring occurrence (section 9.3), an interest charge is **never recorded by itself**: it falls due and a person confirms it, which records a normal expense on the card, or marks it *Not charged*. Everything here is an estimate from the transactions in the app; the card's real statement may differ, so every amount can be changed before saving.
+
+**Card terms** (owner-managed, like the account's other fields; section 6.1)
+
+```text
+Statement day      1 to 31; the day the statement closes. 29-31 fall on the month's last day (section 9.3)
+Track from         a date; the first statement date counted. Default: the latest statement date on or before today
+Interest rate      optional; per month, 0.01% to 10.00%, up to two decimals (stored as basis points, 1 to 1000)
+Minimum payment    optional; a percentage, 0.01% to 100.00%, up to two decimals (basis points, 1 to 10000),
+                   and/or a minimum amount, 0 or more, integer minor units
+```
+
+- Card terms need the account's **due day** (section 7.1), which becomes the statement's due date. They are allowed on a Credit Card only; a Loan never has them. The due day cannot be removed while the card has terms. Turning them off removes them. A type change away from Credit Card (only possible before the account has transactions) removes them. The database enforces all of this.
+- They can be changed at any time, also after the account has transactions. A change applies to every statement whose interest charge is not yet handled; recorded interest charges are never changed. Changing the statement day resets *Track from* in the form to the latest statement date on or before today for the new day (the owner can change it).
+- They need a connection, like every account change.
+
+**Statement**
+
+- The **statement dates** are the statement day in every month (day 29-31 rule of section 9.3), from *Track from* (inclusive) to today (inclusive). *Track from* itself is moved to the first statement date on or after it.
+- The **period** of a statement is the day after the previous statement date through the statement date, both inclusive.
+- The **due date** is the first date after the statement date that falls on the due day (day 29-31 rule). With statement day 15 and due day 5, the Nov 15 statement is due Dec 5; with statement day 5 and due day 25, the Nov 5 statement is due Nov 25.
+- The **statement balance** is what the card owed at the end of the statement date: the account's balance (section 8) counting only transactions dated on or before it, shown as owed. When that balance is zero or positive the statement balance is **₱0** and there is nothing to pay.
+- **Paid toward it** = the sum of the money into the card dated after the statement date up to and including the due date: transfers into the card (payments, section 7.1) and incomes on the card (refunds). Expenses in that time are the next statement's and are never subtracted.
+- **Left to pay in full** = statement balance − paid toward it, or ₱0 when that is below zero.
+- **Status:** *Nothing to pay* (statement balance ₱0), *Paid in full* (left is ₱0), *Minimum paid* (paid toward it ≥ the minimum payment, and something is left), or *₱X left to pay in full*. Before the due date it is shown as progress; after the due date a statement with something left shows *Not paid in full*. The app never says a payment is late beyond this.
+
+**Minimum payment**
+
+- When the card has neither a percentage nor a minimum amount, no minimum is shown.
+- Otherwise: percentage part = statement balance × percentage, **rounded half up** to a whole minor unit (see *Rounding*); minimum payment = the larger of that and the minimum amount, but **never more than the statement balance**. A statement balance of ₱0 has a minimum of ₱0.
+- Example: statement ₱12,345.67, 3% and ₱500.00 minimum → 3% = ₱370.3701 → ₱370.37; the minimum payment is ₱500.00. Statement ₱300.00 with the same terms → ₱300.00.
+
+**Interest**
+
+- A statement is charged interest only when it has an interest rate and **something is left to pay in full after its due date** (the grace rule: paying the statement in full by the due date means no interest).
+- **Interest** = left to pay in full (after the due date) × monthly rate, rounded half up to a whole minor unit. Example: ₱10,000.00 left at 3.00% → ₱300.00; ₱1,234.56 left at 2.50% → ₱30.864 → ₱30.86. When the result is ₱0 there is no charge.
+- This is a deliberately **simple model**: it does not compute average daily balances, interest on new purchases, fees or the bank's own rounding. The person confirms the amount from their real statement.
+- The **interest charge** of a statement is dated the **next statement date**, so a confirmed charge counts in the next statement, as on a real card. When the due date is on or after the next statement date (possible with some day combinations, for example statement day 29 and due day 30 after a short February), it is dated the day after the due date instead, so a payment on the due date still counts.
+- A charge is known, and listed, only once its due date has passed. Interest that is confirmed and then left unpaid is itself charged interest in the following statement; nothing else compounds.
+
+**Rounding and overflow**
+
+- All amounts are integer minor units. Percentages and rates are integers in basis points (1% = 100). A product amount × basis points is computed exactly (as a big integer) and divided by 10,000 with **round half up** (₱0.005 → ₱0.01, ₱0.0049 → ₱0.00). There is no other rounding.
+- Every result must be a safe integer (the range every amount already uses); an input or result outside it is refused and shown as *Can't compute*, never as a wrong or clamped number.
+
+**Interest charge occurrences**
+
+- One per statement that is charged interest, keyed by the card and the **statement date**. Its date is the charge date above.
+- States as in section 9.3: **handled** (a linked expense exists on the server or in this device's outbox, or it was marked *Not charged*), **due** (not handled, date today or earlier), **upcoming** (not handled, date within the next 7 days). At most 12 due charges are listed per card; older ones stay due and are counted (*"and 3 earlier"*).
+- Before the next statement date (and before the due date) the account shows the estimate: *If not paid in full by Dec 5, interest of about ₱X will be charged on Dec 15.*
+
+**Confirm**
+
+- Confirm opens the add-expense form pre-filled: account = the card, amount = the computed interest, date = the charge's date, note *Interest · Visa · Nov 15 statement*, no category (the person picks one; an expense needs one), payer = the person confirming. In a **Split** wallet the *Split* section starts as *Split equally* among all current members, like any new expense (section 9.6). The person can change amount, date, category, payer, note and split; the account cannot be changed.
+- Saving records a **normal expense** through the offline outbox, so it works offline (section 14), with one immutable link field, `interest_statement_date`, on the card's expense. At most one interest expense per card and statement: the server enforces it with a unique key on (account, statement date). A second confirmation (another member or device) is rejected and its outbox item becomes **BLOCKED** with *"This interest charge was already recorded."*
+- The server accepts the link only on an **expense** whose account is a **Credit Card with card terms**. An interest expense keeps its account and type: changing either is refused. Amount, date, category, payer, note and split change like any expense, with the same permissions (section 6.1).
+- Deleting the interest expense makes the charge due again (unless marked *Not charged*).
+
+**Not charged**
+
+- *Not charged* (for example when the bank waived it, or the charge is already included in another expense) marks one charge as handled without recording money. It is stored on the server, needs a connection, and can be undone (*Undo*) while no linked expense exists. It is refused when a linked expense exists. If a confirmation still reaches the server for a charge marked *Not charged* (queued offline before), the server removes the mark, so the recorded expense wins.
+- Any current member can mark and undo it. Refused while the wallet is archived.
+
+**Permissions** (section 6.1): only the Owner sets, changes or removes card terms. Every current member sees them, the statements and the charges. Any current member can confirm an interest charge (it is a normal expense) or mark it *Not charged*. The server enforces all of this. While a wallet is archived nothing can be confirmed or marked, and card terms follow the account rules for an archived wallet.
+
+**Where it appears**
+
+- **Accounts page**, on a card with terms: the latest statement (*Statement Nov 15 · ₱12,345.67 · Minimum ₱500.00 · Due Dec 5*), its status, and the interest estimate or the charge. *Statements* opens the list of the card's statements since *Track from* (at most the 12 most recent), each with balance, minimum, due date, paid toward it, status and interest charge.
+- **Dashboard *Upcoming & due*** lists due and upcoming interest charges with the recurring occurrences, as *Visa: interest · Nov 15 statement*, with *Confirm* and *Not charged* (section 13).
+- **Notifications** (section 16): due and upcoming interest charges, in *Bills & dues*.
+- **Transaction list:** a linked expense is marked *Interest · Nov 15 statement*.
+
+**Not in this slice:** average-daily-balance or per-purchase interest, fees, statement-based due reminders (the due label and the due notification of section 7.1 stay based on what is owed), importing statements, and push or email reminders.
 
 ---
 
@@ -438,7 +518,7 @@ occurrence_date           (set together with recurring_rule_id)
 Split                     (optional; expense and income only, section 9.6)
 ```
 
-**Receipts are Deferred** (section 25).
+Receipts (photos or PDFs) can be attached to a saved transaction (section 9.7).
 
 Users must be able to:
 
@@ -475,7 +555,7 @@ Search and filtering operate over the wallet's **already-loaded** transactions, 
 
 ## 9.3 Recurring transactions
 
-A **recurring rule** describes a transaction that repeats, such as rent, a salary or a monthly savings transfer. A rule never moves money by itself. When an occurrence falls due, the app shows it, and a person **confirms** it, which records a normal transaction, or **skips** it. Nothing is created automatically, on the device or on the server.
+A **recurring rule** describes a transaction that repeats, such as rent, a salary or a monthly savings transfer. A rule never moves money by itself. When an occurrence falls due, the app shows it, and a person **confirms** it, which records a normal transaction, or **skips** it. No transaction is created automatically, on the device or on the server. (The only thing a confirmation adds by itself is the advisory plan of an income rule with an *Income plan*, below.)
 
 **Rule fields**
 
@@ -492,6 +572,7 @@ Start date                the first occurrence
 End date                  optional, on or after the start date; the last possible occurrence
 Paused                    a paused rule produces no due occurrences
 Split                     expense and income only; optional; the rule's split template (below)
+Income plan               income only; optional; one income plan of the wallet (section 12.4), applied automatically (below)
 created_by                system-set, as for transactions
 ```
 
@@ -506,6 +587,15 @@ Validation mirrors a transaction (sections 9 and 10). A rule's payer must be a c
 - Who may set, change or remove the template is who may edit the rule.
 - In a **Shared Log** wallet the template is **kept but not used**: confirming records an unsplit expense or income, as in any Shared Log wallet. It applies again if the owner turns Split back on. The rule form shows the kept template and can remove it (*Not split*), as the expense form does for an expense split before the mode was turned off.
 - The Recurring page marks a rule with a template *Split · 3 people*. When a participant is no longer a current member (left, removed or deleted their account) it also shows *Split needs updating*; the rule keeps working, and the fix is to edit the template.
+
+**Income plan** (section 12.4)
+
+- An **income** rule can name one income plan of its wallet. When a confirmed occurrence of the rule reaches the server (saved online or replayed from the outbox), the server applies a copy of the plan to that income as its allocation, marked **automatic**, exactly as if a person had applied the plan unchanged. It writes no transaction, reserve entry or budget, and never moves money.
+- It is skipped, leaving the income without a plan (so *Plan this income* is offered as usual), when the plan's lines add up to more than the confirmed amount, the income already has a plan, or the rule no longer names a plan. It never refuses or delays the income itself.
+- The person who confirmed is the allocation's creator. The allocation then behaves like any other (section 12.4): it is edited and removed with the same permissions, and later changes to the plan or the rule never change it.
+- The rule form shows *Income plan* for an income rule (*None* by default; rules that existed before keep *None*). Who may set, change or clear it is who may edit the rule. Changing the rule's type away from income clears it; deleting the plan clears it on every rule. The server refuses a plan of another wallet and a plan on an expense or transfer rule.
+- The plan comes from the rule, so different incomes get different plans by their own pattern: for example a weekly side job and a monthly salary each have their rule and their plan. An irregular income has no rule and is planned by hand.
+- The Recurring page marks such a rule **Plan · *name***, and the confirm form says *Plan "name" will be applied to this income when it is saved, if it fits the amount* (offline: when it syncs).
 
 **Schedule**
 
@@ -566,6 +656,7 @@ Category             optional; an active expense category of the item's wallet; 
 Target date          optional
 Wait until           optional; the end of the waiting period
 Note                 optional, up to 500 characters
+Link                 optional; one web address starting with https:// or http://, up to 2,000 characters, no spaces
 Decision             waiting, planned or cancelled
 created_by           system-set
 ```
@@ -620,6 +711,19 @@ The status is computed from the stored decision and the linked purchase:
 
 Deleting an item never deletes or changes a transaction. Linked transfers and the purchase keep their link and show *From a deleted wishlist item*. A queued linked transaction whose item was deleted in the meantime is still recorded, without the link. An account or category stays deletable under its own rules: deleting the category clears it from the item, and a funding account with linked transfers already cannot be deleted (section 8).
 
+**Link**
+
+- The link is an item field like the note: whoever may edit the item may set, change or clear it, and it is shared with the wallet's members (private with a private item). The server refuses anything that does not start with `https://` or `http://`, contains spaces or is longer than 2,000 characters.
+- The item shows **Open link** (the address's host name, for example *shop.example.com*), which opens the page in a new tab without passing on the app's address. The app never fetches the page, shows a preview or reads a price from it.
+
+**Price history**
+
+- Anyone who can see an item can **log a price** they saw: amount (greater than zero, integer minor units, the item's currency), the date it was seen (today or earlier, default today) and an optional note up to 80 characters (for example the shop). Logging a price never changes the target amount.
+- An entry cannot be edited. It can be deleted by the person who logged it (while they can see the item), or by whoever may delete the item (its creator while still a member, or the wallet owner; the creator for a private item).
+- The item view lists the entries, newest seen date first, each with amount, date, note and who logged it (*Former member* once that person left or deleted their account). The item shows **Latest price ₱X** (the newest seen date; a tie goes to the last logged) and, with two or more entries, **Lowest ₱Y**. *Use as target* opens Edit with that price as the target amount.
+- Entries belong to the item: they move with it to another wallet or to private, and are deleted with the item (or its wallet). Price entries change no transaction, Funded, Left or status.
+- Logging and deleting need a connection, in an archived wallet too (like item edits). Entries show offline from the wishlist snapshot.
+
 **Money-time conversion**
 
 - On Profile, a person may declare their **net monthly income** (integer minor units, greater than zero) and **work hours per week** (1 to 80, default 40). Both are optional and can be cleared.
@@ -636,7 +740,8 @@ For an item with a wallet that is not yet funded, the item shows *"Your wallet's
 - **Wishlist tab:** sections for *Still want it?*, *Waiting*, *Planned* (sorted by target date, then name) and a collapsed *Bought & cancelled*. Each item shows name, status, target, funded and left with a progress bar, work time, target date, wallet (or *Private*) and creator.
 - The item view lists its linked transfers and purchase.
 - In the transaction list, a linked transfer is labelled **Wishlist · *item name*** and the purchase is marked with the item name.
-- **Dashboard card** (section 13): a *Wishlist* card for the selected wallet's open items (Still want it?, Waiting and Planned). Private items and other wallets' items are not on it. It shows the number of open items and the total Left to fund, then at most 3 items: *Still want it?* first, then the others by target date (none last), then name. Each shows name, status (or *Funded*), a progress bar, *Funded ₱X of ₱Y* and the target date. *+N more* names how many are not shown, and **View wishlist** opens the Wishlist tab. The card has no other actions and is hidden when the wallet has no open item.
+- **Dashboard card** (section 13): a *Wishlist* card for the selected wallet's open items (Still want it?, Waiting and Planned). Private items and other wallets' items are not on it. It shows the number of open items and the total Left to fund, then at most 3 items: *Still want it?* first, then the others by target date (none last), then name. Each shows name, status (or *Funded*), a progress bar, *Funded ₱X of ₱Y* and the target date. *+N more* names how many are not shown, and **View wishlist** opens the Wishlist tab. The card is hidden when the wallet has no open item.
+- **Card actions**, with the same rules, permissions and messages as on the Wishlist tab: a *Still want it?* item offers **Keep**, **Drop** and **Ask me later** (online only, disabled offline); a Waiting or Planned item offers **Add funds** (when it has a funding account) and **Mark bought**, in an active wallet only (they work offline). Add funds and Mark bought open the same prefilled form as on the tab; after saving, the app returns to the Dashboard. Withdraw, Edit, Delete, *Make private*, the link and price history stay on the Wishlist tab. After Keep, Drop or Ask me later the card reloads; a dropped item leaves it.
 - The card uses the same status, Funded and Left as the Wishlist tab (pending outbox items included) and the same per-user wishlist snapshot, so it works offline. If the wishlist cannot be loaded and no snapshot exists, the card is left out silently; the rest of the Dashboard does not depend on it.
 - *Still want it?*, a near target date and *fully funded* also appear in the notification centre (section 16).
 
@@ -714,7 +819,51 @@ All three need a connection and are never queued. They are refused while the wal
 - **Transaction list:** the purchase and fee are marked *Installment · Laptop*; a payment is labelled *Payment 3/12 · Laptop*.
 - **Notifications** (section 16): due and upcoming payments, in *Bills & dues*.
 
-**Not in this slice:** interest and amortization, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
+### Loan interest and amortization
+
+A **loan schedule** may carry an **interest rate**. Its payments are then an **amortized** schedule: equal monthly payments, each covering that month's interest on what is still owed and repaying part of the principal. Card installments stay without interest (their flat fee is unchanged; card interest is in section 25).
+
+**Extra plan fields** (loan schedules only)
+
+```text
+Interest rate        optional; % per year, 0.01 to 100.00, at most two decimals; stored as an integer in basis points
+                     (12.5% = 1250). Empty or 0 = no interest: the schedule is exactly the one above. Fixed once the plan exists
+Interest category    required when there is a rate, never without one; an expense category of the wallet (archived ones are
+                     left out of the picker, section 11.2). Can be changed later, like Note and Pay from
+```
+
+With a rate, **Principal** is the amount still owed when the schedule starts (not principal + interest). Plans without a rate, including every plan that exists today, are unchanged.
+
+**Calculation** (integer minor units only; no floating point anywhere, on the device or the server)
+
+- The rate is a nominal yearly rate compounded monthly: the **monthly rate** is *rate ÷ 12*, so in basis points *i = r ÷ 120,000*. Each payment covers one month of interest, whatever the gap between the plan's creation and the first payment date.
+- **Level payment** *A* = *P × i × (1 + i)ᴺ ÷ ((1 + i)ᴺ − 1)*, computed as an exact fraction of whole numbers and **rounded half up** to a whole minor unit.
+- For payment *k* = 1 … N, with *B₀ = P*: **interest** *Iₖ* = *Bₖ₋₁ × i* rounded half up; payments 1 … N − 1 are *A* with **principal part** *A − Iₖ*; the **last payment** repays the whole rest: principal part *Bₙ₋₁*, payment *Bₙ₋₁ + Iₙ*. *Bₖ* = *Bₖ₋₁* − principal part. So every rounding remainder lands in the **last payment**, the principal parts add up to *P* exactly and the balance after the last payment is exactly 0.
+- Example: ₱100,000.00 at 12% a year in 12 payments: monthly rate 1%, payment 1 is ₱8,884.88 (₱1,000.00 interest + ₱7,884.88 principal), payments 2 to 11 are ₱8,884.88, the last is ₱8,884.85; total interest ₱6,618.53.
+- **Refused** (on the device and by the server, same rule): a schedule where any principal part before the last is below one minor unit or the balance before the last payment is not above zero (*"The amount is too small for this rate and number of payments."*), and one whose total of payments is above the largest safe amount (9,007,199,254,740,991 minor units). Intermediate products use arbitrary-precision integers (BigInt on the device, `numeric` on the server), so they never overflow.
+- The device and the server compute the same schedule from the same three numbers (principal, rate, number of payments); nothing per-payment is stored.
+
+**Interest is recorded when a payment is confirmed**
+
+- Confirming payment *k* of a plan with a rate records the payment transfer as today (offline outbox, link fields, one per payment). When the server inserts that linked transfer, it also records, **in the same statement**, an **interest expense** on the loan account: amount *Iₖ* from the schedule, the plan's interest category, the payment's date, note *"Interest · payment k of N"*, recorded by and paid by the person who confirmed, not split. A replay of the same transfer (same id) never records a second one. An interest of 0 records nothing.
+- So the loan's balance moves by the principal part only: the transfer brings it toward zero by the payment, the interest expense moves it back by the interest (section 8). Owed, Net Worth and the account still come from the balance only. The interest is **spending** in the month it is paid (budgets, Total Spent, Reports); the transfer is never spending.
+- The interest is always the **scheduled** *Iₖ*, also when the person changes the payment's amount or date at confirm. The schedule is not recalculated from the actual balance; to settle early, record the payment and **End plan**.
+- The interest expense carries a server-set link to its payment (`interest_for_transaction_id`, never settable or changeable by a client). **Deleting the payment deletes its interest expense in the same statement**; the delete confirmation says so (*"Its interest expense of ₱X is deleted with it."*). The interest expense is otherwise a normal expense: it can be edited (amount, category, date, note, payer, split) or deleted on its own by the normal permissions, and it is labelled *Loan interest* in the transaction list.
+- No interest is recorded for a confirmation recorded without a link (plan deleted meanwhile). A confirmation after *End plan* is recorded with its link and its interest.
+- **Offline:** the payment is queued as today; the interest expense appears once the payment has synced (until then the loan shows the payment without its interest, and the confirm dialog says *"The interest of ₱X is recorded when this payment syncs."*).
+
+**Where it shows**
+
+- The loan-schedule form shows the rate and interest category, and its preview adds the interest: *11 payments of ₱8,884.88, then ₱8,884.85 (total ₱106,618.53, interest ₱6,618.53)*.
+- The plan view shows the rate and, for a plan with a rate, the **amortization schedule**: for each payment its date, amount and status, with its interest, principal part and balance after in three small columns under it (the same stacked row on a phone and on wider screens), plus the total interest.
+- The confirm dialog note adds *"₱1,000.00 interest + ₱7,884.88 principal."*
+- *Remaining* (*₱X left*) stays the sum of the scheduled payments not yet handled, interest included.
+
+**Permissions:** as for any plan. Creating a schedule with a rate is open to the Owner and Members; changing the interest category follows *change Note and Pay from* (creator while a member, or the Owner). The interest expense needs no extra right: it is written by the server as part of a confirmation any current member may make. A category used by a plan as its interest category cannot be deleted until the plan is changed or deleted; the error names the plan.
+
+**Export:** each plan's rate (basis points) and interest category id, and each transaction's `interest_for_transaction_id`.
+
+**Not in this slice:** interest and amortization on card installments (card interest is its own item, section 25), add-on (flat) interest, other compounding or day-count methods, a rate that changes over time, recalculating the schedule after an extra or missed payment, more than 60 payments, other frequencies than monthly, changing a plan's schedule in place, variable payment amounts, and paying several payments in one transfer (record it, then end the plan).
 
 ## 9.6 Split mode
 
@@ -736,7 +885,7 @@ In a **Split** wallet (section 5) an expense or an income can be divided between
 
 - The add and edit **transaction form** has a *Split* section in a Split wallet for an expense or an income: *Split equally*, *Exact amounts*, *Percentages* and *Not split*. A **new expense** starts as *Split equally* among all current members; a **new income** starts as *Not split*. The section shows each participant's share as it will be stored, and the leftover rule; for an income it says that the person receiving it owes the others their shares.
 - **Recurring confirm** pre-fills the *Split* section from the rule's split template (section 9.3); a rule without one starts as *Not split*.
-- **Other flows** that record a new expense through the add-expense form show the same *Split* section in a Split wallet, starting as *Split equally* among all current members: wishlist *Mark bought* (section 9.4), *Spend from fund* (section 12.3, including a wishlist purchase from a fund), **voice add** (what was heard pre-fills the amount; the split follows the amount in the form) and *Pay in installments* on a new card purchase (section 9.5, where the fee follows the purchase's split). Each can be changed to another method or *Not split* before saving. The links, caps and checks of those flows are unchanged, and each counts the full amount wherever it did before.
+- **Other flows** that record a new expense through the add-expense form show the same *Split* section in a Split wallet, starting as *Split equally* among all current members: wishlist *Mark bought* (section 9.4), *Spend from fund* (section 12.3, including a wishlist purchase from a fund), **voice add** (what was heard pre-fills the amount; the split follows the amount in the form) and *Pay in installments* on a new card purchase (section 9.5, where the fee follows the purchase's split) and confirming a card **interest charge** (section 7.2). Each can be changed to another method or *Not split* before saving. The links, caps and checks of those flows are unchanged, and each counts the full amount wherever it did before.
 - **Convert to installments** (section 9.5, path 2) has a *Split* section for the fee that starts from the converted expense's split.
 - Incomes recorded by **voice add** start as *Not split* like any new income; a recurring income rule's confirm pre-fills from its template (section 9.3).
 - Never split: installment and loan payments and wishlist funding and withdrawals (they are transfers).
@@ -790,17 +939,37 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 
 **Settlements with a transfer**
 
-When the repayment moved money between two accounts **of the same wallet** (for example Alice's GCash → Bella's BPI), the settlement can be recorded together with that transfer.
+When the repayment moved money between two accounts (for example Alice's GCash → Bella's BPI), the settlement can be recorded together with that transfer: a **new** transfer recorded in the same call, or a transfer **already recorded** that is linked to it. The two accounts belong to **one** wallet: this wallet, or another wallet the recorder is a member of (*Transfer in another wallet* below). A transfer never moves money between two wallets.
 
-- **Opt-in.** *Settle up* has *Also move money between accounts*, **off** by default. Turned on, it asks for **From account** and **To account**: two different accounts of this wallet, nothing pre-selected. The same account rules as an ordinary transfer apply (section 10); a transfer into a credit account is a *Payment* (section 7.1). Accounts of another wallet are never offered and the server refuses them.
+- **Opt-in.** *Settle up* has *Also move money between accounts*, **off** by default. Turned on, it asks for the **Wallet** of the transfer (this wallet, pre-selected; or another active wallet the user is a member of) and **New transfer** or **Already recorded**. A new transfer needs **From account** and **To account**: two different accounts of the chosen wallet, nothing pre-selected. The same account rules as an ordinary transfer apply (section 10); a transfer into a credit account is a *Payment* (section 7.1). Accounts of a wallet the user is not a member of, and of an archived wallet, are never offered and the server refuses them.
 - **One record, one call.** The settlement and its transfer are written by **one server call**: both exist or neither does. The transfer has the settlement's amount, date and note, no category, no payer, is never split, and its `created_by` is the person who recorded the settlement. The settlement id is generated on the device, so a retry after a lost response records nothing twice; the same id with different inputs is refused.
 - **Who** is unchanged: whoever may record the settlement (payer, receiver, or the owner) may record it with a transfer. Any member may already record a transfer between the wallet's accounts, so no new permission is given.
 - **Figures.** The settlement changes the two nets, pairs and suggestions exactly like any settlement. The transfer counts exactly like any transfer: it moves the two account balances, the wallet's Net Worth does not change (both accounts are in the wallet; Total Balance and Owed move only when one of them is a credit account, section 8.1), and it is never spending or income. Budgets, events, reserved funds, income plans, Reports, notifications and the Dashboard otherwise count it as they count any transfer and settlement.
 - **Shown as.** The settlement history shows the accounts (*Alice paid Bella ₱500 · GCash → BPI*). In the transaction list and details the transfer is labelled *Settlement* (for example *Settlement · GCash → BPI*) and shows who paid whom.
 - **Locked together.** The transfer cannot be edited or deleted on its own: its details have no *Edit* or *Delete* and say *Delete the settlement in Balances to remove this transfer*. The server refuses a direct edit or delete with MW024. **Deleting the settlement deletes its transfer** in the same statement; the confirmation names the transfer (*This also deletes the transfer GCash → BPI ₱500*). There is still no edit: delete and record again.
-- **Archived wallet.** Recording a settlement with a transfer, or deleting a settlement that has one, is a transaction write and is refused while the wallet is archived (MW002). The toggle is not offered there; plain settlements stay allowed (section 5).
-- **Online only.** Like every settlement it needs a connection and is never queued. An edit or delete of the transfer queued earlier on a device that did not yet know it was linked becomes **BLOCKED** at sync with *"This transfer belongs to a settlement. Delete the settlement in Balances instead."*: never retried or dropped.
-- **Account deletion** anonymizes the settlement as today and the transfer's creator like any transaction (section 17.2); the link stays. A whole-wallet delete removes both.
+- **Archived wallet.** Recording a settlement with a transfer (new or linked), or deleting a settlement whose transfer is deleted with it, is a transaction write and is refused while **the settlement's wallet or the transfer's wallet** is archived (MW002). The toggle is not offered in an archived wallet, and an archived wallet is not offered as the transfer's wallet; plain settlements stay allowed (section 5).
+- **Online only.** Like every settlement it needs a connection and is never queued, also when linking a transfer already recorded. An edit or delete of the transfer queued earlier on a device that did not yet know it was linked becomes **BLOCKED** at sync with *"This transfer belongs to a settlement. Delete the settlement in Balances instead."*: never retried or dropped.
+- **Account deletion** anonymizes the settlement as today and the transfer's creator like any transaction (section 17.2); the link stays. A whole-wallet delete removes both when they are in the same wallet (for another wallet, below).
+
+**Transfer in another wallet**
+
+When the money moved between accounts the two people keep in another wallet (for example a *Trip* Split wallet settled from accounts in *Household*), the transfer is recorded in **that** wallet and linked to the settlement in this one. Each wallet stays its own authorization boundary: the settlement belongs to this wallet and follows its rules, the transfer belongs to the other wallet and follows its rules.
+
+- **Who:** someone who may record the settlement here (payer, receiver or owner) **and** is a current member of the other wallet. Both wallets must be active, and the two accounts must both belong to the other wallet. Someone who is a member of only one of the two wallets can neither record nor link one; the server refuses with the same message as for an unknown account, so another wallet is never revealed. Both wallets use the same currency (only PHP today); the server checks it.
+- **Figures.** The settlement changes this wallet's nets, pairs and suggestions; the transfer moves the two account balances of the other wallet and counts like any transfer there. Neither wallet's Net Worth changes.
+- **What members see.** A member of both wallets sees the accounts and wallet (*Alice paid Bella ₱500 · GCash → BPI · Household*). A member of this wallet only sees *· transfer in another wallet*, with no account or wallet name. In the other wallet's transaction list the transfer is labelled *Settlement*; a member of both wallets also sees who paid whom, a member of that wallet only sees *Settlement · from another wallet* and no names. Its details say *This transfer belongs to a settlement in another wallet. It can only be removed by deleting that settlement.* The lock (MW024) is the same for everyone, the other wallet's owner included.
+- **Deleting the settlement** is allowed to the recorder or this wallet's owner, as for any settlement. Its transfer is deleted with it **only when that person may delete the transfer in its own wallet** (they recorded the transfer, or they own that wallet, and are still a member of it); otherwise the transfer is **kept** there as an ordinary transfer, no longer locked, and the members of that wallet can edit or delete it as usual. The confirmation says which: *This also deletes the transfer GCash → BPI ₱500 in Household* or *The transfer in another wallet is kept as an ordinary transfer*. When the transfer is deleted, its wallet must be active (MW002).
+- **Deleting a wallet.** Deleting the settlement's wallet keeps the transfer in the other wallet as an ordinary transfer. Deleting the transfer's wallet removes the transfer and keeps the settlement as a plain settlement. Nothing else changes in the wallet that remains.
+
+**Linking a transfer already recorded**
+
+When the transfer was recorded before the settlement (for example as an ordinary transfer from the transaction form), *Already recorded* links it instead of recording a second one.
+
+- **Which transfers.** The dialog lists the chosen wallet's transfers with **exactly the settlement's amount**, newest first (the 50 most recent), that are saved on the server, have no pending outbox item on this device, are not linked to a settlement yet, and are not an installment or loan payment, wishlist funding or withdrawal, or a recurring occurrence (those already belong to something). Each shows date, accounts and note. Only transfers the user may change are listed: those they recorded, or any transfer of a wallet they own.
+- **The settlement takes the transfer's date** and amount. Its note is the settlement's own (optional); the transfer's note is not changed. Nothing else about the transfer changes; from then on it is locked exactly like a transfer recorded with the settlement.
+- **Who:** whoever may record the settlement, who may also edit the transfer in its own wallet (its recorder, or that wallet's owner; for another wallet also a current member of it). The server checks the amount, the type, that it is not linked yet (a transfer belongs to at most one settlement) and the links above, and refuses otherwise. One server call records the settlement and the link: both or neither, with the same device-generated settlement id and retry rules as a new transfer.
+- **Deleting** the settlement deletes the linked transfer under the same rules as above (so a transfer recorded before the settlement is deleted with it when the person deleting may delete it; the confirmation names it).
+- A device that has the transfer open may not know it was just linked until its transaction list reloads; an edit or delete from there is refused by the server (MW024), and a queued one becomes BLOCKED as above.
 
 **Switching modes**
 
@@ -819,7 +988,44 @@ When the repayment moved money between two accounts **of the same wallet** (for 
 
 **Old device snapshots.** The split data in the dashboard and reports snapshots now also keeps each split's transaction **type**. A snapshot saved before this change has no types: offline, it is treated like a snapshot without splits (the Balances card shows *Balances need a connection* for that wallet, the split notifications leave it out, and *Whose share* names it and leaves it out) until the next online load, never guessing a direction.
 
-**Not in this slice** (section 25): a settlement whose transfer crosses wallets, a transfer amount different from the settlement, linking an existing transfer to a settlement, and offline settlements.
+**Not in this slice** (section 25): a transfer amount different from the settlement (also for linking), linking a transfer to a settlement already recorded, and offline settlements.
+
+## 9.7 Receipts
+
+A transaction (expense, income or transfer) can carry up to **5 receipts**: photos or PDFs of a receipt or supporting document. Receipts are evidence only: they change no amount, balance, budget, report or notification.
+
+**Who may do what** (the server enforces it; the UI only mirrors it)
+
+- **View:** every current member of the wallet can view every receipt of the wallet's transactions. Former members, other wallets' members and signed-out users cannot, not even with a file path or an old link.
+- **Add and remove:** follows the transaction's rules (section 6.1): the owner on any transaction, a member on transactions they created. A transaction with an anonymized creator (section 17.2) is owner-only. An **archived** wallet is read-only: receipts can be viewed, not added or removed (the owner's wallet delete still removes them, below).
+- Who uploaded a receipt is recorded (`uploaded_by`) but gives no extra right; it becomes null when that account is deleted.
+
+**Files**
+
+- Allowed types: **JPEG, PNG, WebP** images and **PDF**. Anything else is refused with *"Use a photo (JPEG, PNG or WebP) or a PDF."*
+- **Photos are resized on the device** before upload: longest side at most 2000 px, saved as JPEG. This keeps files small on the free storage tier and drops the photo's embedded metadata (such as location). A photo the browser cannot read (for example HEIC outside Safari) is refused with a plain message, never uploaded as is.
+- **Size:** at most **2 MB** per stored file (a PDF over 2 MB is refused: *"This file is larger than 2 MB."*). At most **5 receipts per transaction** and **100 per wallet**; the server refuses more (*"This transaction already has 5 receipts."* / *"This wallet has reached its 100 receipts."*).
+- Files are kept in a **private** storage bucket, never public. They are opened through **short-lived signed links** (60 seconds) requested at the moment the user opens them.
+
+**Where**
+
+- **Edit dialog:** a *Receipts* section lists the transaction's receipts (thumbnail for a photo, *PDF* for a document, with size and date), with **Open**, **Remove** (asks to confirm) and **Add receipt** (camera or file picker). Receipt changes are saved at once, separately from *Save Changes*, and the section says so.
+- **Transaction list:** a transaction with receipts shows a **Receipts · N** button that opens the same list for every member, with Add and Remove only for those allowed.
+- **Online only.** Receipts need a connection: offline the section and the button are hidden and the Edit dialog says *"Receipts need a connection."* A transaction that has not synced yet cannot get a receipt (*"Sync this transaction first, then add a receipt."*). Uploads are never queued in the outbox.
+- Attaching a receipt while **adding** a transaction is not in this slice (section 25): save it, then add the receipt from Edit.
+
+**What happens to the files when something is deleted** (no file is left behind, nothing is deleted without being shown)
+
+| Deleted | Rule |
+|---|---|
+| A receipt | The file is deleted first, then its record. The server refuses to delete a record while its file still exists, so a file never loses its record. |
+| A transaction (online, or later when a queued delete syncs) | The delete confirmation says *"Its N receipts will be deleted too."* The receipts are detached at once and can no longer be opened; the next time a member of the wallet opens Transactions online, their device deletes the detached files and records. Until then they stay private to current members. |
+| An account | Unchanged: an account with transactions cannot be deleted (section 7), so its receipts are handled by the transaction rule. |
+| A wallet | The confirmation says the receipts are deleted too. The owner's device deletes all the wallet's receipt files and records first, then the wallet. The server refuses to delete a wallet that still has receipt records (*"Receipts were added while deleting. Try again."*), so no file is left without a wallet. |
+| The user's account (section 17.2) | Wallets deleted with the account lose their receipts the same way, before the account is deleted. In wallets the user only leaves, their receipts stay with the transactions and `uploaded_by` becomes null. |
+| A member leaves or is removed | Their receipts stay with the wallet; they lose access with their membership. |
+
+Receipt files are **not part of the data export** (section 17.1); the export and wallet-delete dialogs say so, and receipts can be opened and saved one by one beforehand.
 
 ---
 
@@ -842,7 +1048,7 @@ A transfer:
 - Does NOT affect category spending totals
 - Has no payer
 
-A transfer into a credit account is labelled **Payment** (section 7.1). A transfer recorded with a split settlement is labelled **Settlement** and can only be removed by deleting that settlement (section 9.6). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
+A transfer into a credit account is labelled **Payment** (section 7.1). A transfer recorded with or linked to a split settlement (of this or another wallet) is labelled **Settlement** and can only be removed by deleting that settlement (section 9.6). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
 
 The UI should clearly distinguish transfers from expenses.
 
@@ -1029,18 +1235,19 @@ So an expense counts toward **at most one** event. Only expenses count: an adjus
 
 - **Add expense:** an expense of the wallet that does not count toward this event can be added to it, for example a flight paid months before a trip, or one outside the event's cover. If it counts toward another event (by date or added), the confirmation names that event (*This expense counts toward Christmas. Count it toward Trip instead?*); after it, it counts only toward this one.
 - **Exclude:** an expense that counts toward the event by its date can be excluded; it then counts toward no event. **Remove** undoes an add (the expense falls back to the date rule) and **Include again** undoes an exclusion.
-- An adjustment needs a transaction saved on the server: an expense with a pending outbox item is shown with *Syncing… adjust it once it is saved* and offers no action.
+- An adjustment needs a transaction saved on the server: an expense with a pending outbox item, or with an event choice waiting to sync (below), is shown with *Syncing… adjust it once it is saved* and offers no action.
 - Each event keeps its adjustments as a list of (transaction, *added* or *excluded*). The server refuses an adjustment for a transaction of another wallet, an income or a transfer, a second add of an expense that is already added to this event, and an exclusion of an expense that is added to an event. Adding an expense that is already added to another event moves the add in the same call.
 - Deleting a transaction or the event removes its adjustments. Changing a transaction never removes them.
 - **From the transaction form:** the form also has an **Event** choice for an expense (see *Event in the transaction form* below). It makes the same adjustments with the same server checks.
 
 **Event in the transaction form**
 
-- When adding or editing an **expense**, the form shows an **Event** choice to those allowed to adjust (the owner, or a member the owner allowed), while online, with the wallet's events loaded from the server (not a saved snapshot), in an active wallet and when the wallet has at least one event. It is not shown for income or a transfer, for a purchase paid in installments (section 9.5), or when editing an expense that has a pending outbox item. Everyone else sees no choice; the expense follows its date and its existing adjustments as before.
+- When adding or editing an **expense**, the form shows an **Event** choice to those allowed to adjust (the owner, or a member the owner allowed), in an active wallet and when the wallet has at least one event, with the wallet's events loaded from the server or, offline, from the events snapshot saved on this device (one saved before adjustments were kept does not offer it). Offline, who may adjust is taken from that snapshot; the server checks it again. It is not shown for income or a transfer, or for a purchase paid in installments (section 9.5). Everyone else sees no choice; the expense follows its date and its existing adjustments as before.
 - The choices are: **By date** (no add or exclusion; a hint names the event the expense's date, account and category give, *Counts toward Trip by its date*, or *No event by its date*), **Add to** each event of the wallet (newest start first, with its dates), and **No event**, offered only when the date rule gives an event (it excludes the expense from that event). The hint updates as the date, account and category change.
-- Editing starts from the expense's current state: *Add to Trip* when it was added to Trip, *No event* when it was excluded from the event its date gives, else *By date*. When the chosen event differs from the one the expense counts toward now, the hint names that one (*Counts toward Christmas now; saving moves it to Trip*); there is no extra confirmation.
-- Saving keeps the transaction first: it is saved exactly as today (through the outbox), and the event change is sent **only after the transaction reached the server**. *By date* removes an add and the exclusion from the event its date gives; *Add to* adds (moving an add from another event in the same call); *No event* removes an add, then excludes it from the event its date gives. Nothing is sent when the choice did not change.
-- If the transaction was **queued** instead (offline, or the outbox was not empty), the event change is **not made and never queued**: the notice says *Saved to device · Pending sync. The event choice needs the expense on the server: set it on the event page once it syncs.* If the event change is refused after the transaction was saved, the transaction stays saved and the notice gives the reason (for example *Saved. The event choice was not changed: Only the wallet owner, or a member the owner allowed, can adjust event expenses.*).
+- Editing starts from the expense's current state on this device (an event choice waiting to sync included): *Add to Trip* when it was added to Trip, *No event* when it was excluded from the event its date gives, else *By date*. When the chosen event differs from the one the expense counts toward now, the hint names that one (*Counts toward Christmas now; saving moves it to Trip*); there is no extra confirmation.
+- Saving keeps the transaction first: it is saved exactly as today (through the outbox). Nothing is sent when the choice did not change. A changed choice is **one server call** that sets the expense's event state in one step: *By date* (no add, not excluded from the event its date gives), *Add to* an event (moving an add from another event), or *No event* (no add, excluded from the event its date gives). The call carries the event the date gave on the device and the state the user started from.
+- When the transaction reached the server, the choice is sent at once. When the transaction was **queued** (offline, the outbox was not empty, or the server could not be reached), the choice is **queued too**, right after it, and synced after it (section 14); the notice says *Saved to device · Pending sync*.
+- If the event change is refused after the transaction was saved, the transaction stays saved and the notice gives the reason (for example *Saved. The event choice was not changed: Only the wallet owner, or a member the owner allowed, can adjust event expenses.*).
 
 **Repeating events**
 
@@ -1065,7 +1272,7 @@ The summary of an Active or Ended event adds **Compared with normal**:
 - In an archived wallet the owner can still manage events, like its budgets (section 5), and adjustments stay allowed for the owner and permitted members.
 - **End now** (an Active event) sets the end date to today. An Upcoming event cannot be ended; it is edited or deleted. Dates of an Ended event can still be edited.
 - **Delete** asks for confirmation and removes the event and its category limits only. No transaction is ever changed or deleted.
-- Event writes, adjustments and the member permission need a connection, like other non-transaction data (section 14). They are never queued. Events, adjustments and the comparison are readable offline from the wallet's saved snapshot.
+- Event writes, adjustments and the member permission need a connection, like other non-transaction data (section 14). They are never queued, except the *Event* choice of the transaction form (above). Events, adjustments and the comparison are readable offline from the wallet's saved snapshot.
 - Data export and account deletion treat events, their category limits, cover, repeat, previous-event link and adjustments like budgets (sections 17.1, 17.2). Adjustments and the permission carry no creator.
 - An account or category in an event's cover cannot be deleted; the error names the event (the same as a category limit).
 
@@ -1095,10 +1302,11 @@ The summary is computed from the same figures as the event's progress, in intege
 - **By category:** a table with one row per top-level expense category that has spending or a category limit in any selected event, and a column per selected event with its spent there (and the limit where one is set); expenses of an unknown category on an *Uncategorized* row. Rows are ordered by their total over the selected events, highest first. The table scrolls inside its own container on a narrow screen; the page never scrolls sideways.
 - Every figure comes from the same functions as each event's summary and progress, with the wallet-wide linking (adjustments included) and pending outbox items counted the same way. Integer minor units; nothing is summed across events.
 - It needs nothing new from the server: it reads the events data the Events view already loads, so it works offline from the saved snapshot with the same stale note. Every current member sees it; it offers no writes.
+- **CSV:** two **Download CSV** buttons save the comparison on screen, built on the device (offline too) with the format of section 13.1 report 10: the totals (`event, start_date, end_date, days, status, budget, spent, left, used_percent, daily_average, currency`, one row per selected event newest first; *left* is negative when over, *used_percent* is the percentage shown and empty when none is shown, *daily_average* is empty while Upcoming) and the by-category table (`category, event, spent, limit, currency`, one row per category row and selected event, in the table's order; *Uncategorized* for that row; *limit* empty when none). File names `moneywhere-event-comparison-<from>-to-<to>.csv` and `moneywhere-event-comparison-categories-<from>-to-<to>.csv`, with the oldest selected start and the newest selected end as YYYY-MM-DD. Wallet names are not in the files.
 
 **Notifications** for events are in section 16.
 
-**Not in this version** (section 25): automatic creation of the next event, overlapping events with different covers, income or transfers counting toward an event, an event choice that is queued with an offline transaction, event comparisons across wallets or in the Reports tab, comparing payers across events, and a CSV of the comparison. Money can be set aside for an event with a linked reserved fund (section 12.3).
+**Not in this version** (section 25): automatic creation of the next event, overlapping events with different covers, income or transfers counting toward an event, adjustments from the event page while offline, a by-category comparison across wallets, and comparing payers across events. Events of several wallets are listed side by side in the Events report (section 13.1, report 19). Money can be set aside for an event with a linked reserved fund (section 12.3).
 
 ## 12.3 Reserved funds
 
@@ -1127,6 +1335,7 @@ created_by          system-set
 
 - **Reserve** adds money to the fund and **Release** takes it back. Each is an **entry** with an amount greater than zero, a date (today by default), an optional note and its creator. Entries are never transactions: they move no money, and income, spending, balances, Total Balance, Owed, Net Worth, Budgets, Events and the other Reports are unchanged by them; the Reserved funds report (section 13.1, report 16) shows them.
 - Entries cannot be edited. A mistake is corrected by an opposite entry, and the fund lists every entry with its date and creator.
+- A reserve entry written by *Reserve now* when an income plan is applied (section 12.4) is an ordinary reserve entry with a link to that allocation, set when it is created and never changed, and is marked **From income plan** in the fund's entry list. Removing the allocation or deleting the income clears the link and keeps the entry.
 - **Reserved** (per fund) = reserve entries − release entries − linked expenses, never shown below zero. When it would be below zero (for example two devices spent from the fund at the same time), the fund shows ₱0 reserved and *Overspent by ₱X*; reserving more covers that first.
 - **Progress** (only when a target is set) = Reserved ÷ target, shown as *Fully reserved* at 100% or more, with *Left to reserve* = target − Reserved, never below zero.
 - The reserve form refuses more than the account's **free** money (below); the release form refuses more than the fund's Reserved. These are UI rules: the server checks amounts but never balances, because balances depend on offline changes it cannot see.
@@ -1162,7 +1371,7 @@ Available to spend  = Total Balance − Reserved
 - Only the fund's creator (while still a member) or the wallet owner deletes a fund. The owner deletes an anonymized creator's funds.
 - Former members and non-members see nothing. A former member's funds and entries stay in the wallet and show *Former member*.
 - In an archived wallet funds can be created, edited, reserved, released and deleted like budgets (section 5), but nothing can be spent from them, because that is a transaction write.
-- Fund writes (create, edit, reserve, release, delete) need a connection, like other non-transaction data (section 14). Funds are readable offline from the saved snapshot.
+- **Reserve** and **Release** work offline: the entry is queued in the outbox and recorded when the device syncs (section 14). Creating, editing and deleting a fund need a connection, like other non-transaction data. Funds are readable offline from the saved snapshot.
 
 **Deleting**
 
@@ -1199,20 +1408,20 @@ End date        optional, on or after the start date; the last possible occurren
 - **At most one entry per occurrence.** The server enforces it with a unique key on (fund, `occurrence_date`). A second one, for example from another member or device, is refused with *"This reserve was already recorded."* Only a **reserve** entry can carry an occurrence date.
 - **Skip** marks one occurrence as handled without reserving. It is stored on the server and can be undone (*Unskip*). A skip is refused when an entry is linked to the occurrence; recording an entry for a skipped occurrence removes the skip, so the entry wins. Skip and reserve on the same occurrence cannot both succeed.
 - Changing the schedule affects only occurrences that are not handled. Removing it, or deleting the fund, never changes an entry; deleting the fund deletes its skips with it. Entries keep their occurrence date.
-- **Who can do what:** every current member adds, changes or removes a fund's schedule, and reserves or skips any occurrence. Former members, non-members and anon cannot. Schedule changes, Reserve and Skip need a connection, like every fund write; offline the buttons say so. In an archived wallet they are allowed like other fund writes, but archived wallets are not on the Dashboard or in the notification centre, so nothing is shown as due there.
+- **Who can do what:** every current member adds, changes or removes a fund's schedule, and reserves or skips any occurrence. Former members, non-members and anon cannot. *Reserve* works offline like any reserve entry (section 14). Schedule changes and Skip need a connection, like every other fund write; offline the Skip button says so. In an archived wallet they are allowed like other fund writes, but archived wallets are not on the Dashboard or in the notification centre, so nothing is shown as due there.
 - **Where it is shown:** the fund shows its schedule (*₱500 monthly from 1 Dec*) and next occurrence, and lists skipped occurrences with *Unskip*. The Dashboard's **Upcoming & due** card lists the selected wallet's due and upcoming scheduled reserves, after recurring occurrences and installment payments, as *Reserve for Christmas* with the fund's account, suggested amount and date, and *Reserve* and *Skip*. Scheduled reserves are never transactions, so they change no balance, income or spending.
 
 **Notifications**
 
 The notification centre (section 16) has a **Reserved funds** group for the wallet's funds: scheduled reserves due or upcoming, *Fully reserved*, a target date within 7 days or passed while not fully reserved, an overspent fund, and an over-reserved account.
 
-**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, and reserving automatically from income (income plans are advisory, section 12.4).
+**Not in this version** (section 25): automatic reserving without a confirmation, other schedule frequencies (yearly, twice a month), more than one schedule per fund, reserving across several accounts in one fund, counting Wishlist funding transfers as reserved, and reserving automatically from income (an income plan reserves only when a person ticks and confirms *Reserve now*, section 12.4).
 
 ## 12.4 Income plans
 
 An **income plan** says how an income should be used, such as *Normal Salary: Food 25%, Transport ₱3,000, Emergency fund 10%, Investments 10%*. Applying a plan to an income saves an **allocation** for that income, and the Budgets tab compares what was planned with what actually happened that month.
 
-**Income plans are advisory.** Saving or applying a plan **never** writes a transaction, a reserve entry or a budget, and never moves money. Balances, Total Balance, Reserved, Available to spend, Budgets, Events and Reports are unchanged by plans and allocations. A person who wants to act on a plan reserves money (section 12.3), sets a budget (section 12) or records a transfer themselves.
+**Income plans are advisory.** Saving or applying a plan **never** writes a transaction or a budget, and never moves money. Balances, Total Balance, Budgets, Events and Reports are unchanged by plans and allocations. The one exception is **Reserve now** (below): when a person applies a plan they may tick fund lines and confirm, which writes normal reserve entries in the same step; nothing is reserved without that tick and confirmation, and an automatic plan (section 9.3) never reserves. A person who wants to act on a plan otherwise reserves money (section 12.3), sets a budget (section 12) or records a transfer themselves.
 
 **Plans**
 
@@ -1252,6 +1461,17 @@ Amount        one of:
 - Line amounts are **computed from the income's current amount, never stored**. When the income's amount is edited later, percentage lines follow it. If the lines then add up to more than the income, the allocation shows *Over-allocated by ₱X*; nothing is refused or changed.
 - Deleting the income, or changing its type to expense or transfer, **deletes its allocation** on the server. Editing its date moves the allocation to the new month.
 - An allocation's destination that is later deleted stays as a line marked *Deleted category* or *Deleted fund*. Archiving a category or a fund's account changes nothing.
+- An allocation made automatically from a recurring income rule (section 9.3) is marked **automatic** (*Plan · Salary · automatic*). Otherwise it is like any other.
+
+**Reserve now (when applying)**
+
+- In the *Plan this income* preview, every **fund** line has a **Reserve now** box, **unticked** by default, showing the amount it would reserve (the line's amount for this income) and the fund's account. A line whose fund was deleted, or whose amount is ₱0, has no box.
+- The UI caps it like the reserve form (section 12.3): the ticked amounts held on one account cannot add up to more than that account's **Free** money (balances as the Dashboard counts them, pending outbox items included). Over it, the box's line says *Only ₱X free on GCash* and Apply is disabled. The server checks amounts but never balances.
+- With at least one box ticked the button reads **Apply and reserve ₱X**, and it first shows a **confirmation** listing each reserve (fund, account, amount, date) with *Reserve and apply* and *Back*. Nothing is written before that confirmation.
+- Confirming writes the allocation and **one reserve entry per ticked fund** in **one server call**, all or nothing: the amount is the line's amount computed on the server from the income's amount, the date is the income's date, there is no note, the creator is the person applying, and the entry is linked to the allocation. If the allocation is refused (for example *This income already has a plan.*), nothing is reserved. The server refuses a box for a fund that is not a line of the allocation, the same fund twice, and a line that comes to ₱0.
+- The entries are ordinary reserve entries (section 12.3): they raise the fund's Reserved, lower Available to spend, count in the Plans view's *Reserved this month* and in the Reserved funds report, are listed in the fund as **From income plan**, and are corrected by a release like any entry.
+- They are **never changed afterwards by the plan**: editing the allocation or the income's amount does not change them, and removing the allocation or deleting the income keeps them. The *Remove plan* confirmation of an allocation with reserve entries says *The ₱X reserved from this income stays reserved. Release it from the fund if you need to.*
+- Reserve now is offered only when applying, not when editing an allocation. It needs a connection like every plan and fund write. Who may use it is who may apply a plan (below); every current member may reserve into any fund of the wallet (section 12.3).
 
 **Who can do what**
 
@@ -1276,10 +1496,10 @@ For a wallet and a calendar month, the view combines the allocations of every in
 **Where it is shown**
 
 - The Budgets tab gets a fourth view, **Plans** (Monthly, Events, Reserved, Plans). It shows the monthly view for the chosen month (with the same month picker as *Monthly*), the month's allocations (income date, amount, payer, plan name, creator, with *Edit* and *Remove* when allowed), and the wallet's saved plans with *New plan*, *Edit* and *Delete*. Each plan shows its name, lines, the sum of its percentages and of its fixed amounts, and its creator.
-- In the transaction list an income with an allocation is marked **Plan · *name*** (or *Plan* when started blank), with *Edit plan* and *Remove plan* when allowed. An income without one shows *Plan this income* when allowed and online.
+- In the transaction list an income with an allocation is marked **Plan · *name*** (or *Plan* when started blank; *· automatic* when made from a recurring rule), with *Edit plan* and *Remove plan* when allowed. An income without one shows *Plan this income* when allowed and online.
 - Nothing is added to the Dashboard or the notification centre in this version.
 
-**Not in this version** (section 25): plans that write reserve entries, budgets or transfers when applied; wishlist items, events and debts as direct destinations (they are reached through a linked reserved fund); plans per income frequency or applied automatically to recurring income; plans across wallets; and plan suggestions from the user's own spending. Reports shows planned vs actual over a longer period in its **Income plans** report (section 13.1, report 15).
+**Not in this version** (section 25): plans that write budgets or transfers when applied; *Reserve now* when editing an allocation or later from an existing one; scaling a plan's fixed amounts by pay frequency (for example a monthly amount split over weekly pay); wishlist items, events and debts as direct destinations (they are reached through a linked reserved fund); plans across wallets; and plan suggestions from the user's own spending. Reports shows planned vs actual over a longer period in its **Income plans** report (section 13.1, report 15).
 
 ---
 
@@ -1304,13 +1524,13 @@ Transfers are excluded from both income and spending.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
-- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), installment payments, with Confirm (section 9.5), and scheduled reserves, with Reserve and Skip (section 12.3)
+- **Upcoming & due** recurring occurrences, with Confirm and Skip (section 9.3), installment payments, with Confirm (section 9.5), card interest charges, with Confirm and Not charged (section 7.2), and scheduled reserves, with Reserve and Skip (section 12.3)
 
 - **Needs attention** also lists cards over their limit, credit accounts with something owed whose payment is due within 7 days (section 7.1), and over-reserved accounts (section 12.3).
 
 - **Reserved** and **Available to spend** (Total Balance − Reserved), shown only when the wallet has at least one reserved fund, and *₱X reserved* on each asset account that holds a fund (section 12.3).
 
-- **Wishlist** card with the selected wallet's open wishlist items and a link to the Wishlist tab (section 9.4), shown only when the wallet has an open item. Wishlist actions stay on the Wishlist tab.
+- **Wishlist** card with the selected wallet's open wishlist items and a link to the Wishlist tab (section 9.4), shown only when the wallet has an open item. It offers Keep, Drop, Ask me later, Add funds and Mark bought for the items it shows; every other wishlist action stays on the Wishlist tab.
 
 The dashboard should prioritize decision-making rather than raw accounting information.
 
@@ -1445,6 +1665,15 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - A selected wallet left out of Net Worth (report 5) is **named and left out** of the whole forecast, never counted as zero. **Empty state:** *Not enough history to forecast yet: a forecast needs at least one full month of transactions.* when no included wallet has a basis month.
    - **CSV:** *Download CSV* saves the forecast table (*Month, Expected income, Expected spending, Expected net, Projected Net Worth*) as `moneywhere-forecast-<from>-to-<to>.csv` with the three forecast months, in the same format as the other report CSVs.
 
+**Events** (added to the reports above)
+
+19. **Events.** The events (section 12.2) of the selected wallets that share at least one day with the period, side by side. It writes nothing and changes no other report.
+   - **Rows:** one per event, newest start first, labelled with its wallet when several wallets are selected: name, dates, days, status, budget, spent, *Left* or *Over by*, the percentage used and the daily average, **exactly the Compare events totals** (section 12.2): the same functions, with that wallet's cover, adjustments and pending items counted the same way. Each row is its **whole event**, also days outside the period; a note says so when an event crosses the start or end of the period. Nothing is summed across events or wallets. A table only, no chart; the detail month is not used.
+   - **Wallet-wide:** the *Whole wallets / My share* toggle does not change this report, as for Budget performance.
+   - **Data:** each selected wallet's events snapshot, the same per-user one the Events view saves (every member can already read it), plus this device's pending outbox items and waiting event choices (section 14). Event changes are not broadcast: they show on **Refresh**, after a sync, or on the next open. A wallet whose events cannot be loaded and have no snapshot, or whose snapshot was saved before adjustments were kept, is **named and left out** (*Events leave out Family: its events aren't saved on this device yet*), never shown as having no events.
+   - **Empty state:** *No events in this period.*
+   - **CSV:** *Download CSV* saves the table as `moneywhere-events-<from>-to-<to>.csv` with the columns `wallet, event, start_date, end_date, days, status, budget, spent, left, used_percent, daily_average, currency` (as in the Compare events totals CSV), same format as the other report CSVs.
+
 The member report needs each transaction's payer and the names of the wallets' current members, so the reports data and its device snapshot now keep `paid_by_user_id` and those members' display names (no email, no avatar). Both are already visible to every member of the wallet. A snapshot saved before this change has neither: offline, the member report names that wallet and leaves it out, never counting its money as *Former member*.
 
 **Rules**
@@ -1475,7 +1704,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 
 The application must support offline transaction entry.
 
-Offline writes cover **transaction create, edit and delete**, and **setting, changing and removing a monthly budget** (Monthly budgets below). Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
+Offline writes cover **transaction create, edit and delete**, **setting, changing and removing a monthly budget** (Monthly budgets below), and **reserving into and releasing from a reserved fund** (Reserve and release below). Receipts (section 9.7) need a connection and are never queued. Wallet, account, category and membership changes, and every other non-transaction write, require a connection (**offline writes for the rest of non-transaction data are Deferred**, section 25).
 
 When offline:
 
@@ -1524,8 +1753,9 @@ Transactions must not be silently lost.
 **Wishlist (section 9.4):**
 
 - *Add funds*, *Withdraw* and *Mark bought* work offline. They queue normal transaction CREATEs with a new client UUID and the `wishlist_item_id` link. Funded, Left, the Bought status and the Total Balance hint include pending outbox items at once.
-- Creating, editing and deleting items, Keep, Drop and *Ask me later*, and the Profile income declaration need a connection. They are never queued.
-- The Dashboard's *Wishlist* card reads the same snapshot, so it shows offline and counts pending outbox items like the tab.
+- Creating, editing and deleting items (including the link), Keep, Drop and *Ask me later*, logging and deleting prices, and the Profile income declaration need a connection. They are never queued.
+- The Dashboard's *Wishlist* card reads the same snapshot, so it shows offline and counts pending outbox items like the tab. Its Add funds and Mark bought work offline; Keep, Drop and Ask me later are disabled offline.
+- The snapshot also keeps each item's link and price entries, so they show offline. A snapshot saved before price history existed shows no prices until the tab loads again.
 - The Wishlist tab works from a per-user snapshot of the items the user can see, saved when it last loaded, plus server and outbox transactions. It is removed on sign-out like every other snapshot. The income declaration is kept in that user's snapshot so work time shows offline.
 - A replay that hits the one-purchase key becomes **BLOCKED** with *"This item was already bought."* It is never retried, dropped or turned into a different transaction. Outbox items in every status count as the purchase on this device, so the item is not bought twice here. Dismissing the blocked item lets the device show the server's state again.
 - A replay for an item that was deleted in the meantime is recorded without the link. A replay for a wallet that was archived meanwhile is BLOCKED, as for any transaction.
@@ -1538,6 +1768,13 @@ Transactions must not be silently lost.
 - Creating a plan (both card paths and loan schedules), changing it, ending, resuming and deleting it need a connection and are never queued. *Pay in installments* is offered only when online and, for an existing expense, only when it has no pending outbox item.
 - Payments are computed on the device from a per-user, per-wallet snapshot of the wallet's plans, saved with the recurring snapshot, plus server and outbox transactions. It is removed on sign-out like every other snapshot.
 - A replay that hits the (plan, number) key becomes **BLOCKED** with *"This payment was already recorded."* It is never retried, dropped or turned into a different transaction. A replay for a deleted plan is recorded without the link; for an archived wallet it is BLOCKED, as for any transaction.
+
+**Card statements and interest (section 7.2):**
+
+- *Confirm* of an interest charge works offline. It queues a normal expense CREATE with a new client UUID and `interest_statement_date`; the charge counts as handled on this device at once. Outbox items in every status count as handling it, as for recurring occurrences.
+- Card terms and *Not charged* / *Undo* need a connection and are never queued.
+- Statements, minimum payments, interest and charges are computed on the device from the card terms and *Not charged* marks (saved with the recurring snapshot, per user and wallet) plus the card's server and outbox transactions, so pending payments and expenses move them at once. Without a snapshot the statement is not shown, never shown as ₱0.
+- A replay that hits the (account, statement date) key becomes **BLOCKED** with *"This interest charge was already recorded."* It is never retried, dropped or turned into a different transaction. A replay whose card lost its terms meanwhile, or whose account is no longer a Credit Card, is BLOCKED with *"This card no longer has card terms."*; for an archived wallet it is BLOCKED, as for any transaction.
 
 **Notifications (section 16):** the centre is computed on the device from the snapshots the Dashboard, the Upcoming & due card and the Wishlist already save (the current month's dashboard data and the recurring rules and skips per wallet, and the wishlist), plus outbox items counted as those pages count them, so it works offline. A wallet without a snapshot is named in a note and left out. Co-member activity needs a connection. Read keys and *last seen* are a per-user record in the same IndexedDB store, removed on sign-out. Opening the centre never queues anything.
 
@@ -1555,7 +1792,18 @@ Example:
 
 Conflict handling must be deterministic and tested.
 
-**Reserved funds (section 12.3):** creating, editing, reserving, releasing and deleting funds, and changing a reserve schedule, reserving or skipping a scheduled reserve, need a connection and are never queued. *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions, so a queued linked expense lowers Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
+**Reserved funds (section 12.3):** creating, editing and deleting funds, changing a reserve schedule, and skipping or unskipping a scheduled reserve need a connection and are never queued. Reserve and release entries, including *Reserve* on a scheduled reserve, are queued (Reserve and release below). *Spend from fund* records an expense through the outbox, so it works offline. Reserved, Free and Available to spend are computed on the device from a per-user, per-wallet snapshot of the wallet's funds and entries, saved with the dashboard snapshot, plus server and outbox transactions and queued entries, so a queued linked expense or entry moves Reserved at once. The snapshot is removed on sign-out like every other snapshot. A snapshot saved before this change has no funds: the Dashboard then shows no Reserved figure for that wallet until it loads again, never ₱0 reserved.
+
+**Reserve and release (section 12.3):**
+
+- **What works offline:** every current member reserves into and releases from any fund of the wallet that is saved on this device, including *Reserve* on a due or upcoming scheduled reserve (with its occurrence date). Offline the page uses the fund list saved on this device; the server checks membership and the fund again when the item syncs. The form keeps its caps (reserve ≤ Free, release ≤ Reserved), counted with pending items.
+- **One write path:** online and replayed entries both go through one server call. Each entry has a client-generated UUID, made once on the device. Entries are never edited, so there is no version: replaying the same item (lost response, two tabs) finds its own entry and counts as done, never writing a second one. Online with an empty outbox the entry is sent at once; offline, with other items waiting, or when the server can't be reached, it is queued with the same id. Queued entries replay in the same oldest-first run as transactions and budgets.
+- **No changes while queued:** like a sent entry, a queued entry can't be edited or removed; a mistake is corrected by an opposite entry (section 12.3), which can also be queued.
+- **The fund was deleted meanwhile (the server wins):** the item becomes **CONFLICT** with *"This fund was deleted, so the entry was not recorded."* It is never retried and stays visible until the user dismisses it.
+- **Rejected entries:** a replay from someone who is no longer a member of the wallet (*"Only members of this wallet can reserve or release money."*), for a scheduled reserve another member or device already recorded (*"This reserve was already recorded."*), or that breaks an entry rule becomes **BLOCKED** with a plain message: never retried, never dropped, never rewritten. The user dismisses it. An archived wallet does not block it, because fund writes are allowed there (section 12.3).
+- **While pending:** waiting entries (pending, syncing, failed) count at once wherever Reserved is shown through the device's fund figures: the Dashboard (Reserved, Available to spend, *₱X reserved* per account), the Reserved view and the fund page, the Accounts page, a linked wishlist item or event, the Upcoming & due card and the notification centre. A queued *Reserve* on a scheduled reserve marks that occurrence handled at once. The fund page lists a waiting entry with *Saved on this device · waiting to sync*. BLOCKED and CONFLICT entries count nowhere and are listed on the Reserved view (and their fund's page) with their message and **Dismiss**. The header sync status counts them. The Reserved funds and Income plans reports and the Plans view use the server's entries and update after sync.
+- **A synced entry counts once:** an entry the server already has and the saved snapshot lists is never counted again from the outbox.
+- **Sign-out and other users:** queued entries stay on the device for the user who made them and sync when that user signs in again; they are never sent for another user. Like any outbox item, they refuse account deletion (section 17.2), and wallet archive and delete for their wallet. Deleting a fund is refused while this device has a queued entry for it, in any status (*"This device has entries for this fund that haven't synced yet. Sync them or dismiss their warnings first."*).
 
 **Split mode (section 9.6):**
 
@@ -1565,14 +1813,25 @@ Conflict handling must be deterministic and tested.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a transfer makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the transaction again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*. The same applies to a snapshot whose splits have no transaction type (saved before incomes could be split, section 9.6).
 - The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
-- Mode changes and settlements need a connection and are never queued, including a settlement with a transfer. A queued edit or delete of a settlement's transfer is BLOCKED at sync (section 9.6).
+- Mode changes and settlements need a connection and are never queued, including a settlement with a transfer, in this or another wallet, and linking a transfer already recorded. A queued edit or delete of a settlement's transfer is BLOCKED at sync (section 9.6).
 - Reports' *Whose share* and *My share* views and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
 **Event follow-ups (section 12.2):** event changes, adjustments, *Create next* and the member permission need a connection and are never queued. Adjustments are offered only for transactions saved on the server. The events snapshot keeps each event's cover, repeat, previous event and adjustments, the expenses added from outside the events' dates, the 90-day baseline rows the comparison needs, and who may adjust. Pending outbox items count as before; a pending edit that moves an added expense keeps it in its event. A snapshot saved before this change has none of these: every event then reads as covering everything with no adjustments, and the comparison says *Comparison needs a connection*, until the next load.
 
-**Event choice and comparing events (section 12.2):** the transaction form's *Event* choice is shown only online with server-loaded event data; the transaction itself is queued as before, and the event change is sent only after the transaction reached the server, never queued. *Compare events* reads the events snapshot and works offline.
+**Event choice and comparing events (section 12.2):** *Compare events*, its CSVs and the Events report read the events snapshot and work offline. The transaction form's *Event* choice works offline:
+
+- **When:** it is offered offline from the events snapshot saved on this device (a snapshot saved before adjustments were kept does not offer it), with who may adjust taken from that snapshot, and also when editing an expense that has a pending outbox item.
+- **Queued with the transaction:** when the transaction is queued, a changed choice is queued as its own outbox item in the same outbox, after the transaction's item, and replayed in the same oldest-first run after it. Online with the transaction saved, it is sent at once through the same server call; when the server can't be reached it is queued with the same id, so a lost response is safe.
+- **One server call, safe to replay:** the call sets the expense's event state (*By date*, *Add to* an event, *No event*) in one step, given the event the expense's date gave on the device and the state the user started from (the event it was added to, and whether it was excluded from the date's event). When the expense is already in the chosen state the call counts as done, so replaying it never changes anything twice. It stores no creator.
+- **One open choice per expense:** a new choice for an expense whose choice is waiting and was never sent replaces it, and choosing the state the expense started from drops it. A choice that was already sent, or shows a sync warning, cannot be changed until it syncs or the warning is dismissed; the transaction is still saved and the notice says the event choice was not changed. Deleting the expense on this device drops its never-sent choice.
+- **Conflicts (the server's version wins):** when the expense's event state was changed by someone else first, or the chosen event or the date's event was deleted, the item becomes **CONFLICT** with *"The event choice was not applied: this expense's event was changed by someone else first, or the event was deleted. The server's version was kept."*: never retried, visible until dismissed.
+- **Rejected choices:** a replay from someone no longer allowed to adjust, or for an expense that is no longer an expense, becomes **BLOCKED** with *"Only the wallet owner, or a member the owner allowed, can adjust event expenses."* or *"Only an expense can count toward an event."*; never retried or rewritten, dismissed by the user. When the expense's own outbox item is BLOCKED or CONFLICT, its choice is not sent and becomes BLOCKED with *"The expense did not sync, so its event choice was not sent."* A choice for an expense that was deleted meanwhile counts as done (deleting removes its adjustments anyway).
+- **While waiting:** the Events view, event pages, *Compare events*, the Events report and the Dashboard's event card count the expense in the chosen event at once; on the event page it offers no adjustments until it syncs. CONFLICT and BLOCKED choices are left out of the figures and listed on the Events view with their message and **Dismiss**. The header sync status counts them. Event notifications use the server's adjustments and update after sync.
+- **Sign-out and other users:** as for budget items: kept on the device for the user who made them, never sent for another user, and, like any outbox item, they refuse account deletion and the archive or delete of their wallet.
 
 **Income plans (section 12.4):** creating, editing and deleting plans, and applying, editing and removing allocations, need a connection and are never queued. *Plan this income* is offered only for an income saved on the server with no pending outbox item. The Plans view works from a per-user, per-wallet snapshot of the wallet's plans and allocations, saved with the dashboard snapshot and removed on sign-out like every other snapshot; Spent and Reserved this month include pending outbox items as on the Budgets view. A queued edit that changes an allocated income's amount or date is replayed like any edit and the allocation follows it; one that changes its type deletes the allocation on the server. A snapshot saved before this change has no plans: the view then says *Plans need a connection* for that wallet, never *No plans yet*.
+
+**Income plan actions (sections 9.3, 12.4):** *Reserve now* is part of the online Apply call and is never queued. The *Income plan* of a recurring rule is a rule change and needs a connection. A confirmation saved offline is queued as before and carries nothing extra: its automatic plan is applied by the server when the item syncs, using the rule's plan at that moment. Free money for the *Reserve now* cap counts pending outbox items as the reserve form does. A funds snapshot is not needed offline, because Apply is online only.
 
 **Reports (section 13.1)** are read-only and work offline. When the server can't be reached, they use a per-user, per-wallet snapshot of the wallet's transactions, categories and budgets, saved on this device the last time Reports loaded that wallet. Pending outbox items are overlaid with the same projection as the Dashboard. A snapshot is removed on sign-out like every other snapshot. A wallet that has no snapshot is named in a note and left out of the totals.
 
@@ -1605,6 +1864,7 @@ Server-side authorization remains authoritative.
 | Bills & dues | *Visa: Laptop · payment 3 of 12 is due* / *on Dec 9* | an installment payment is Due or Upcoming (section 9.5) |
 | Bills & dues | *Visa: ₱12,000 owed. Due in 3 days.* | a credit account with something owed whose next due date is within 7 days (section 7.1) |
 | Bills & dues | *Visa is over its credit limit* | a card's limit status is Over limit (section 7.1) |
+| Bills & dues | *Visa: interest · Nov 15 statement is due* / *on Dec 15* | a card interest charge is Due or Upcoming (section 7.2) |
 | Budgets | *Food reached 80% of its budget* | a budget of the **current month** is Warning (section 12) |
 | Budgets | *Food is over budget* | a budget of the current month is Exceeded, including a limit of zero or below (section 12.1) |
 | Wishlist | *Still want the Bike?* | the item's status is Still want it? (section 9.4) |
@@ -1650,7 +1910,7 @@ Server-side authorization remains authoritative.
 
 **Read state**
 
-- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*), or for splits the wallet and *owe* or *owed*, the reminder's open-since date and 30-day period (plus the payer for a creditor's reminder), or the settlement id. Amounts are never part of a key, so a balance that grows stays read until its state changes or the next reminder. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
+- Every notification has a stable key from what it is about and its state, for example the rule and occurrence date plus *due* or *upcoming*, the budget's category, month and level (*80%* or *exceeded*), the account and due date, the card and statement date plus *due* or *upcoming* for an interest charge, the wishlist item and event, the fund and its event (scheduled reserve with date and *due* or *upcoming*, *full*, *target soon* or *target passed*, *overspent*), or the over-reserved account, or the event and its state (*starts soon*, *80%*, *exceeded*, or the category and *exceeded*), or for splits the wallet and *owe* or *owed*, the reminder's open-since date and 30-day period (plus the payer for a creditor's reminder), or the settlement id. Amounts are never part of a key, so a balance that grows stays read until its state changes or the next reminder. A change of state (upcoming → due, 80% → exceeded) is a new, unread notification.
 - **Opening the centre marks every notification shown as read.** The badge counts the unread ones. A condition that clears and later comes back is unread again.
 - Read keys and *last seen* are kept on this device in IndexedDB, per user, and removed on sign-out like every snapshot (section 14). Nothing is stored on the server, so another device has its own read state.
 - Read keys whose notification is no longer listed are dropped, except for a wallet whose data could not be loaded this time, so a temporary failure never turns old notifications unread.
@@ -1707,9 +1967,9 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules and their skipped occurrences (section 9.3), installment plans (section 9.5), reserved funds with their reserve schedule, entries (with their occurrence date) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), and all transactions of those wallets (with their recurring, wishlist, installment and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id (section 9.6); income plans with their lines and allocations with their lines and income transaction id (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules (with an income rule's plan id) and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date and income plan allocation id) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id and that transfer's wallet id (section 9.6); income plans with their lines and allocations with their lines, income transaction id and whether they were applied automatically (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
-- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox.
+- Excludes other users' email or profile fields, authentication data, invite tokens and the offline outbox. Receipt files and their records (section 9.7) are not exported.
 - Export is offered before account deletion.
 
 ## 17.2 Account deletion
@@ -1725,9 +1985,11 @@ Principle: preserve valid financial records for other members, and remove the de
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. In a rule's split template the user becomes an anonymous (null) participant, which confirming drops like a former member. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
+| Wishlist price entries (section 9.4) | Deleted with a deleted private item. On items in a wallet they are **retained** with `created_by` anonymized; the owner or the item's creator can delete them. |
 | Reserved funds, their entries and skipped scheduled reserves (section 12.3) | **Retained** with `created_by` anonymized. Only the owner can delete an anonymized fund. Funds of a wallet deleted with the account go with it. |
 | Split shares and settlements (section 9.6) | **Retained** with the user anonymized (null) as participant, settlement party and `created_by`, so the other members' balances do not change. They show as *Deleted account*. Only the owner can delete an anonymized settlement. |
 | Income plans and allocations (section 12.4) | **Retained** with `created_by` anonymized. Only the owner can manage an anonymized plan or allocation. Those of a wallet deleted with the account go with it. |
+| Receipts (section 9.7) | Those of wallets deleted with the account are deleted (files first). In wallets the user leaves they are **retained** with `uploaded_by` anonymized. |
 | Profile and avatar data | Deleted, including the income declaration (section 9.4). |
 | Pending offline mutations | Deletion is **blocked** while the local outbox has pending mutations: *"Sync or discard pending changes first."* Pending changes are never discarded automatically. |
 | Archived wallets | Treated exactly like active wallets in every row above (blocking, deletion with the account, membership ending). |
@@ -1758,7 +2020,7 @@ Security requirements:
 - Input validation
 - Server-validated payer membership (section 9.1)
 
-File storage, file upload validation and private receipt storage are **Deferred** with Receipts (section 25).
+Receipt files (section 9.7) are kept in a private storage bucket whose access rules follow wallet membership and the transaction's rules; type, size and count are validated on the server, not only on the device.
 
 Wallet invitations must not expose predictable or reusable authorization tokens.
 
@@ -1915,6 +2177,7 @@ Test:
 - Live updates: a change on a selected wallet shows the banner and changes no figure until Refresh; Refresh keeps period, detail month and toggle; unselected wallets are not subscribed; subscriptions end on leaving Reports
 - My part in Budget performance: a budget's My part equals the user's report-13 spending in its category and subcategories; split by stored share, unsplit only when the user paid; spending outside budgeted categories not counted; whole-wallet figures unchanged in both views; settlements never counted; pending with a split counts, blocked and conflicted do not; a wallet without payers or splits named and left out; CSV column follows the toggle
 - Forecast: basis = the last three full months, fewer for a wallet that started later, none gives the empty state; averages rounded down to the centavo; equals Monthly Income and Total Spent of the basis months; several wallets sum per-wallet figures; still-expected this month never below zero; Projected Net Worth = today's Net Worth + remaining expected net, transfers ignored; independent of the period; pending counted, blocked and conflicted not; a wallet left out of Net Worth named and left out; CSV equals the table
+- Events report: events sharing a day with the period (one ending the day before or starting the day after is left out), newest first, wallet label with several wallets; figures equal Compare events totals; whole event with the edge note; pending items and waiting choices counted; toggle changes nothing; a wallet without a snapshot or with an old one is named and left out; empty state; CSV equals the table
 - Income plans report: each wallet and month equals the Plans view's monthly view (Income, Planned, Unallocated, without a plan, per-destination Spent and Reserved this month); several months and wallets sum; period actual counts only months with a planned amount; categories, funds and Other labels stay per wallet and are labelled with the wallet; deleted destinations planned only; pending outbox income and expenses counted, blocked and conflicted not; the My share toggle changes nothing; a wallet without a plans or funds snapshot offline is named and left out; empty state; both CSVs equal the tables
 
 ### Wishlist
@@ -1929,6 +2192,9 @@ Test:
 - Wallet and funding account cannot change once linked transactions exist; funding account must be an asset account of the item's wallet
 - Work time: hourly rate rounding, less than 1 hour, hours, weeks, no declaration; uses the viewer's own declaration
 - Total Balance hint at, below and above the amount left, including pending outbox items
+- Card actions: Keep, Drop and Ask me later on a Still want it? item (disabled offline, by a member who did not create the item, the card reloads and a dropped item leaves it); Add funds and Mark bought on Waiting and Planned items open the same prefilled form as the tab (with the item's fund link on Mark bought), work offline, are hidden in an archived wallet and without a funding account (Add funds), and return to the Dashboard after saving
+- Link: https and http accepted; other schemes (javascript:, data:, ftp:), spaces and over 2,000 characters refused by the server and the form; cleared with an empty field; opens in a new tab with no referrer; shown as the host name; private item's link visible to its creator only
+- Price history: any member logs a price (also on another member's item and in an archived wallet); amount > 0 and a seen date not in the future; target unchanged; latest by seen date then logged time, lowest with two or more; delete own entry, item creator or owner deletes any, another member cannot; a former member cannot read or write, their entries stay; another wallet's member and anon see nothing; entries follow a moved or private item (then visible to the creator only) and go with a deleted item or wallet; account deletion keeps wallet entries anonymized and deletes a private item's; offline from the snapshot, writes disabled
 - RLS: a private item is visible and writable only by its creator (another user, a co-member and anon denied); a wallet item is visible and editable by every current member and denied to non-members, former members, other wallets and anon; delete, unassign and move by creator or owner only (owner also for anonymized); the income declaration is readable and writable by its owner only and never through co-member functions
 - Account deletion deletes private items and anonymizes wallet items; export includes visible items, link fields and the user's own declaration only
 
@@ -1950,8 +2216,20 @@ Test:
 - Creating from the form records purchase, fee and plan atomically (a failure leaves nothing); converting an expense records fee and plan; an expense in two plans, an income, a transfer, an expense of another account type or wallet, and a pending expense are refused; a retried call with the same ids is idempotent; loan schedules have no purchase or fee; archived wallet refuses creation
 - Confirm records a normal transfer with the link fields (server path and outbox replay); the link cannot be changed by an edit; a second confirmation is rejected and becomes BLOCKED; a confirmation for another wallet's plan, a wrong destination or a number outside 1..N is refused; a deleted plan records without the link; deleting a payment makes it due again
 - Owed, Net Worth, Total Spent and budgets: the purchase and fee are spending at purchase; payments are transfers and never spending
+
+### Card statements and interest
+
+- Statement dates: statement day 1, 15, 28 and 29-31 in short months and Feb 29; Track from on and between statement days; December to January; due date after the statement date (due day before, after and equal to the statement day)
+- Statement balance counts transactions dated on or before the statement date only; a card in credit gives ₱0; paid toward it counts transfers in and incomes from the day after the statement date through the due date, never expenses; status Nothing to pay, Paid in full, Minimum paid, left to pay, Not paid in full after the due date
+- Minimum payment: percentage only, amount only, both (larger wins), capped at the statement balance, none without terms; round half up at .5 and just below
+- Interest: none when paid in full by the due date, none without a rate, rounded half up, ₱0 result gives no charge; dated the next statement date; a confirmed charge counts in the next statement; overflow guard on amount × rate (Can't compute, never a clamped figure)
+- Charges: due, upcoming, handled by server link, outbox item in any status or Not charged; cap of 12 due with the earlier count; a change of terms affects only unhandled charges
+- Confirm records a normal expense with the link (server path and outbox replay); a second confirmation is rejected and becomes BLOCKED; the link cannot be changed and the account and type of a linked expense cannot change; a link on an income, a transfer, a non-card account or a card without terms is refused; deleting the expense makes the charge due again; a confirmation for a charge marked Not charged removes the mark
+- RLS: the owner sets, changes and removes card terms; a member, a non-member, a former member and anon cannot; a Loan or asset account and a card without a due day refuse terms; a type change away from Credit Card removes them and removing the due day is refused while they exist; any current member marks and undoes Not charged, a non-member, a former member and another wallet's member cannot; Not charged is refused while a linked expense exists and in an archived wallet
 - RLS: owner and member create; member changes/ends/deletes own only; owner manages all including anonymized; any member confirms; non-member, former member, other wallet and anon denied on plans and linked inserts; the plan's fixed fields cannot be updated; an account used by a plan cannot be deleted
 - Account deletion anonymizes plans; export includes plans and link fields
+- Loan interest: level payment and each interest rounded half up, remainder on the last payment, principal parts sum to the principal and the final balance is 0 (worked example; 1 bp and 100%; N = 2 and 60; large principal near the safe limit; refused too-small and over-limit schedules); a rate of 0 gives exactly the plain schedule; rate parsing (two decimals, bounds, no floats); device and server compute identical schedules for a grid of inputs
+- Loan interest recording: confirming a linked payment records the interest expense in the same insert (online and outbox replay), a replay records it once, an unlinked or deleted-plan payment records none, deleting the payment deletes it, editing the payment leaves it; a card plan with a rate, a rate without a category, a category of another wallet or an income category, and changing the rate are refused; RLS: owner and member create schedules with a rate; member changes the interest category of own plans only, owner of all; non-member, former member, other wallet and anon denied; a category used by a plan cannot be deleted
 
 ### Events
 
@@ -1968,8 +2246,10 @@ Test:
 - Repeat: next dates for every year and every N months, Feb 29 and day 31, same length; *Create next* only once Ended and only until a next exists; one next per event; deleting either end removes the link
 - Comparison: 90-day window, days of other events and before the wallet left out, expenses counted in any event left out, under 7 days says not enough history, rounding down, previous event figures
 - Notifications: starts within 7 days (day 8 not, day 0 Active), 79%/80%/99%/100% for an Active event only, category limit over only when Exceeded
-- Event in the transaction form: shown only for an expense, to the owner or an allowed member, online with server data, active wallet, not for installments or a pending expense; starting state for added, excluded and by-date; the by-date hint follows date, account and category; By date / Add to / No event send exactly the needed adjustments in order (remove before exclude) and nothing when unchanged; a queued save sends nothing; a refused adjustment keeps the transaction
-- Comparing events: default selection (newest six Active or Ended) and series selection both ways; totals equal each event's summary; by-category rows and order, limits, Uncategorized; adjustments and pending items counted; offline from the snapshot
+- Event in the transaction form: shown only for an expense, to the owner or an allowed member, online with server data or offline from a current snapshot, active wallet, not for installments; starting state for added, excluded, by-date and a waiting choice; the by-date hint follows date, account and category; By date / Add to / No event send exactly one call with the start state and nothing when unchanged; a queued save queues the choice after it; a refused choice keeps the transaction
+- Comparing events: default selection (newest six Active or Ended) and series selection both ways; totals equal each event's summary; by-category rows and order, limits, Uncategorized; adjustments and pending items counted; offline from the snapshot; both CSVs equal the tables (negative *left* when over, empty percentage and daily average where none is shown, Uncategorized, empty limit), file names from the oldest start and newest end
+- Queued event choice: queued after a queued transaction and replayed after it; sent at once when the transaction is saved; a lost response replays as done; one open choice per expense (replace, drop when back to the start state, busy when sent or warned); deleting the expense drops it; conflict when someone changed the state first or an event was deleted; blocked when no longer allowed, not an expense or the transaction did not sync; never sent for another user; counted while waiting, left out when CONFLICT or BLOCKED; offline offered only from a current snapshot
+- RLS for the event choice call: owner and allowed member succeed; a plain member, a former member, a non-member, anon, another wallet's transaction or event refused; idempotent replay; base mismatch is a conflict and changes nothing
 
 ### Reserved funds
 
@@ -1981,6 +2261,7 @@ Test:
 - Server: a fund link on income, a transfer, another account or another wallet's fund is refused; a credit account for a fund is refused; account change refused while the fund has linked expenses; a wishlist item or event links to at most one fund and to the fund's wallet only; deleting the item or event clears the link; an account holding a fund cannot be deleted
 - RLS: owner and member create, edit, reserve and release; member deletes own fund only; owner deletes any including anonymized; entries cannot be updated; non-member, former member, another wallet and anon are denied on funds, entries and linked inserts; archived wallet allows fund writes but refuses linked expenses
 - Account deletion anonymizes funds and entries; export includes funds, entries and the link field
+- Offline reserve and release: queued and replayed in order with transaction and budget items; replaying the same item (lost response, two tabs) writes one entry; online with an empty outbox sent at once, a network failure queues the same id; pending entries move Reserved, Free, Available, the account and linked item/event figures, the Upcoming & due card and the notifications at once, BLOCKED and CONFLICT do not; a synced entry still in the outbox counts once; a queued scheduled reserve handles its occurrence; CONFLICT when the fund was deleted first; BLOCKED for a former member, a non-member, an occurrence already recorded and an invalid entry, never dropped; items never sent for another user and kept across sign-out; fund delete, wallet archive/delete and account deletion refused with a queued entry; server: owner and member allowed, non-member, former member, another wallet's fund and anon refused with nothing written
 - Scheduled reserving: weekly and monthly every N with the month-end rule; due, upcoming and handled (entry or skip); 12-per-fund cap with the earlier-count note; nothing due or upcoming while fully reserved and listed again when Reserved drops; no target follows the end date only; suggested amount = min(amount, Left to reserve); the Free cap still applies
 - Server: schedule fields all set or all empty; one entry per (fund, occurrence date), a second is refused; an occurrence date only on a reserve entry; skip refused when an entry exists; an entry removes the skip; concurrent skip and reserve cannot both succeed; deleting the fund deletes skips and never changes entries
 - RLS for schedules and skips: owner and member set, change and remove schedules and skip or unskip; non-member, former member, another wallet and anon are denied
@@ -2012,6 +2293,7 @@ Test:
 - Split income: the receiver owes each other participant their share (nets and pairs with the opposite sign to an expense), receiver in and not in the split, leftover centavos to the receiver; nets add up to zero and each member's pairs add up to their net with expenses, incomes and settlements mixed; a new income starts *Not split*, a new expense *Split equally*; a type change between expense, income and transfer removes the split and a new one can be set in the same edit (server and form); pair detail shows *Split income* / *Income*; open-since date counts split incomes; an income rule's template prefills confirm (new income rule starts *Not split*); offline create and edit replay with the income, BLOCKED when a participant left; income plans and every other figure use the full amount; an old snapshot without transaction types is treated as one without splits (Balances need a connection, notifications and *Whose share* leave it out); export includes income splits
 - Converted-expense fee: in a Split wallet the fee starts from the expense's split (Equal and Percentage carried, Exact to Equal, unsplit to unsplit); a former or anonymized participant is dropped with the note (Equal recomputed, Percentage shows what is missing and blocks Save, none left gives *Not split*); the method can be changed before saving; no section in a Shared Log wallet or without a fee; the server records the fee split with the plan in one call and refuses the whole call when the split is invalid
 - Settlements with a transfer: payer, receiver and owner record one; another member, non-member, former member and anon are denied; the two accounts must be different accounts of the settlement's wallet (another wallet's account, same account, unknown account refused); settlement and transfer are created together or not at all (an invalid transfer records no settlement); a retry with the same id returns the same settlement and creates one transfer, the same id with other inputs is refused; the transfer has the settlement's amount, date and note, no category or payer, and the recorder as creator; a direct edit or delete of the transfer is refused (MW024) for the recorder and the owner; deleting the settlement deletes the transfer (recorder or owner) and another member cannot delete either; refused while archived (record with a transfer, delete one with a transfer), plain settlements still allowed; account deletion anonymizes both and keeps the link; a whole-wallet delete removes both; balances, pairs and suggestions unchanged compared with a plain settlement; account balances move like a transfer, budgets and reports unchanged; a queued edit of the transfer becomes BLOCKED; the form offers only this wallet's accounts, requires two different ones and is hidden while archived; export includes the link
+- Settlement transfers in another wallet and linking: a member of both wallets records one (payer, receiver, owner of the settlement's wallet); a member of only the settlement's wallet, or only the transfer's wallet, a former member of either, a non-member and anon are refused, also for linking; accounts split over two wallets refused; either wallet archived refused; settlement and transfer created together or not at all, retry idempotent, same id with other inputs refused; the lock (MW024) holds for the other wallet's owner; deleting: the transfer is deleted when the deleter may delete it there, kept unlinked when they may not (owner of the settlement's wallet who is not a member of the other, recorder who left it), refused while the transfer's wallet is archived and they may delete it; deleting the settlement's wallet keeps the transfer, deleting the transfer's wallet keeps a plain settlement; linking: same amount only, not already linked (one settlement per transfer), not a payment, funding or recurring transfer, only own transfers unless owner of its wallet, the settlement takes the transfer's date, the transfer is unchanged; links visible to members of the transfer's wallet without the parties when they are not members of the settlement's wallet; history labels (accounts and wallet, or *transfer in another wallet*); the dialog lists only active wallets of the user and only eligible transfers without pending outbox items; export includes the transfer's wallet
 - Split notifications: owe and owed with the Balances card's figures, none when settled up; reminder at 29 and 30 days after the open-since date and again at 60, restarted by a settlement, replacing the plain line; creditor reminders one per suggested payment and none for a deleted account; settlement notice for 7 days, not for the user's own, not for settlements between two others, gone when deleted; keys without amounts; archived wallets and wallets without split data left out
 
 ### Income plans
@@ -2023,6 +2305,15 @@ Test:
 - Plans and allocations never change balances, Reserved, Available to spend, Budgets, Events or Reports
 - RLS: owner and member create and edit plans and apply allocations to any income of the wallet; member deletes own plan and edits or removes own allocation only; owner manages any including anonymized; non-member, former member, another wallet and anon are denied on plans, lines, allocations and allocation lines; archived wallet allows them
 - Account deletion anonymizes plans and allocations; export includes them
+- Reserve now: boxes unticked by default; no box for a deleted fund or a ₱0 line; the Free cap per account (two lines on one account summed, pending outbox items counted) disables Apply; the confirmation lists each reserve and nothing is written before it; one call writes the allocation and one entry per ticked fund with the server-computed amount, the income's date, the applier as creator and the allocation link; a refused allocation (over the income, already planned) writes no entry; a fund that is not a line, the same fund twice and a ₱0 line refused; the link cannot be set by a direct insert; editing the allocation or the income's amount changes no entry; removing the allocation or deleting the income keeps the entries with the link cleared; the Remove plan note; entries count in Reserved, Available to spend and the Plans view; the fund marks them *From income plan*
+- Automatic plans: an income rule's plan is applied to a confirmed occurrence (online and replayed, the creator is who confirmed, marked automatic), never reserves, and is skipped without refusing the income when the plan exceeds the amount, the income already has a plan or the rule names none; a transaction without a rule, an expense and an edit apply nothing; a plan of another wallet and a plan on an expense or transfer rule refused; a type change away from income and deleting the plan clear it; only who may edit the rule sets it; the Recurring page marker and the confirm hint
+- RLS for plan actions: owner and member reserve on apply into any fund of the wallet and set a plan on a rule they may edit; member cannot set one on another member's rule; non-member, former member, another wallet and anon are denied; archived wallet allows Reserve now; export includes the new fields
+
+### Receipts
+
+- Validation: allowed and refused types; photo resized to at most 2000 px as JPEG; a file over 2 MB refused on the device and by the storage bucket; a 6th receipt on a transaction and a 101st in a wallet refused by the server
+- RLS and storage: owner adds to any transaction, member to own only; member cannot add to or remove from another's transaction; anonymized transaction owner-only; every member views all; non-member, another wallet's member, former member and anon denied on records and files; archived wallet refuses add and remove except the owner's removal; a record cannot be deleted while its file exists; a file cannot be uploaded without a record
+- Deleting a transaction detaches its receipts and the next clean-up deletes their files and records; a wallet with receipt records cannot be deleted, and is after its receipts are removed; account deletion removes receipts of deleted wallets and anonymizes `uploaded_by` elsewhere
 
 ---
 
@@ -2095,15 +2386,15 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
-| Split follow-ups: cross-wallet settlement transfers, a transfer amount different from the settlement, linking an existing transfer, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a transfer between two accounts of the wallet, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
-| Credit-card interest, minimum payments, statements; amortization and interest on loans | Owed, limit, due day, Net Worth (sections 7.1, 8.1) and installment plans and loan schedules (section 9.5) are built |
-| Receipts and file storage | Includes upload validation and private storage |
+| Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
+| Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: add-on (flat) interest, variable or changing rates, recalculating after extra payments, more than 60 payments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
+| Receipt follow-ups: attaching while adding a transaction (and offline), receipts in the data export, receipts on wishlist items or events, scanning amounts from a receipt | Receipts on saved transactions with private storage, validation, limits and clean-up on delete are built (section 9.7) |
 | Web push and email reminders (alerts while the app is closed), muting in the centre, cross-device read state | The in-app notification centre and device alerts while the app is running, with a per-group setting on Profile, are built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
-| Wishlist follow-ups: reminders outside the app (Web Push, email), actions on the Dashboard card, price history, links/photos | Wishlist with waiting, funding transfers and purchase, *Ask me later* and the Dashboard card is built (section 9.4) |
-| Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, event choice queued offline, event comparisons across wallets, in Reports or by payer, comparison CSV | Events with a budget, summary, cover, adjustments (also from the transaction form), repeat with *Create next*, comparison, *Compare events* and notifications are in section 12.2 |
-| Offline writes for other non-transaction data (wallets, accounts, categories, membership, events, funds, plans, rules) | Offline writes cover transactions and monthly budgets (section 14) |
-| Income plan follow-ups: plans that reserve, budget or transfer when applied; wishlist, events and debts as direct destinations; income frequency and automatic plans for recurring income; plans across wallets; adaptive suggestions | Advisory income plans with starters, allocations per income, a monthly planned-vs-actual view (section 12.4) and the Income plans report over a period (section 13.1) are built |
+| Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, offline adjustments from the event page, a by-category comparison across wallets, comparing payers across events | Events with a budget, summary, cover, adjustments (also from the transaction form, queued offline with the transaction), repeat with *Create next*, comparison, *Compare events* with CSVs and notifications are in section 12.2; the Events report lists the events of several wallets side by side (section 13.1, report 19) |
+| Wishlist follow-ups: reminders outside the app (Web Push, email), item photos (need private file storage, with receipts), price alerts or prices read from the link, several links per item, Withdraw and Edit on the Dashboard card | Wishlist with waiting, funding transfers and purchase, *Ask me later*, a link and price history per item, and the Dashboard card with Keep, Drop, Ask me later, Add funds and Mark bought is built (section 9.4) |
+| Offline writes for other non-transaction data (wallets, accounts, categories, membership, events, fund create/edit/delete and schedules, skips, plans and allocations, rules, wishlist items, settlements) | Offline writes cover transactions, monthly budgets, reserved-fund reserve and release entries, and the event choice queued with a transaction (section 14) |
+| Income plan follow-ups: plans that budget or transfer when applied; *Reserve now* when editing an allocation or later; scaling fixed amounts by pay frequency; wishlist, events and debts as direct destinations; plans across wallets; adaptive suggestions | Advisory income plans with starters, allocations per income, a monthly planned-vs-actual view (section 12.4), the Income plans report over a period (section 13.1), *Reserve now* on apply with confirmation (section 12.4) and automatic plans on recurring income rules (section 9.3) are built |
 | Report follow-ups: forecasts from recurring rules, installments, budgets or plans, longer or per-category forecasts, My share of the forecast, ownership-percentage shares, shares in Account analysis | Reports with 6 / 12 months, Year and custom ranges, last-year comparison, per-member and account analysis, My share (also from split shares, and My part in Budget performance), a three-month history-based Forecast, CSV export and live updates are in section 13.1 |
 | Members creating categories, category icons, income subcategories | Owner-managed categories with archive and colour are built (sections 11.1, 11.2) |
 | Custom domain, custom SMTP, production Google sign-in | Deployment strategy, see `03-CHANGELOG.md` |

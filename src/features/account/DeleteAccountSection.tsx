@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { loadExport } from '../export/exportService'
 import { downloadExport } from '../export/downloadExport'
 import { useOffline } from '../offline/hooks/OfflineProvider'
+import { createReceiptService } from '../receipts/receiptService'
 import { createDeletionService, DeletionError, type BlockingWallet, type DeletionPlan } from './deletionService'
 
 const CONFIRM_WORD = 'DELETE'
@@ -77,6 +78,8 @@ export function DeleteAccountSection({ userId }: { userId: string }) {
     try {
       const why = await unsafe()
       if (why) return setStep({ k: 'stop', message: why })
+      // Receipt files are deleted through Storage first; the server refuses to delete a wallet that still has receipts (spec 9.7).
+      if (supabase) for (const w of plan.willDelete) await createReceiptService(supabase).clearWallet(w.id)
       const r = await svc.deleteAccount(plan.willDelete.map((w) => w.id))
       if (!r.ok) {
         if (r.reason === 'blocked') return setStep({ k: 'blocked', wallets: r.wallets })
@@ -135,7 +138,8 @@ export function DeleteAccountSection({ userId }: { userId: string }) {
           <>
             {step.plan.willDelete.length > 0 ? (
               <>
-                <p><strong>These wallets, with all their accounts, categories, budgets and transactions, will be permanently deleted:</strong></p>
+                <p><strong>These wallets, with all their accounts, categories, budgets, transactions and receipts, will be permanently deleted:</strong></p>
+                <p className="note">Receipt files are not part of the export. Open and save any you want to keep first.</p>
                 <ul>{step.plan.willDelete.map((w) => <li key={w.id}>{w.name}</li>)}</ul>
               </>
             ) : <p>You own no wallets that would be deleted.</p>}

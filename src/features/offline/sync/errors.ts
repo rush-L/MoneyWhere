@@ -34,6 +34,33 @@ export class PaymentTakenError extends IntegrityError {
 /** The unique constraint on transactions (installment_plan_id, installment_number). Different from the id's own primary key, so a same-id replay is never confused with it. */
 export const PAYMENT_KEY = 'transactions_installment_payment_key'
 
+/** Shown for a confirmation the server rejected because that card statement already has an interest expense (spec 7.2). */
+export const INTEREST_TAKEN_MESSAGE = 'This interest charge was already recorded.'
+/** A second confirmation of the same interest charge hit the (account, statement date) unique key. A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export class InterestTakenError extends IntegrityError {
+  constructor() {
+    super(INTEREST_TAKEN_MESSAGE)
+  }
+}
+/** The unique constraint on transactions (account_id, interest_statement_date). Different from the id's own primary key. */
+export const INTEREST_KEY = 'transactions_card_interest_key'
+/** SQLSTATE for card terms the database refuses (spec 7.2): an interest link on a card without terms, terms on a non-card or a card without a due day. */
+export const CARD_TERMS_CODE = 'MWC01'
+export const CARD_TERMS_GONE_MESSAGE = 'This card no longer has card terms.'
+export class CardTermsGoneError extends IntegrityError {
+  constructor() {
+    super(CARD_TERMS_GONE_MESSAGE)
+  }
+}
+/** SQLSTATE for an edit that changes the account or type of an interest expense (spec 7.2). */
+export const INTEREST_LOCKED_CODE = 'MWC03'
+export const INTEREST_LOCKED_MESSAGE = "This expense is an interest charge, so its account and type can't change."
+export class InterestLockedError extends IntegrityError {
+  constructor() {
+    super(INTEREST_LOCKED_MESSAGE)
+  }
+}
+
 /** SQLSTATE the database raises when a category's kind does not match the transaction type (income categories, spec 11.1). A rule violation: never retried. */
 export const CATEGORY_KIND_CODE = 'MW001'
 
@@ -76,7 +103,7 @@ export function classifyFailure(e: unknown): FailureKind {
   if (f.status === 0 || (!f.code && /failed to fetch|networkerror|network request failed|load failed/.test(msg))) return 'network'
   if (f.status === 401 || f.code === 'PGRST301' || f.code === 'PGRST303') return 'transient' // token expired; refresh then retry
   if ((f.status ?? 0) >= 500 || f.code?.startsWith('08')) return 'transient'
-  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
+  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || f.code === CARD_TERMS_CODE || f.code === INTEREST_LOCKED_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
   return 'transient'
 }
 
