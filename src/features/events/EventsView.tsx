@@ -10,6 +10,7 @@ import { staleNote, syncCounts } from '../offline/syncLabels'
 import type { Wallet } from '../wallets/wallet'
 import { eventRows, useEventData } from './eventData'
 import { createEventService } from './eventService'
+import { EventChoiceIssues } from './EventChoiceIssues'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
 import { canCreateNext, nextEventPrefill } from './eventRepeat'
@@ -96,6 +97,7 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack, onCompa
           No events yet.{wallet.role === 'owner' ? ' An event is a budget for a set period, like a trip.' : ' The wallet owner can add one.'}
         </State>
       )}
+      {data && <EventChoiceIssues walletId={wallet.id} events={data.events} />}
       {onCompare && data && data.events.length >= 2 && <div className="actions"><Button variant="secondary" onClick={onCompare}>Compare events</Button></div>}
       {group('active', 'Active')}
       {group('upcoming', 'Upcoming')}

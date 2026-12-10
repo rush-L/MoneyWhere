@@ -570,6 +570,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 .ev-cmp-name small, .ev-cmp-dates { color: var(--c-muted); }
 .ev-cmp-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
 .ev-cmp-card { display: grid; gap: var(--s-2); min-width: 0; }
+/* Queued event choices that did not sync (spec 14): message then Dismiss, stacked on a phone. */
+.ev-choice-issues { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.ev-choice-issues li { display: grid; gap: var(--s-2); justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.ev-choice-issues p { margin: 0; }
 .ev-cmp-head { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); min-width: 0; overflow-wrap: anywhere; }
 .ev-cmp-figs { display: grid; gap: var(--s-1); margin: 0; }
 .ev-cmp-figs > div { display: flex; justify-content: space-between; gap: var(--s-3); min-width: 0; }
