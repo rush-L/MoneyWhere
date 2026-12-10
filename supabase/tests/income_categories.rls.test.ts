@@ -129,7 +129,7 @@ describe('seed', () => {
     await expect(as(A, () => db.query(`select public.seed_default_categories($1)`, [WA]))).rejects.toThrow(/permission denied/)
   })
   it('the legacy income row (with an expense category) was not touched and can still be edited', async () => {
-    expect((await db.query(`select * from public.transactions where id = $1`, [legacy])).rows[0]).toEqual({ ...(legacyBefore as object), recurring_rule_id: null, occurrence_date: null, wishlist_item_id: null, installment_plan_id: null, installment_number: null, reserved_fund_id: null, split_rev: 0, split_input: null, interest_statement_date: null }) // columns added by the later recurring, wishlist, installment, reserved-fund, split and card-statement migrations
+    expect((await db.query(`select * from public.transactions where id = $1`, [legacy])).rows[0]).toEqual({ ...(legacyBefore as object), recurring_rule_id: null, occurrence_date: null, wishlist_item_id: null, installment_plan_id: null, installment_number: null, reserved_fund_id: null, split_rev: 0, split_input: null, interest_for_transaction_id: null, interest_statement_date: null }) // columns added by the later recurring, wishlist, installment, reserved-fund, split, loan-interest and card-statement migrations
     expect((await edit(A, legacy, payload({ type: 'income', category_id: food, amount_minor: 900 }))).status).toBe('APPLIED')
     // ...but changing it to an expense that uses an income category is refused
     await expect(edit(A, legacy, payload({ type: 'expense', category_id: salary }))).rejects.toThrow(KIND_ERR)

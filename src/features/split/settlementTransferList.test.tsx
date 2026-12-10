@@ -28,7 +28,7 @@ const gcash: Account = { id: 'a1', walletId: 'w1', name: 'GCash', type: 'cash', 
 const bpi: Account = { ...gcash, id: 'a2', name: 'BPI', type: 'bank' }
 const cats: Category[] = [{ id: 'c1', walletId: 'w1', parentId: null, name: 'Groceries', kind: 'expense' }]
 const rows: { current: TransactionRow[] } = { current: [] }
-const links: { current: { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null }[] | undefined } = { current: [] }
+const links: { current: { transfer_transaction_id: string; payer_user_id: string | null; receiver_user_id: string | null; other_wallet?: boolean }[] | undefined } = { current: [] }
 vi.mock('../transactions/transactionService', async (orig) => ({ ...(await orig<typeof import('../transactions/transactionService')>()), createTransactionService: () => ({ list: async () => rows.current, existingIds: async () => [] }) }))
 vi.mock('../accounts/accountService', () => ({ createAccountService: () => ({ list: async () => [gcash, bpi] }) }))
 vi.mock('../categories/categoryService', () => ({ createCategoryService: () => ({ list: async () => cats }) }))
@@ -72,6 +72,22 @@ describe('a transfer that belongs to a settlement', () => {
     expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
     expect(within(screen.getAllByRole('listitem').find((li) => li.textContent?.includes('₱10.00'))!).getByText('Transfer')).toBeTruthy()
+  })
+})
+
+describe('a transfer that belongs to a settlement in another wallet', () => {
+  it('reads from another wallet without names when the user is not a member there, locked with its own note', async () => {
+    links.current = [{ transfer_transaction_id: 'tr1', payer_user_id: null, receiver_user_id: null, other_wallet: true }]
+    render(<TransactionsPage wallet={wallet()} userId="me" />)
+    expect(await screen.findByText('This transfer belongs to a settlement in another wallet. It can only be removed by deleting that settlement.')).toBeTruthy()
+    expect(screen.getByText(/from another wallet/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+  it('shows who paid whom when the user is a member of both wallets', async () => {
+    links.current = [{ transfer_transaction_id: 'tr1', payer_user_id: 'b', receiver_user_id: 'me', other_wallet: true }]
+    render(<TransactionsPage wallet={wallet()} userId="me" />)
+    expect(await screen.findByText(/Bella paid you/)).toBeTruthy()
   })
 })
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CategoryRef } from '../../domain/finance'
-import { adjustmentState, applyEventChoice, choiceHint, choiceOps, choiceOptions, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, QUEUED_NOTICE, showEventChoice } from './eventChoice'
+import { OutboxBusyError } from '../offline/outbox/outbox'
+import { adjustmentState, choiceBase, choiceHint, choiceOps, choiceOptions, choicePayload, currentChoice, dateEventFor, effectiveChoice, finishEventChoice, showEventChoice } from './eventChoice'
 import { EventError } from './eventService'
 import type { EventAdjustment, WalletEvent } from './events'
 
@@ -102,15 +103,15 @@ describe('choiceOps', () => {
 })
 
 describe('showEventChoice', () => {
-  const ok = { type: 'expense', role: 'owner' as const, userId: 'me', adjusters: [] as string[], online: true, stale: false, archived: false, eventsCount: 1, installment: false, editingPending: false }
+  const ok = { type: 'expense', role: 'owner' as const, userId: 'me', adjusters: [] as string[], comparable: true, archived: false, eventsCount: 1, installment: false }
   it('is shown for an owner adding or editing an expense', () => expect(showEventChoice(ok)).toBe(true))
   it('is shown for an allowed member, not for another member', () => {
     expect(showEventChoice({ ...ok, role: 'member', adjusters: ['me'] })).toBe(true)
     expect(showEventChoice({ ...ok, role: 'member', adjusters: ['other'] })).toBe(false)
   })
   it.each([
-    ['income', { type: 'income' }], ['a transfer', { type: 'transfer' }], ['offline', { online: false }], ['a saved snapshot', { stale: true }],
-    ['an archived wallet', { archived: true }], ['no events', { eventsCount: 0 }], ['an installment purchase', { installment: true }], ['a pending expense', { editingPending: true }],
+    ['income', { type: 'income' }], ['a transfer', { type: 'transfer' }], ['a snapshot saved before adjustments were kept', { comparable: false }],
+    ['an archived wallet', { archived: true }], ['no events', { eventsCount: 0 }], ['an installment purchase', { installment: true }],
   ])('is hidden for %s', (_n, o) => expect(showEventChoice({ ...ok, ...o })).toBe(false))
 })
 
@@ -122,49 +123,36 @@ describe('choiceOptions', () => {
   })
 })
 
-describe('applyEventChoice', () => {
-  const svc = () => ({ addExpense: vi.fn().mockResolvedValue(undefined), excludeExpense: vi.fn().mockResolvedValue(undefined), removeAdjustment: vi.fn().mockResolvedValue(undefined) })
-  it('sends the operations in order and returns null', async () => {
-    const s = svc()
-    const order: string[] = []
-    s.removeAdjustment.mockImplementation(async () => void order.push('remove'))
-    s.excludeExpense.mockImplementation(async () => void order.push('exclude'))
-    expect(await applyEventChoice(s, 't1', [{ op: 'remove', eventId: 'xmas' }, { op: 'exclude', eventId: 'trip' }])).toBeNull()
-    expect(order).toEqual(['remove', 'exclude'])
-    expect(s.removeAdjustment).toHaveBeenCalledWith('xmas', 't1')
-    expect(s.excludeExpense).toHaveBeenCalledWith('trip', 't1')
-  })
-  it('stops at the first refusal and returns its message', async () => {
-    const s = svc()
-    s.removeAdjustment.mockRejectedValue(new EventError('Only the wallet owner can adjust.'))
-    expect(await applyEventChoice(s, 't1', [{ op: 'remove', eventId: 'xmas' }, { op: 'exclude', eventId: 'trip' }])).toBe('Only the wallet owner can adjust.')
-    expect(s.excludeExpense).not.toHaveBeenCalled()
+describe('choicePayload and choiceBase', () => {
+  it('carries the chosen state and the date event; the base lists exclusions in order', () => {
+    expect(choicePayload({ kind: 'add', eventId: 'xmas' }, 'trip')).toEqual({ choice: 'add', event_id: 'xmas', date_event_id: 'trip' })
+    expect(choicePayload({ kind: 'none' }, 'trip')).toEqual({ choice: 'none', event_id: null, date_event_id: 'trip' })
+    expect(choicePayload({ kind: 'date' }, null)).toEqual({ choice: 'date', event_id: null, date_event_id: null })
+    expect(choiceBase({ addedTo: null, excludedFrom: new Set(['b', 'a']) })).toEqual({ added_to: null, excluded_from: ['a', 'b'] })
   })
 })
 
 describe('finishEventChoice (what save() does after the transaction is saved)', () => {
-  const add = [{ op: 'add' as const, eventId: 'trip' }]
-  const svc = () => ({ addExpense: vi.fn().mockResolvedValue(undefined), excludeExpense: vi.fn().mockResolvedValue(undefined), removeAdjustment: vi.fn().mockResolvedValue(undefined) })
-  it('a synced save with Add to X calls addExpense once, then reports the normal notice and asks for a reload', async () => {
-    const s = svc()
-    expect(await finishEventChoice({ result: 'synced', ops: add, txId: 't1', service: s, savedNotice: 'Saved' })).toEqual({ notice: 'Saved', reload: true })
-    expect(s.addExpense).toHaveBeenCalledTimes(1)
-    expect(s.addExpense).toHaveBeenCalledWith('trip', 't1')
+  it('a sent choice keeps the normal notice and asks for a reload', async () => {
+    const send = vi.fn().mockResolvedValue('synced')
+    expect(await finishEventChoice({ changed: true, send, savedNotice: 'Saved' })).toEqual({ notice: 'Saved', reload: true })
+    expect(send).toHaveBeenCalledTimes(1)
   })
-  it('a queued save sends nothing and says so', async () => {
-    const s = svc()
-    expect(await finishEventChoice({ result: 'queued', ops: add, txId: 't1', service: s, savedNotice: 'Saved to device · Pending sync' })).toEqual({ notice: QUEUED_NOTICE, reload: false })
-    expect(QUEUED_NOTICE).toBe('Saved to device · Pending sync. The event choice needs the expense on the server: set it on the event page once it syncs.')
-    expect(s.addExpense).not.toHaveBeenCalled()
+  it('a queued choice keeps the pending notice and needs no reload', async () => {
+    const send = vi.fn().mockResolvedValue('queued')
+    expect(await finishEventChoice({ changed: true, send, savedNotice: 'Saved to device · Pending sync' })).toEqual({ notice: 'Saved to device · Pending sync', reload: false })
   })
-  it('a refused adjustment keeps the transaction and gives the reason', async () => {
-    const s = svc()
-    s.addExpense.mockRejectedValue(new EventError('Only the wallet owner, or a member the owner allowed, can adjust event expenses.'))
-    expect(await finishEventChoice({ result: 'synced', ops: add, txId: 't1', service: s, savedNotice: 'Saved' })).toEqual({ notice: 'Saved. The event choice was not changed: Only the wallet owner, or a member the owner allowed, can adjust event expenses.', reload: true })
+  it('a refused choice keeps the transaction and gives the reason; an unknown error a plain one', async () => {
+    const send = vi.fn().mockRejectedValue(new EventError('Only the wallet owner, or a member the owner allowed, can adjust event expenses.'))
+    expect(await finishEventChoice({ changed: true, send, savedNotice: 'Saved' })).toEqual({ notice: 'Saved. The event choice was not changed: Only the wallet owner, or a member the owner allowed, can adjust event expenses.', reload: true })
+    const busy = vi.fn().mockRejectedValue(new OutboxBusyError('Dismiss the sync warning first.'))
+    expect((await finishEventChoice({ changed: true, send: busy, savedNotice: 'Saved' })).notice).toBe('Saved. The event choice was not changed: Dismiss the sync warning first.')
+    const raw = vi.fn().mockRejectedValue(new Error('secret db text'))
+    expect((await finishEventChoice({ changed: true, send: raw, savedNotice: 'Saved' })).notice).toBe('Saved. The event choice was not changed: Could not change the event. Please try again.')
   })
-  it('with no operations nothing is sent and the notice is unchanged', async () => {
-    const s = svc()
-    expect(await finishEventChoice({ result: 'synced', ops: [], txId: 't1', service: s, savedNotice: 'Saved' })).toEqual({ notice: 'Saved', reload: false })
-    expect(await finishEventChoice({ result: 'queued', ops: [], txId: 't1', service: s, savedNotice: 'Saved to device · Pending sync' })).toEqual({ notice: 'Saved to device · Pending sync', reload: false })
+  it('an unchanged choice sends nothing and the notice is unchanged', async () => {
+    const send = vi.fn()
+    expect(await finishEventChoice({ changed: false, send, savedNotice: 'Saved' })).toEqual({ notice: 'Saved', reload: false })
+    expect(send).not.toHaveBeenCalled()
   })
 })

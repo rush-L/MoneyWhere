@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { formatMinor } from '../../domain/finance'
 import { supabase } from '../../lib/supabase'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
 import type { ReadResult } from '../offline/db/cache'
 import { loadAccounts, pendingAccountUse, projectAccounts, type AccountsSnapshot } from '../offline/localFinance'
@@ -29,7 +30,7 @@ const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '', creditLi
 export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
   const service = useMemo(() => (supabase ? createAccountService(supabase) : null), [])
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
-  const { items, syncedTick, cache, online } = useOffline()
+  const { items, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
   useWatchWallet(wallet.id)
   // "Installments: ₱X left" under a credit account with an active plan (spec 9.5): the recurring snapshot, plus this device's outbox. Nothing shown while plans are unknown.
   const { data: recurring, reload: reloadRecurring } = useRecurringData(wallet.id, userId)
@@ -40,7 +41,7 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   }, [recurring, items, wallet.id])
   // "₱X reserved" under an asset account that holds a fund (spec 12.3): nothing shown while the funds are unknown.
   const { data: fundsData } = useFundsBaseline(wallet.id, userId)
-  const reservedOn = useMemo(() => (fundsData ? buildFunds(fundsData, items, wallet.id).byAccount : new Map<string, number>()), [fundsData, items, wallet.id])
+  const reservedOn = useMemo(() => (fundsData ? buildFunds(fundsData, items, wallet.id, fundEntryItems).byAccount : new Map<string, number>()), [fundsData, items, fundEntryItems, wallet.id])
   const seq = useRef(0) // newest load wins
   const itemsRef = useRef(items)
   useEffect(() => {
