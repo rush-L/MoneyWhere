@@ -4,7 +4,7 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## Housekeeping (2026-12-10)
 
-**State: committed on branch `batch/37`, not pushed.** No migration, no app change.
+**State: pushed on branch `batch/37` and opened as a PR.** No migration, no app change. The leftover `mwb33` DEV test user (an @example.com address that `cleanup.mjs` does not match) was deleted on DEV through `delete_my_account`.
 
 - **Flaky tests:** `recurring/recurringSplitUi.test.tsx` and `split/splitIncomeUi.test.tsx` failed under CPU load (3 of 12 concurrent runs) because they looked up dialog buttons with a one-shot `getByRole` right after the dialog opened. They now `await findByRole`, with a 4 s async-util and 15 s test timeout for these long flows; assertions unchanged. 40 of 40 concurrent runs and 3 full `npm test` runs passed.
 - **Branches:** the fully merged `feat/fast-transaction-entry` and `feat/income-categories` were deleted on GitHub (`docs/user-guide` stays: it has an unmerged commit).
