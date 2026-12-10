@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { addDays } from '../../domain/finance'
 import { todayLocal } from '../transactions/transaction'
 import type { Wallet } from '../wallets/wallet'
-import type { WishlistItem, WishlistSnapshot } from './wishlist'
+import type { PriceCheck, WishlistItem, WishlistPrefill, WishlistSnapshot } from './wishlist'
 import { WishlistCard } from './WishlistCard'
 import { WishlistPage } from './WishlistPage'
 
@@ -13,7 +13,7 @@ vi.mock('../offline/hooks/OfflineProvider', () => ({ useOffline: () => offline }
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 const hook = { data: null as WishlistSnapshot | null, stale: false, checking: false, error: null as string | null, reload: vi.fn().mockResolvedValue(undefined) }
 vi.mock('./useWishlistData', () => ({ useWishlistData: () => hook }))
-const service = { askLater: vi.fn().mockResolvedValue(undefined), setDecision: vi.fn().mockResolvedValue(undefined) }
+const service = { askLater: vi.fn().mockResolvedValue(undefined), setDecision: vi.fn().mockResolvedValue(undefined), logPrice: vi.fn().mockResolvedValue(undefined), removePrice: vi.fn().mockResolvedValue(undefined) }
 vi.mock('./wishlistService', async (orig) => ({ ...(await orig<typeof import('./wishlistService')>()), createWishlistService: () => service }))
 
 const wallet = { id: 'w1', name: 'Home', currency: 'PHP', mode: 'shared_log', role: 'owner', createdAt: '2026-01-01T00:00:00Z', archivedAt: null } as Wallet
@@ -28,11 +28,15 @@ beforeEach(() => {
   hook.data = null
   hook.error = null
   service.askLater.mockClear()
+  service.setDecision.mockClear()
+  service.logPrice.mockClear()
+  service.removePrice.mockClear()
+  hook.reload.mockClear()
 })
 afterEach(cleanup)
 
 describe('Dashboard Wishlist card', () => {
-  const renderCard = (onOpen = vi.fn()) => (render(<WishlistCard wallet={wallet} userId="me" onOpen={onOpen} />), onOpen)
+  const renderCard = (onOpen = vi.fn()) => (render(<WishlistCard wallet={wallet} userId="me" onOpen={onOpen} onPrefill={() => {}} />), onOpen)
   it('lists open items with progress, a target date and the summary, and View wishlist opens the tab', async () => {
     hook.data = snap([item({ target_date: '2027-03-05' }), item({ id: 'i2', name: 'Phone', target_minor: 50000 })])
     const onOpen = renderCard()
@@ -59,11 +63,11 @@ describe('Dashboard Wishlist card', () => {
     expect(screen.queryByTestId('wishlist-card')).toBeNull()
     cleanup()
     hook.data = null
-    render(<WishlistCard wallet={wallet} userId="me" onOpen={() => {}} />)
+    render(<WishlistCard wallet={wallet} userId="me" onOpen={() => {}} onPrefill={() => {}} />)
     expect(screen.queryByTestId('wishlist-card')).toBeNull()
     cleanup()
     hook.error = 'Could not load your wishlist.'
-    const { container } = render(<WishlistCard wallet={wallet} userId="me" onOpen={() => {}} />)
+    const { container } = render(<WishlistCard wallet={wallet} userId="me" onOpen={() => {}} onPrefill={() => {}} />)
     expect(container.firstChild).toBeNull()
   })
 })
@@ -95,5 +99,114 @@ describe('Wishlist page: Ask me later', () => {
     await userEvent.click(screen.getByRole('button', { name: 'In 7 days' }))
     expect(service.askLater).toHaveBeenCalledWith('i1', addDays(today, 7))
     expect(await screen.findByText(/We'll ask again on/)).toBeTruthy()
+  })
+})
+
+describe('Dashboard Wishlist card: actions (spec 9.4)', () => {
+  const stillWant = (o: Partial<WishlistItem> = {}) => item({ id: 's', name: 'Bike', decision: 'waiting', wait_until: addDays(today, -1), created_by: 'someone-else', ...o })
+  const renderCard = (w: Wallet = wallet) => {
+    const onPrefill = vi.fn()
+    render(<WishlistCard wallet={w} userId="me" onOpen={() => {}} onPrefill={onPrefill} />)
+    return { onPrefill, card: screen.getByTestId('wishlist-card') }
+  }
+  it('Keep and Drop on a Still want it? item (created by another member) save the decision and reload the card', async () => {
+    hook.data = snap([stillWant()])
+    const { card } = renderCard()
+    expect(within(card).queryByRole('button', { name: 'Add funds' })).toBeNull()
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep' }))
+    expect(service.setDecision).toHaveBeenCalledWith('s', 'planned')
+    expect(await within(card).findByText('Kept as planned')).toBeTruthy()
+    expect(hook.reload).toHaveBeenCalled()
+    await userEvent.click(within(card).getByRole('button', { name: 'Drop' }))
+    expect(service.setDecision).toHaveBeenLastCalledWith('s', 'cancelled')
+  })
+  it('Ask me later from the card waits until the chosen date', async () => {
+    hook.data = snap([stillWant()])
+    const { card } = renderCard()
+    await userEvent.click(within(card).getByRole('button', { name: 'Ask me later' }))
+    await userEvent.click(screen.getByRole('button', { name: 'In 30 days' }))
+    expect(service.askLater).toHaveBeenCalledWith('s', addDays(today, 30))
+    expect(await screen.findByText(/We'll ask again on/)).toBeTruthy()
+  })
+  it('decisions are disabled offline and say why; Add funds and Mark bought still work', async () => {
+    offline.online = false
+    hook.data = snap([stillWant(), item({ id: 'p', name: 'Desk', funding_account_id: 'acc1' })])
+    const { card, onPrefill } = renderCard()
+    for (const name of ['Keep', 'Drop', 'Ask me later']) expect((within(card).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(card).getByText(/need an internet connection/)).toBeTruthy()
+    await userEvent.click(within(card).getByRole('button', { name: 'Add funds' }))
+    const fund = onPrefill.mock.calls[0]![0] as WishlistPrefill
+    expect(fund).toMatchObject({ wishlistItemId: 'p', mode: 'fund', type: 'transfer', destinationAccountId: 'acc1', amount: '1000.00' })
+    await userEvent.click(within(card).getByRole('button', { name: 'Mark bought' }))
+    expect(onPrefill.mock.calls[1]![0]).toMatchObject({ wishlistItemId: 'p', mode: 'buy', type: 'expense', accountId: 'acc1', note: 'Desk' })
+  })
+  it('no Add funds without a funding account; no money actions in an archived wallet', () => {
+    hook.data = snap([item({ id: 'p' })])
+    let { card } = renderCard()
+    expect(within(card).queryByRole('button', { name: 'Add funds' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Mark bought' })).toBeTruthy()
+    cleanup()
+    hook.data = snap([item({ id: 'p', funding_account_id: 'acc1' })])
+    ;({ card } = renderCard({ ...wallet, archivedAt: '2026-12-01T00:00:00Z' } as Wallet))
+    expect(within(card).queryByRole('button', { name: 'Add funds' })).toBeNull()
+    expect(within(card).queryByRole('button', { name: 'Mark bought' })).toBeNull()
+  })
+})
+
+describe('Wishlist page: link and price history (spec 9.4)', () => {
+  const renderPage = (onPrefill = vi.fn()) => (render(<WishlistPage userId="me" onPrefill={onPrefill} onOpenProfile={() => {}} />), onPrefill)
+  const price = (o: Partial<PriceCheck> & { id: string }): PriceCheck => ({ item_id: 'i1', created_by: 'me', price_minor: 95000, seen_on: '2026-12-01', note: null, created_at: '2026-12-01T00:00:00Z', ...o })
+  it('shows Open link by host name in a new tab without a referrer; an unsafe link is never rendered', () => {
+    hook.data = snap([item({ link: 'https://shop.example.com/bike' }), item({ id: 'i2', name: 'Bad', link: 'javascript:alert(1)' })])
+    renderPage()
+    const a = screen.getByRole('link', { name: /Open link · shop.example.com/ }) as HTMLAnchorElement
+    expect(a.getAttribute('href')).toBe('https://shop.example.com/bike')
+    expect(a.target).toBe('_blank')
+    expect(a.rel).toContain('noopener')
+    expect(a.rel).toContain('noreferrer')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+  it('shows the latest and lowest price on the item', () => {
+    hook.data = { ...snap([item()]), prices: [price({ id: 'a', price_minor: 90000, seen_on: '2026-11-01' }), price({ id: 'b', price_minor: 95000, seen_on: '2026-12-01' })] }
+    renderPage()
+    expect(screen.getByText(/Latest price/).textContent).toContain('950.00')
+    expect(screen.getByText(/^Lowest/).textContent).toContain('900.00')
+  })
+  it('a snapshot without prices shows none', () => {
+    hook.data = snap([item()])
+    renderPage()
+    expect(screen.queryByText(/Latest price/)).toBeNull()
+  })
+  it('logs a price from Details and validates it first', async () => {
+    hook.data = snap([item()])
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Log price' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/valid price/)
+    expect(service.logPrice).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('Price seen (₱)'), '899.50')
+    await userEvent.type(screen.getByLabelText(/Note/, { selector: '.wl-price-form input' }), 'Shop A')
+    await userEvent.click(screen.getByRole('button', { name: 'Log price' }))
+    expect(service.logPrice).toHaveBeenCalledWith({ item_id: 'i1', price_minor: 89950, seen_on: today, note: 'Shop A' })
+  })
+  it('delete is offered for own entries and to the item manager; Use as target opens Edit with that price', async () => {
+    hook.data = { ...snap([item({ created_by: 'someone', wallet_id: 'w1' })]), prices: [price({ id: 'mine' }), price({ id: 'theirs', created_by: 'other', seen_on: '2026-11-01' })] }
+    hook.data.wallets[0]!.wallet = { ...wallet, role: 'member' } as Wallet
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const rows = screen.getByRole('region', { name: 'Price history' }).querySelectorAll('li')
+    expect(within(rows[0] as HTMLElement).getByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(within(rows[1] as HTMLElement).queryByRole('button', { name: 'Delete' })).toBeNull()
+    await userEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: 'Delete' }))
+    expect(service.removePrice).toHaveBeenCalledWith('mine')
+    await userEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Use as target' }))
+    expect((screen.getByLabelText('Target amount (₱)') as HTMLInputElement).value).toBe('950.00')
+  })
+  it('logging is disabled offline', async () => {
+    offline.online = false
+    hook.data = snap([item()])
+    renderPage()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect((screen.getByRole('button', { name: 'Log price' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

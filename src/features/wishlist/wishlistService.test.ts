@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createWishlistService, LINKED_MESSAGE, WishlistError } from './wishlistService'
 import type { NewItem } from './wishlist'
 
-const v: NewItem = { wallet_id: 'w1', name: 'Laptop', target_minor: 100, funding_account_id: null, category_id: null, target_date: null, note: null, decision: 'planned', wait_until: null }
+const v: NewItem = { wallet_id: 'w1', name: 'Laptop', target_minor: 100, funding_account_id: null, category_id: null, target_date: null, note: null, link: 'https://shop.example/x', decision: 'planned', wait_until: null }
 
 /** A PostgREST stand-in whose terminal call resolves to `result` and which records what was written. */
 function client(result: { data?: unknown; error?: { code?: string } | null }, sent: unknown[] = []) {
@@ -58,6 +58,30 @@ describe('wishlist service: Ask me later', () => {
     const spy = quiet()
     await expect(createWishlistService(client({ data: [] })).askLater('i1', '2026-12-14')).rejects.toThrow(/creator|owner|added/)
     await expect(createWishlistService(client({ error: { code: 'XX' } })).askLater('i1', '2026-12-14')).rejects.toThrow('Could not save your choice. Please try again.')
+    spy.mockRestore()
+  })
+})
+
+describe('wishlist service: price history', () => {
+  it('logPrice sends only the item, price, date and note (never an id or created_by)', async () => {
+    const sent: Record<string, unknown>[] = []
+    await createWishlistService(client({}, sent as unknown[])).logPrice({ item_id: 'i1', price_minor: 1500, seen_on: '2026-12-01', note: null })
+    expect(sent[0]).toEqual({ item_id: 'i1', price_minor: 1500, seen_on: '2026-12-01', note: null })
+  })
+  it('maps refusals to safe messages', async () => {
+    const spy = quiet()
+    await expect(createWishlistService(client({ error: { code: '42501' } })).logPrice({ item_id: 'i1', price_minor: 1, seen_on: '2026-12-01', note: null })).rejects.toThrow('You can no longer see this item.')
+    await expect(createWishlistService(client({ error: { code: '23514' } })).logPrice({ item_id: 'i1', price_minor: 1, seen_on: '2026-12-01', note: null })).rejects.toThrow(/date seen/)
+    await expect(createWishlistService(client({ data: [] })).removePrice('p1')).rejects.toThrow(/logged this price/)
+    await expect(createWishlistService(client({ error: { code: 'XX' } })).removePrice('p1')).rejects.toThrow('Could not delete the price. Please try again.')
+    spy.mockRestore()
+  })
+  it('removePrice resolves when a row was deleted', async () => {
+    await expect(createWishlistService(client({ data: [{ id: 'p1' }] })).removePrice('p1')).resolves.toBeUndefined()
+  })
+  it('a refused link is explained', async () => {
+    const spy = quiet()
+    await expect(createWishlistService(client({ error: { code: '23514' } })).update('i1', v)).rejects.toThrow(/https/)
     spy.mockRestore()
   })
 })

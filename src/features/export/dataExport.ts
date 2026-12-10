@@ -16,7 +16,7 @@ import type { Settlement } from '../split/split'
 import type { Allocation, IncomePlan, PlanLine } from '../incomePlans/incomePlans'
 import type { SplitExpense } from '../../domain/finance'
 import type { TransactionRow } from '../transactions/transaction'
-import type { WishlistItem } from '../wishlist/wishlist'
+import type { PriceCheck, WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
 
@@ -61,6 +61,8 @@ export interface ExportInput {
   wallets: readonly WalletExportInput[]
   /** The user's own private wishlist items (no wallet). */
   privateWishlistItems: readonly WishlistItem[]
+  /** Price entries of every item above (spec 9.4), matched by item id. Optional so callers without them still build a file. */
+  wishlistPrices?: readonly PriceCheck[]
   /** The user's own income declaration, never anyone else's. */
   incomeDeclaration: { netMonthlyIncomeMinor: number | null; workHoursPerWeek: number | null }
 }
@@ -76,7 +78,7 @@ function person(id: string | null, names: ReadonlyMap<string, string | null>, no
 }
 
 /** The fields of a wishlist item that are exported, in one place so the private and wallet lists cannot differ. */
-const wishlistFields = (i: WishlistItem, currency: string) => ({
+const wishlistFields = (i: WishlistItem, currency: string, prices: readonly PriceCheck[], names: ReadonlyMap<string, string | null>) => ({
   id: i.id,
   name: i.name,
   target_minor: i.target_minor,
@@ -86,8 +88,15 @@ const wishlistFields = (i: WishlistItem, currency: string) => ({
   target_date: i.target_date,
   wait_until: i.wait_until,
   note: i.note,
+  link: i.link ?? null,
   decision: i.decision,
   created_at: i.created_at,
+  price_history: prices
+    .filter((p) => p.item_id === i.id)
+    .map((p) => {
+      const by = person(p.created_by, names)
+      return { id: p.id, price_minor: p.price_minor, currency, seen_on: p.seen_on, note: p.note, created_by: by.id, created_by_label: by.label, created_at: p.created_at }
+    }),
 })
 
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
@@ -157,7 +166,7 @@ export function buildExport(input: ExportInput) {
       // Wishlist items of this wallet (spec 9.4), field by field. Additive: schema_version stays 1.
       wishlist_items: wishlistItems.map((i) => {
         const by = person(i.created_by, names)
-        return { ...wishlistFields(i, wallet.currency), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
+        return { ...wishlistFields(i, wallet.currency, input.wishlistPrices ?? [], names), wallet_id: wallet.id, created_by: by.id, created_by_label: by.label }
       }),
       // Installment plans (spec 9.5), field by field. Additive: schema_version stays 1. Nulled purchase / fee ids mean that expense was deleted.
       installment_plans: installmentPlans.map((p) => {
@@ -329,7 +338,7 @@ export function buildExport(input: ExportInput) {
     },
     profile: { display_name: input.profile.displayName, avatar_url: input.profile.avatarUrl },
     // Private items (no wallet) belong to the exporting user alone (spec 9.4); the declaration is theirs alone too.
-    wishlist_private_items: input.privateWishlistItems.map((i) => wishlistFields(i, 'PHP')),
+    wishlist_private_items: input.privateWishlistItems.map((i) => wishlistFields(i, 'PHP', input.wishlistPrices ?? [], new Map([[input.userId, input.profile.displayName]]))),
     income_declaration: { net_monthly_income_minor: input.incomeDeclaration.netMonthlyIncomeMinor, work_hours_per_week: input.incomeDeclaration.workHoursPerWeek },
     wallets,
   }
