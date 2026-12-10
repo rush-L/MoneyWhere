@@ -96,7 +96,7 @@ describe('envelope', () => {
     expect(doc.app).toBe('MoneyWhere')
     expect(doc.exported_at).toBe('2026-10-08T12:34:56.000Z')
     expect(doc.exported_by).toBe(ME)
-    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, events: 1, reserved_funds: 2, splits: 2, settlements: 2, income_plans: 0, income_allocations: 0, receipts: 0 })
+    expect(doc.counts).toEqual({ wallets: 1, members: 2, accounts: 2, categories: 2, budgets: 1, transactions: 10, recurring_rules: 3, recurring_skips: 1, wishlist_items: 4, installment_plans: 3, loan_extra_payments: 0, events: 1, reserved_funds: 2, splits: 2, settlements: 2, income_plans: 0, income_allocations: 0, receipts: 0 })
     expect(Object.keys(doc)).toEqual(['schema_version', 'app', 'exported_at', 'exported_by', 'notes', 'counts', 'profile', 'wishlist_private_items', 'income_declaration', 'wallets'])
   })
   it('states that shared wallets include other current members transactions', () => {
@@ -109,7 +109,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'card_terms', 'card_interest_skips', 'wishlist_items', 'installment_plans', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'receipts', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'card_terms', 'card_interest_skips', 'wishlist_items', 'installment_plans', 'loan_extra_payments', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'receipts', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -168,7 +168,7 @@ describe('installment plans (spec 9.5)', () => {
   it('plans: exact allowlisted keys, integer amounts and the currency', () => {
     expect(Object.keys(p('ip1'))).toEqual([
       'id', 'account_id', 'pay_from_account_id', 'principal_minor', 'fee_minor', 'currency', 'payment_count', 'first_payment_date', 'note',
-      'purchase_transaction_id', 'fee_transaction_id', 'ended', 'annual_rate_bp', 'interest_category_id', 'created_by', 'created_by_label',
+      'purchase_transaction_id', 'fee_transaction_id', 'ended', 'annual_rate_bp', 'interest_category_id', 'interest_method', 'created_by', 'created_by_label',
     ])
     expect(p('ip1')).toMatchObject({ principal_minor: 1000000, fee_minor: 30000, currency: 'PHP', payment_count: 3, first_payment_date: '2026-11-15', ended: false, created_by: ME, created_by_label: 'Me Myself' })
     expect(Number.isInteger(p('ip1').principal_minor)).toBe(true)
@@ -460,4 +460,26 @@ describe('receipts (spec 17.1)', () => {
     for (const r of d.wallets[0]!.receipts) expect(r).toMatchObject({ uploaded_by: null, uploaded_by_label: 'Former member' })
   })
   it('is empty without receipts', () => expect(w.receipts).toEqual([]))
+})
+
+describe('loan extra payments (spec 9.5, Loan follow-ups)', () => {
+  const extras = [
+    { id: 'x1', transaction_id: 't1', after_payment: 2, amount_minor: 250000, created_at: '2026-12-01T00:00:00Z', created_by: BELLA },
+    { id: 'x2', transaction_id: 't2', after_payment: 5, amount_minor: 100, created_at: '2026-12-02T00:00:00Z', created_by: null },
+    { id: 'x3', transaction_id: 't3', after_payment: 5, amount_minor: 100, created_at: '2026-12-02T00:00:00Z', created_by: 'someone-who-left' },
+  ]
+  const base = input.wallets[0]!
+  const withExtras = () => buildExport({ ...input, wallets: [{ ...base, installmentPlans: [{ ...base.installmentPlans[0]!, interest_method: 'add_on', extras }, ...base.installmentPlans.slice(1)] }] })
+  it('lists exactly the allowed fields, with the plan id and a null creator for a former member', () => {
+    const d = withExtras()
+    expect(Object.keys(d.wallets[0]!.loan_extra_payments[0]!)).toEqual(['id', 'plan_id', 'transaction_id', 'after_payment', 'amount_minor', 'created_at', 'created_by'])
+    expect(d.wallets[0]!.loan_extra_payments[0]).toEqual({ id: 'x1', plan_id: base.installmentPlans[0]!.id, transaction_id: 't1', after_payment: 2, amount_minor: 250000, created_at: '2026-12-01T00:00:00Z', created_by: BELLA })
+    expect(d.wallets[0]!.loan_extra_payments.map((x) => x.created_by)).toEqual([BELLA, null, null])
+    expect(d.counts.loan_extra_payments).toBe(3)
+    expect(d.wallets[0]!.installment_plans[0]!.interest_method).toBe('add_on')
+  })
+  it('is empty, and a plan without the field is annuity', () => {
+    expect(w.loan_extra_payments).toEqual([])
+    expect(w.installment_plans.every((p) => p.interest_method === 'annuity')).toBe(true)
+  })
 })

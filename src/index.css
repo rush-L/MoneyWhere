@@ -525,8 +525,20 @@ button:disabled { opacity: 0.6; cursor: default; }
 .amort-split div { min-width: 0; }
 .amort-split dt { font-size: .75rem; color: var(--c-muted); }
 .amort-split dd { margin: 0; font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Loan follow-ups (spec 9.5): interest method switch, extra payment dialog, windowed plan view. Phone first: single column, buttons fill the row. */
+.inst-method { display: grid; gap: var(--s-1); min-width: 0; }
+.inst-method .segmented button { height: auto; padding-block: var(--s-2); overflow-wrap: anywhere; }
+.extra-owed { margin: 0; overflow-wrap: anywhere; }
+.extra-amount { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); min-width: 0; }
+.extra-amount .btn { min-height: var(--tap); }
+.extra-row { background: var(--c-surface-2); padding: var(--s-2); border-radius: var(--r-1); border-bottom: 0; }
+.inst-window { display: grid; gap: var(--s-2); justify-items: stretch; }
+.inst-window .btn { min-height: var(--tap); }
+.inst-view .actions .note { flex: 1 1 100%; }
 @media (min-width: 420px) {
   .inst-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .extra-amount { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .inst-window { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 }
 
 /* ---- Events (spec 12.2). Phone first: one column, the view switch and actions fill the row; two columns of cards from 640px. ---- */

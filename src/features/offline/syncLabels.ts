@@ -3,7 +3,7 @@ import { ALREADY_RESERVED } from '../reserved/reserved'
 import { ENTRY_FUND_GONE, ENTRY_INVALID, ENTRY_NOT_MEMBER } from '../reserved/reservedFundService'
 import type { OutboxStatus } from './outbox/outbox'
 import { BUDGET_CATEGORY_GONE, BUDGET_DUPLICATE_CONFLICT, BUDGET_NOT_OWNER } from './sync/sendBudgetItem'
-import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, SETTLEMENT_TRANSFER_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
+import { FUND_LINK_LOCKED_MESSAGE, ITEM_BOUGHT_MESSAGE, OCCURRENCE_TAKEN_MESSAGE, PAYMENT_TAKEN_MESSAGE, SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE, SETTLEMENT_TRANSFER_MESSAGE, LOAN_EXTRA_DELETE_MESSAGE, LOAN_EXTRA_LOCKED_MESSAGE, WALLET_ARCHIVED_CODE } from './sync/errors'
 
 /** Shown whenever data comes from this device's snapshot instead of the server. */
 export const staleNote = (revalidating: boolean) =>
@@ -89,6 +89,9 @@ export function describeSync(status: Exclude<OutboxStatus, 'SYNCED'>, attempted:
       if (lastError?.includes(PAYMENT_TAKEN_MESSAGE)) return { text: `⚠ Not synced: ${PAYMENT_TAKEN_MESSAGE} It exists only on this device and isn't counted by the server. Dismiss it to see the payment again.`, tone: 'error', editable: false }
       if (lastError?.includes(FUND_LINK_LOCKED_MESSAGE)) return { text: `⚠ Not synced: ${FUND_LINK_LOCKED_MESSAGE} Dismiss this change to see the expense as the server has it.`, tone: 'error', editable: false }
       if (lastError?.includes(SETTLEMENT_TRANSFER_MESSAGE)) return { text: `⚠ Not synced: ${SETTLEMENT_TRANSFER_MESSAGE} Dismiss this change to see the transfer as the server has it.`, tone: 'error', editable: false }
+      for (const m of [LOAN_EXTRA_LOCKED_MESSAGE, LOAN_EXTRA_DELETE_MESSAGE]) {
+        if (lastError?.includes(m)) return { text: `⚠ Not synced: ${m} Dismiss this change to see the transfer as the server has it.`, tone: 'error', editable: false }
+      }
       for (const m of [SPLIT_MEMBER_MESSAGE, SPLIT_SHARES_MESSAGE, SPLIT_TYPE_MESSAGE]) {
         if (lastError?.includes(m)) return { text: `⚠ Not synced: ${m}. It exists only on this device and isn't counted by the server. Dismiss it and enter the expense again.`, tone: 'error', editable: false }
       }

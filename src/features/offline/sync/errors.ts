@@ -103,7 +103,7 @@ export function classifyFailure(e: unknown): FailureKind {
   if (f.status === 0 || (!f.code && /failed to fetch|networkerror|network request failed|load failed/.test(msg))) return 'network'
   if (f.status === 401 || f.code === 'PGRST301' || f.code === 'PGRST303') return 'transient' // token expired; refresh then retry
   if ((f.status ?? 0) >= 500 || f.code?.startsWith('08')) return 'transient'
-  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || f.code === CARD_TERMS_CODE || f.code === INTEREST_LOCKED_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
+  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || f.code === CARD_TERMS_CODE || f.code === INTEREST_LOCKED_CODE || f.code === LOAN_EXTRA_LOCKED_CODE || f.code === LOAN_EXTRA_DELETE_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
   return 'transient'
 }
 
@@ -129,5 +129,23 @@ export const SETTLEMENT_TRANSFER_CODE = 'MW024'
 export class SettlementTransferLockedError extends IntegrityError {
   constructor() {
     super(SETTLEMENT_TRANSFER_MESSAGE)
+  }
+}
+
+/** Shown for an edit the server refused because the transfer is an extra payment of a loan schedule (spec 9.5, Loan follow-ups). */
+export const LOAN_EXTRA_LOCKED_MESSAGE = "This transfer is an extra payment of a loan schedule, so its amount, accounts and date can't change. Delete it to undo the extra payment."
+/** SQLSTATE the database raises for an edit of an extra payment's amount, accounts, type or date. A rule violation: BLOCKED, never retried, dropped or rewritten. */
+export const LOAN_EXTRA_LOCKED_CODE = 'MWL01'
+export class LoanExtraLockedError extends IntegrityError {
+  constructor() {
+    super(LOAN_EXTRA_LOCKED_MESSAGE)
+  }
+}
+/** Shown for a delete of an extra payment's transfer while a payment recorded after it exists. */
+export const LOAN_EXTRA_DELETE_MESSAGE = 'Delete the payments recorded after this extra payment first.'
+export const LOAN_EXTRA_DELETE_CODE = 'MWL02'
+export class LoanExtraDeleteError extends IntegrityError {
+  constructor() {
+    super(LOAN_EXTRA_DELETE_MESSAGE)
   }
 }

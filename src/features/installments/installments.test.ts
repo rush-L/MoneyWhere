@@ -268,7 +268,7 @@ describe('plan form parsing', () => {
     const l = { accountId: 'car', principal: '50000', count: '12', firstDate: '2026-12-01', payFromId: '', note: '' }
     expect(parseLoanForm(l, 'plan-2')).toEqual({
       ok: true,
-      value: { planId: 'plan-2', accountId: 'car', payFromId: null, principal: 5000000, fee: 0, count: 12, firstDate: '2026-12-01', note: null, existingPurchaseId: null, newPurchase: null, feeTransactionId: null, feeCategoryId: null, purchaseSplit: null, feeSplit: null, rateBp: 0, interestCategoryId: null },
+      value: { planId: 'plan-2', accountId: 'car', payFromId: null, principal: 5000000, fee: 0, count: 12, firstDate: '2026-12-01', note: null, existingPurchaseId: null, newPurchase: null, feeTransactionId: null, feeCategoryId: null, purchaseSplit: null, feeSplit: null, rateBp: 0, interestCategoryId: null, interestMethod: 'annuity' },
     })
     expect(parseLoanForm({ ...l, accountId: '' }, 'p')).toMatchObject({ ok: false })
     expect(parseLoanForm({ ...l, principal: '0' }, 'p')).toMatchObject({ ok: false })
