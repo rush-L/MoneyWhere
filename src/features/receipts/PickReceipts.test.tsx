@@ -42,6 +42,14 @@ describe('PickReceipts', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Use a photo (JPEG, PNG or WebP) or a PDF.'))
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
   })
+  it('clears the refusal message when the parent clears the picked list', async () => {
+    const props = { onChange: () => {}, online: true, busy: false }
+    const { rerender } = render(<PickReceipts picked={[item('k')]} {...props} />)
+    pick([file('n.txt', 'text/plain')])
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Use a photo (JPEG, PNG or WebP) or a PDF.'))
+    rerender(<PickReceipts picked={[]} {...props} />)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
   it('caps at 5: extra files are dropped and Add receipt is disabled', async () => {
     render(<Host />)
     pick(Array.from({ length: 7 }, (_, i) => file(`p${i}.jpg`, 'image/jpeg')))

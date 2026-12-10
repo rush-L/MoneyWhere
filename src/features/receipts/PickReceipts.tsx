@@ -20,6 +20,9 @@ export function PickReceipts({ picked, onChange, online, busy }: {
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const room = RECEIPTS_PER_TRANSACTION - picked.length
+  // A save (or a dismissed confirmation) clears the picked list; an earlier refusal message goes with it.
+  const [seen, setSeen] = useState(picked)
+  if (seen !== picked) { setSeen(picked); if (picked.length === 0 && error) setError(null) }
 
   async function pick(files: File[]) {
     if (input.current) input.current.value = ''
