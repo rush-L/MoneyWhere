@@ -2,6 +2,46 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Reports: smarter Forecast (2026-12-10)
+
+Implements spec section 13.1 report 18 with sections 21 and 25 (spec commit ae8f1b8). **State: committed on branch `batch/38`, not pushed. No migration, no new RPC, no policy change, no new dependency.** Budgets and reserved funds in the forecast, and scheduled items overdue from before the current month, stay deferred (spec 25).
+
+- **Rule against double counting:** the basis average ("usual") leaves out transactions recorded from a recurring rule (`recurring_rule_id`) and loan interest expenses (`interest_for_transaction_id`). The forecast adds those from their schedules instead. A transaction whose rule was deleted (link set to null) counts as usual.
+- **Pure logic:**
+  - New `src/features/reports/forecastSchedule.ts`, with one entry per forecast month:
+    - unhandled income and expense occurrences: handled as in *Upcoming & due*; paused rules and transfers add nothing;
+    - loan interest of payments not yet on the server;
+    - unhandled installment and loan payments, shown only;
+    - *Planned from scheduled income* per destination, plus *Not planned*. A plan larger than the amount is not applied.
+  - `forecast.ts`: `WalletForecast` carries the usual figures and a `links` flag, and `combineForecast` takes each wallet's schedule. In scheduled mode:
+    - Still expected = max(0, usual − usual so far) + this month's unhandled items;
+    - a later month = usual + its scheduled items;
+    - this month's Expected = So far + Still expected, in both modes.
+  - Wallets without schedule data or links are forecast from their whole history and named in `historyOnly`.
+  - `report.ts`: `ReportRow` gains both links, plus `hasScheduleLinks` and `isScheduledRow`. `combineReports` takes the schedules.
+  - `reportsService.ts` allowlists the two links. Older snapshots lack them, so those wallets use history only.
+- **App:**
+  - New `useReportSchedules` reads each wallet's recurring snapshot and income plans snapshot (read-through, reloaded on sync and Refresh).
+  - The Forecast card adds a *Scheduled* table (Recurring income, Recurring spending, Loan interest, Installment and loan payments), *Planned from scheduled income*, a note on the sources, and notes naming history-only wallets and wallets whose plans are missing.
+  - The forecast CSV gains the four scheduled columns.
+- **Tests (suite 3323 on this branch):**
+  - New `forecastSchedule.test.ts` (14).
+  - `reportsForecast.test.ts` (+11), `reportsService.test.ts` (+1) and `ReportsPage.test.tsx` (+5).
+  - Existing assertions changed only where this month's Expected is now So far + Still expected, for the CSV columns and the allowlist.
+- **DEV check (2026-12-10):** no migration.
+  - Browser-checked against DEV (local app on port 5501) with one throwaway @example.com user (tag mwb38) and made-up amounts:
+    - three months of salary and food;
+    - a Rent rule confirmed in Sep to Dec;
+    - a Side gig income rule from 25 Dec with an automatic plan (50% Food, ₱1,000 fixed Savings);
+    - a paused rule;
+    - a 12% loan schedule from 20 Dec.
+  - Every figure matched the hand calculation: Expected income, spending and net, Projected Net Worth for Dec to Feb, So far and Still expected, the Scheduled table (interest ₱120.00 / ₱110.54 / ₱100.98, payments ₱1,066.19), and planned Food ₱7,500, Savings ₱3,000, Not planned ₱4,500. The paused rule and the already confirmed Rent were not counted.
+  - At 320, 360, 390, 430, 768, 1024, 1280 and 1440 px the page never scrolled sideways and no control was under 44 px. On phones and at 768 and 1024 the tables scroll inside their own container.
+  - The wallet and the user were deleted through `delete_my_account` (sign-in refused). A DEV query found 0 mwb38 users and wallets left.
+- **Not verified:**
+  - Not checked in a real browser: the CSV download, the history-only and plans-missing notes, a queued loan payment, several wallets, and an offline snapshot. Reason: covered by unit and component tests only.
+  - Production. Reason: waits for the push go.
+
 ## Housekeeping (2026-12-10)
 
 **State: pushed on branch `batch/37` and opened as a PR.** No migration, no app change. The leftover `mwb33` DEV test user (an @example.com address that `cleanup.mjs` does not match) was deleted on DEV through `delete_my_account`.

@@ -102,7 +102,7 @@ Income categories (spec section 11.1) and archived categories with an optional c
 
 ## Recurring and Planned Purchases
 
-Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). Planned purchases became the Wishlist (spec section 9.4). Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports or forecasts.
+Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). Planned purchases became the Wishlist (spec section 9.4). Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports (the Forecast already adds recurring income and spending, spec 13.1 report 18).
 
 ## Custom Domain, SMTP and Production Google Sign-in
 
@@ -354,7 +354,7 @@ The first slice was promoted into the spec (section 7.1) and built (see `03-CHAN
 
 ## Installments
 
-Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Amortized loan schedules with an interest rate are built too (section 9.5). Possible follow-ups, not requirements: interest on card installments, other frequencies, editing a schedule in place, variable payments, and showing remaining installments in forecasts or affordability.
+Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Amortized loan schedules with an interest rate are built too (section 9.5). Possible follow-ups, not requirements: interest on card installments, other frequencies, editing a schedule in place, variable payments, and showing remaining installments in affordability (the Forecast already shows scheduled payments and loan interest, spec 13.1 report 18).
 
 ---
 
@@ -409,7 +409,7 @@ Potential areas include:
 * Income vs spending
 * Budget performance
 
-A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). The follow-ups **Advanced reports** (6 / 12 months and Year periods, same month last year, spending and income by member, account analysis) are now in spec section 13.1 and built. Report CSV export, custom month ranges, an equal *My share* of the Net Worth report and a live-update Refresh banner were promoted into the same section. A *My share* view of Income vs spending and the category reports by stored split shares, and the split balance in *My share* of Net Worth, were promoted into the same section. A three-month Forecast from history and *My part* of Budget performance were promoted into the same section. Still open here, and not requirements: forecasts from recurring rules, installments, budgets or plans, longer or per-category forecasts, ownership-percentage shares and shares in Account analysis.
+A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). The follow-ups **Advanced reports** (6 / 12 months and Year periods, same month last year, spending and income by member, account analysis) are now in spec section 13.1 and built. Report CSV export, custom month ranges, an equal *My share* of the Net Worth report and a live-update Refresh banner were promoted into the same section. A *My share* view of Income vs spending and the category reports by stored split shares, and the split balance in *My share* of Net Worth, were promoted into the same section. A three-month Forecast from history and *My part* of Budget performance were promoted into the same section, and the Forecast now also adds recurring rules, loan interest, installment and loan payments and income plans. Still open here, and not requirements: forecasts from budgets or reserved funds, longer or per-category forecasts, ownership-percentage shares and shares in Account analysis.
 
 ---
 
