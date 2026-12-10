@@ -3,7 +3,7 @@ import { formatPeso, formatRate } from '../../domain/finance'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Money } from '../../ui/Money'
-import { formatDay } from '../transactions/transaction'
+import { formatDay, todayLocal } from '../transactions/transaction'
 import { PAYMENT_STATUS_LABEL, paymentStatus, planDates, planMethod, planProgress, planRate, planSchedule, planViewWindow, progressText, sortedExtras, type InstallmentPlan } from './installments'
 
 /**
@@ -32,7 +32,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
       <div className="due-top">
         <div className="due-body">
           <strong className="due-title">Extra payment</strong>
-          <small className="tx-meta"><time dateTime={x.created_at.slice(0, 10)}>{formatDay(x.created_at.slice(0, 10))}</time></small>
+          <small className="tx-meta">Recorded <time dateTime={todayLocal(new Date(x.created_at))}>{formatDay(todayLocal(new Date(x.created_at)))}</time></small>
         </div>
         <strong className="due-amount"><Money minor={x.amount_minor} /></strong>
       </div>
