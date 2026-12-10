@@ -109,7 +109,7 @@ describe('envelope', () => {
 describe('data shape (exact keys)', () => {
   it('profile: display name and avatar only', () => expect(doc.profile).toEqual({ display_name: 'Me Myself', avatar_url: 'https://img.example/me.png' }))
   it('wallet with the user role and members with id, display name and role only', () => {
-    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'wishlist_items', 'installment_plans', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'transactions'])
+    expect(Object.keys(w)).toEqual(['id', 'name', 'currency', 'mode', 'created_at', 'your_role', 'archived', 'archived_at', 'members', 'accounts', 'categories', 'budgets', 'recurring_rules', 'recurring_skips', 'card_terms', 'card_interest_skips', 'wishlist_items', 'installment_plans', 'events', 'event_adjusters', 'reserved_funds', 'splits', 'settlements', 'income_plans', 'income_allocations', 'transactions'])
     expect(w.your_role).toBe('owner')
     expect(w.archived).toBe(false)
     expect(w.archived_at).toBeNull()
@@ -152,7 +152,7 @@ describe('data shape (exact keys)', () => {
   it('transactions: exact keys, integer amounts, currency, no internal version', () => {
     expect(Object.keys(t('t1'))).toEqual([
       'id', 'type', 'account_id', 'destination_account_id', 'category_id', 'amount_minor', 'currency', 'date', 'note',
-      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number', 'reserved_fund_id', 'interest_for_transaction_id',
+      'created_by', 'created_by_label', 'paid_by_user_id', 'paid_by_label', 'recurring_rule_id', 'occurrence_date', 'wishlist_item_id', 'installment_plan_id', 'installment_number', 'reserved_fund_id', 'interest_for_transaction_id', 'interest_statement_date',
     ])
     for (const x of w.transactions) {
       expect(Number.isInteger(x.amount_minor)).toBe(true)

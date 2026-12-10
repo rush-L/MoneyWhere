@@ -2,6 +2,7 @@ import {
   formatPeso, isCalendarDate, occurrenceKey, nextOccurrenceOnOrAfter, RECURRING_MAX_INTERVAL,
   type Minor, type RecurringFrequency, type RecurringRuleRef, type SplitData,
 } from '../../domain/finance'
+import type { CardSnapshot } from '../cards/cards'
 import type { InstallmentPlan, PaymentLink } from '../installments/installments'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { parseTransaction, type NewTransaction, type TxType } from '../transactions/transaction'
@@ -57,6 +58,8 @@ export interface RecurringSnapshot {
    */
   plans?: InstallmentPlan[]
   planLinks?: PaymentLink[]
+  /** Card terms, Not charged marks and the cards' transactions (spec 7.2). ABSENT in a snapshot saved before card statements: unknown, never "no terms". */
+  cards?: CardSnapshot
 }
 
 /** The plans of a snapshot, or null when the snapshot predates installments (unknown, not empty). */

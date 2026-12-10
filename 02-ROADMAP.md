@@ -348,7 +348,7 @@ The system should remain advisory rather than becoming a hard restriction on spe
 
 ## Credit Card Management
 
-The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. What remains here: statement cycles, minimum payment, interest, and due reminders by push or email.
+The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. Statements, minimum payment and confirmed interest charges were promoted into the spec (section 7.2). What remains here: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import, and due reminders by push or email.
 
 ---
 

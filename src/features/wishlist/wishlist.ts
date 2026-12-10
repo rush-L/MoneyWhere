@@ -8,6 +8,7 @@ import { isCreditType } from '../accounts/account'
 import type { Category } from '../categories/category'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { pendingEffect, type LocalTransaction } from '../offline/outbox/projection'
+import type { InterestPrefill } from '../cards/cards'
 import type { InstallmentPrefill } from '../installments/installments'
 import type { ConfirmPrefill } from '../recurring/recurring'
 import type { FundPrefill, FundsBaseline, ReservedFund } from '../reserved/reserved'
@@ -347,7 +348,7 @@ export interface WishlistPrefill {
 }
 
 /** What a page that opens the transaction form from elsewhere may carry. */
-export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill | FundPrefill
+export type QuickPrefill = ConfirmPrefill | WishlistPrefill | InstallmentPrefill | FundPrefill | InterestPrefill
 export const isWishlistPrefill = (p: QuickPrefill | null | undefined): p is WishlistPrefill => !!p && 'wishlistItemId' in p
 /** Confirming a recurring occurrence (spec 9.3): neither a wishlist nor an installment prefill. */
 export const isRecurringPrefill = (p: QuickPrefill | null | undefined): p is ConfirmPrefill => !!p && 'ruleId' in p

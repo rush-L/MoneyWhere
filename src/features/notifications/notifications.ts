@@ -10,6 +10,7 @@ import type { DashboardData, DashboardInputs } from '../dashboard/dashboard'
 import { isCreditType } from '../accounts/account'
 import { projectAccounts, projectDashboard } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
+import { cardViews, interestTitle } from '../cards/cards'
 import { classifyPayments, handledPayments, paymentTitle } from '../installments/installments'
 import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/recurring'
 import type { RecurringData } from '../recurring/recurringData'
@@ -148,6 +149,14 @@ function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring:
     for (const p of pay.upcoming) {
       const plan = planOf.get(p.planId)
       if (plan) out.push({ ...base, key: `${wallet.id}:inst:${p.planId}:${p.number}:upcoming`, group: 'bills', text: `${paymentTitle(plan, p.number, w.recurring.accounts)} on ${shortDay(p.date)}`, date: p.date, target: 'dashboard' })
+    }
+  }
+  // Card interest charges (spec 7.2): exactly what Upcoming & due lists. A snapshot saved before card statements has none until the next load.
+  if (w.recurring.cards) {
+    for (const v of cardViews(w.recurring.cards, w.recurring.accounts, items, wallet.id, today)) {
+      if (!v.ok) continue
+      for (const c of v.interest.due) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:due`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} is due`, overdue: c.overdue, urgent: c.overdue, date: c.date, target: 'dashboard' })
+      for (const c of v.interest.upcoming) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:upcoming`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} on ${shortDay(c.date)}`, date: c.date, target: 'dashboard' })
     }
   }
 
