@@ -35,6 +35,10 @@ import { createReportsServiceFor } from './reportsService'
 import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, type ShareReport } from './share'
 import { ReservedFundsSection } from './ReservedFundsSection'
 import { useReportFunds } from './useReportFunds'
+import { useReportSchedules } from './useReportSchedules'
+import { forecastMonths, type ForecastStatus } from './forecast'
+import { walletSchedule, type WalletScheduleResult } from './forecastSchedule'
+import { destLabel, type LineNames, type PlanLine } from '../incomePlans/incomePlans'
 import { EventsReportSection } from './EventsReportSection'
 import { useReportEvents } from './useReportEvents'
 
@@ -186,6 +190,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const [fundsReload, setFundsReload] = useState(0) // Refresh and Retry also reload the Reserved funds report's fund data
   const reportFunds = useReportFunds(selectedIds, userId, fundsReload)
   const reportEvents = useReportEvents(selectedIds, userId, fundsReload) // the Events report (17) reloads with the funds data
+  const reportSchedules = useReportSchedules(selectedIds, userId, fundsReload) // the Forecast (18): recurring rules, installment plans and income plans
   const refresh = () => {
     setChanged(false)
     setRefreshTick((n) => n + 1) // the Income plans report reloads its plans and funds too
@@ -206,6 +211,17 @@ export function ReportsPage({ userId }: { userId: string }) {
   const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
   const detailIndex = Math.max(0, months.indexOf(detail))
   const selected = useMemo(() => (wallets ?? []).filter((w) => selectedIds.includes(w.id)), [wallets, selectedIds])
+  const schedules = useMemo(() => {
+    const out: Record<string, WalletScheduleResult | null> = {}
+    const status: Record<string, ForecastStatus> = {}
+    for (const w of selected) {
+      const data = reportSchedules.recurring[w.id]
+      const plans = reportSchedules.plans[w.id]
+      out[w.id] = data ? walletSchedule({ ...data, items: items.filter((i) => i.wallet_id === w.id), incomePlans: plans?.plans ?? null }, forecastMonths(now)) : null
+      status[w.id] = { scheduleLoading: !data && !reportSchedules.failedRecurring[w.id], plansLoading: !plans && !reportSchedules.failedPlans[w.id] }
+    }
+    return { out, status }
+  }, [selected, reportSchedules, items, now])
   const combined = useMemo(
     () =>
       combineReports(
@@ -215,8 +231,23 @@ export function ReportsPage({ userId }: { userId: string }) {
         }),
         userId,
         now,
+        schedules.out,
+        schedules.status,
       ),
-    [selected, loaded, items, months, userId, now],
+    [selected, loaded, items, months, userId, now, schedules],
+  )
+  // Names of a plan line's destination for the Forecast's planned list: the wallet's saved categories and its funds baseline.
+  const forecastLabel = useCallback(
+    (walletId: string, line: PlanLine): string => {
+      const cats = loaded[walletId]?.data.categories ?? []
+      const names: LineNames = {
+        categories: new Map(cats.map((c) => [c.id, c.name])),
+        archivedCategoryIds: new Set(cats.filter((c) => !!c.archivedAt).map((c) => c.id)),
+        funds: new Map((reportFunds.baselines[walletId]?.funds ?? []).map((f) => [f.id, f.name])),
+      }
+      return destLabel(line, names)
+    },
+    [loaded, reportFunds],
   )
 
   if (walletsError) return <State kind="error" action={<Button onClick={loadWallets}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
@@ -324,7 +355,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       ) : (
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
-          <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
+          <ReportBody r={combined} forecastLabels={forecastLabel} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
           <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
           <EventsReportSection wallets={selected} months={months} events={reportEvents} items={items} choices={eventChoiceItems} now={now} ui={{ Table, CsvButton }} />
         </>
@@ -363,7 +394,7 @@ function TransactionsDownload({ months, wallets, loaded, items, userId }: { mont
   )
 }
 
-function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
+function ReportBody({ r, forecastLabels, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; forecastLabels: (walletId: string, line: PlanLine) => string; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
   const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
   const files = useMemo(() => reportFiles(r, shareView, whoseShare), [r, shareView, whoseShare])
@@ -407,7 +438,7 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
       )}
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
-      <ForecastSection r={r} ui={{ Table, CsvButton }} />
+      <ForecastSection r={r} labelOf={forecastLabels} ui={{ Table, CsvButton }} />
       <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
       {reserved}
 

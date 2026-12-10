@@ -5,7 +5,8 @@ import {
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
 import { FORMER_MEMBER, memberLabels } from '../wallets/membership'
-import { combineForecast, walletForecast, type ForecastReport, type WalletForecast } from './forecast'
+import { combineForecast, walletForecast, type ForecastReport, type ForecastStatus, type WalletForecast } from './forecast'
+import type { WalletScheduleResult } from './forecastSchedule'
 import { isArchived, type Wallet, type WalletRole } from '../wallets/wallet'
 
 /** Server baseline of one wallet for Reports: its whole transaction history, categories and every budget. */
@@ -86,6 +87,13 @@ export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'cate
    * (see hasNoteData); pending outbox rows always carry theirs from the payload.
    */
   note?: string | null
+  /**
+   * The links the Forecast (report 18) uses to leave scheduled transactions out of the usual average: the recurring rule a transaction was
+   * recorded from, and the payment an interest expense belongs to. `null` = none (also a rule deleted later); `undefined` = a snapshot saved
+   * before the links were kept (see hasScheduleLinks). Pending outbox rows carry theirs from the payload.
+   */
+  recurring_rule_id?: string | null
+  interest_for_transaction_id?: string | null
   /** Set by the pending projection while the row is an unsynced outbox item (PENDING, SYNCING, FAILED); absent on server rows. */
   sync?: string
 }
@@ -102,6 +110,16 @@ export const hasMemberData = (members: readonly ReportMember[] | undefined, rows
  * kept). Pending rows come from the outbox payload and always have one. The transactions CSV never writes a wallet's rows without notes.
  */
 export const hasNoteData = (rows: readonly ReportRow[]): boolean => rows.every((r) => r.sync !== undefined || r.note !== undefined)
+
+/**
+ * True when every server row of the saved data carries both schedule links (`null` = none; `undefined` = a snapshot from before they were
+ * kept). Pending rows come from the outbox payload, where a missing link means none. Without them the Forecast can't tell scheduled
+ * transactions from the rest, so it uses the whole history.
+ */
+export const hasScheduleLinks = (rows: readonly ReportRow[]): boolean => rows.every((r) => r.sync !== undefined || (r.recurring_rule_id !== undefined && r.interest_for_transaction_id !== undefined))
+
+/** A transaction the Forecast adds from a schedule instead: recorded from a recurring rule, or a loan interest expense. */
+export const isScheduledRow = (r: ReportRow): boolean => !!r.recurring_rule_id || !!r.interest_for_transaction_id
 
 /** True when the saved data carries what Net Worth needs: the accounts, and the account of every transaction. Never counted as zero otherwise. */
 export const hasNetWorthData = (accounts: readonly ReportAccount[] | undefined, rows: readonly ReportRow[]): accounts is readonly ReportAccount[] =>
@@ -467,7 +485,14 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
 /** The Forecast inputs of one wallet (report 18): Monthly Income and Total Spent through the same functions as every other figure, and today's Net Worth. */
 function buildForecast(rows: readonly ReportRow[], categories: readonly Category[], accounts: readonly ReportAccount[], firstDate: string | null, now: Date): WalletForecast {
   const today = buildWalletNetWorth(accounts, rows, [currentMonth(now)], now).months[0]?.totals.netWorth ?? 0
-  return walletForecast(firstDate === null ? null : `${firstDate.slice(0, 7)}-01`, (m) => ({ income: monthlyIncome(rows, m), spent: spentIn(rows, categories, m) }), today, now)
+  const usual = rows.filter((r) => !isScheduledRow(r)) // what the schedules do not already cover
+  return walletForecast(
+    firstDate === null ? null : `${firstDate.slice(0, 7)}-01`,
+    (m) => ({ income: monthlyIncome(rows, m), spent: spentIn(rows, categories, m) }),
+    today,
+    now,
+    { figures: (m) => ({ income: monthlyIncome(usual, m), spent: spentIn(usual, categories, m) }), links: hasScheduleLinks(rows) },
+  )
 }
 
 /** Total Spent of one month: the sum of spendingByBudgetCategory, exactly what summarizeBudgets reports as totalSpent. */
@@ -853,7 +878,7 @@ export function compareLastYear(m: Pick<MonthFigures, 'income' | 'spent' | 'net'
 }
 
 /** Sum of per-wallet figures (never a second formula). Different currencies are never added. `userId` is the signed-in user ("You" in the member reports); `now` sets the forecast's months. */
-export function combineReports(reports: readonly WalletReport[], userId = '', now = new Date()): Combined {
+export function combineReports(reports: readonly WalletReport[], userId = '', now = new Date(), schedules: Readonly<Record<string, WalletScheduleResult | null>> = {}, status: Readonly<Record<string, ForecastStatus>> = {}): Combined {
   const [first, ...rest] = reports
   if (!first) return { kind: 'none' }
   const currencies = [...new Set(reports.map((r) => r.wallet.currency))]
@@ -873,7 +898,7 @@ export function combineReports(reports: readonly WalletReport[], userId = '', no
     members: combineMembers(reports, userId),
     mine: combineMine(reports, months.map((m) => m.month), multi),
     accounts: reports.flatMap((r) => r.accounts ?? []),
-    forecast: combineForecast(reports.map((r) => ({ name: r.wallet.name, forecast: r.forecast })), now),
+    forecast: combineForecast(reports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, forecast: r.forecast, schedule: schedules[r.wallet.id] ?? null, ...status[r.wallet.id] })), now),
     multiWallet: multi,
     hasTransactions: months.some((m) => m.income !== 0 || m.spent !== 0),
     hasBudgets: budgets.some((b) => b.length > 0),

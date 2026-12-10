@@ -109,12 +109,15 @@ export interface ReportFiles {
   forecast: CsvFile
 }
 
-/** The Forecast table (report 18): the current month and the next two, as on screen. */
+/** The Forecast table (report 18) with its scheduled items: the current month and the next two, as on screen. No rule, plan or destination names. */
 export function forecastFile(r: CombinedReport): CsvFile {
   return {
     slug: 'forecast',
-    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth'],
-    rows: r.forecast.months.map((m): CsvCell[] => [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth)]),
+    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments'],
+    rows: r.forecast.months.map((m, i): CsvCell[] => {
+      const s = r.forecast.scheduled[i]
+      return [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth), moneyCell(s?.income ?? 0), moneyCell(s?.spent ?? 0), moneyCell(s?.interest ?? 0), moneyCell(s?.payments ?? 0)]
+    }),
   }
 }
 

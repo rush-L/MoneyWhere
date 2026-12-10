@@ -1,0 +1,143 @@
+import { add, monthEndDate, occurrenceKey, occurrencesUpTo, type Minor } from '../../domain/finance'
+import { allocationFigures, type IncomePlan, type PlanLine } from '../incomePlans/incomePlans'
+import { handledPayments, paymentKey, planAmortization, planAmounts, planDates, planRate, type InstallmentPlan, type PaymentLink } from '../installments/installments'
+import type { OutboxItem } from '../offline/outbox/outbox'
+import { handledKeys, toRuleRef, type RecurringSnapshot } from '../recurring/recurring'
+
+/**
+ * What a wallet already knows is coming in the forecast months (spec 13.1 report 18): unhandled recurring income and spending, the interest of
+ * loan payments not yet on the server, installment and loan payments (shown only) and the income plans of scheduled income. Pure: no React, no I/O.
+ */
+
+/** One forecast month's scheduled items. */
+export interface ScheduleMonth {
+  month: string
+  /** Recurring income and recurring spending (expense rules); transfers are never added. */
+  income: Minor
+  spent: Minor
+  /** Scheduled loan interest: counts as spending. */
+  interest: Minor
+  /** Installment and loan payments: shown only, never income, spending or Net Worth. */
+  payments: Minor
+}
+
+/** One destination of the income plans, with the amount planned there over the forecast months (the line only labels it). */
+export interface PlannedLine {
+  line: PlanLine
+  amount: Minor
+}
+
+export interface PlannedFromSchedule {
+  lines: PlannedLine[]
+  notPlanned: Minor
+  /** How many scheduled income occurrences a plan was looked at for (0 = nothing to list). */
+  occurrences: number
+}
+
+export interface WalletScheduleResult {
+  months: ScheduleMonth[]
+  /** null = the wallet's income plans are not known (not loaded): left out of the planned list only. */
+  planned: PlannedFromSchedule | null
+}
+
+export interface ScheduleInput extends Pick<RecurringSnapshot, 'rules' | 'skips' | 'links' | 'plans' | 'planLinks'> {
+  /** This wallet's outbox items, in every status. */
+  items: readonly OutboxItem[]
+  incomePlans?: readonly IncomePlan[] | null
+}
+
+const monthOf = (date: string) => date.slice(0, 7)
+
+/** The unhandled occurrences of each income / expense rule dated in `month`. A paused rule, an ended one and a transfer add nothing. */
+export function ruleOccurrences(input: Pick<ScheduleInput, 'rules' | 'skips' | 'links' | 'items'>, month: string) {
+  const handled = handledKeys(input, input.items)
+  const end = monthEndDate(month)
+  return input.rules.flatMap((rule) => {
+    if (rule.paused_at !== null || rule.type === 'transfer') return []
+    return occurrencesUpTo(toRuleRef(rule), end)
+      .filter((date) => monthOf(date) === monthOf(month) && !handled.has(occurrenceKey(rule.id, date)))
+      .map((date) => ({ rule, date }))
+  })
+}
+
+/** Loan interest due in `month`: the scheduled interest of each payment of an active plan with a rate whose payment is not linked on the SERVER (a queued payment keeps it). */
+export function loanInterest(plans: readonly InstallmentPlan[], serverLinks: readonly PaymentLink[], month: string): Minor {
+  const onServer = new Set(serverLinks.map((l) => paymentKey(l.installment_plan_id, l.installment_number)))
+  let total: Minor = 0
+  for (const p of plans) {
+    if (p.ended_at !== null || planRate(p) <= 0) continue
+    const rows = planAmortization(p)
+    planDates(p).forEach((date, i) => {
+      if (monthOf(date) === monthOf(month) && !onServer.has(paymentKey(p.id, i + 1))) total = add(total, rows?.[i]?.interest ?? 0)
+    })
+  }
+  return total
+}
+
+/** Installment and loan payments dated in `month` that are not handled (server link or any outbox item): shown only. */
+export function duePayments(plans: readonly InstallmentPlan[], handled: ReadonlySet<string>, month: string): Minor {
+  let total: Minor = 0
+  for (const p of plans) {
+    if (p.ended_at !== null) continue
+    const amounts = planAmounts(p)
+    planDates(p).forEach((date, i) => {
+      if (monthOf(date) === monthOf(month) && !handled.has(paymentKey(p.id, i + 1))) total = add(total, amounts[i] ?? 0)
+    })
+  }
+  return total
+}
+
+const destKey = (l: PlanLine) => `${l.dest_kind}|${l.dest_kind === 'category' ? (l.category_id ?? '') : l.dest_kind === 'fund' ? (l.fund_id ?? '') : (l.other_label ?? '')}`
+
+/**
+ * The income plans applied to the unhandled income occurrences of `months`, at each occurrence's amount. A plan that adds up to more than
+ * the amount is not applied (the whole amount is Not planned, as on the server); otherwise each line's amount goes to its destination and
+ * the unallocated rest to Not planned. Figures elsewhere never change.
+ */
+export function plannedFromSchedule(input: Pick<ScheduleInput, 'rules' | 'skips' | 'links' | 'items'>, plans: readonly IncomePlan[], months: readonly string[]): PlannedFromSchedule {
+  const byDest = new Map<string, PlannedLine>()
+  let notPlanned: Minor = 0
+  let occurrences = 0
+  for (const month of months) {
+    for (const { rule } of ruleOccurrences(input, month)) {
+      if (rule.type !== 'income') continue
+      const plan = rule.income_plan_id ? plans.find((p) => p.id === rule.income_plan_id) : undefined
+      if (!plan) continue
+      occurrences++
+      const f = allocationFigures(rule.amount_minor, plan.lines)
+      if (f.over > 0) {
+        notPlanned = add(notPlanned, rule.amount_minor)
+        continue
+      }
+      plan.lines.forEach((line, i) => {
+        const key = destKey(line)
+        const seen = byDest.get(key)
+        byDest.set(key, { line: seen?.line ?? line, amount: add(seen?.amount ?? 0, f.amounts[i] ?? 0) })
+      })
+      notPlanned = add(notPlanned, f.unallocated)
+    }
+  }
+  return { lines: [...byDest.values()], notPlanned, occurrences }
+}
+
+/**
+ * One wallet's scheduled items for each forecast month (the current month first: it includes this month's items dated before today, nothing
+ * earlier). null = the recurring snapshot predates installment plans, so the schedules are not known (the wallet is forecast from history only).
+ */
+export function walletSchedule(input: ScheduleInput, months: readonly string[]): WalletScheduleResult | null {
+  const { plans, planLinks } = input
+  if (!plans || !planLinks) return null
+  const handled = handledPayments(planLinks, input.items)
+  return {
+    months: months.map((month): ScheduleMonth => {
+      let income: Minor = 0
+      let spent: Minor = 0
+      for (const { rule } of ruleOccurrences(input, month)) {
+        if (rule.type === 'income') income = add(income, rule.amount_minor)
+        else spent = add(spent, rule.amount_minor)
+      }
+      return { month, income, spent, interest: loanInterest(plans, planLinks, month), payments: duePayments(plans, handled, month) }
+    }),
+    planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
+  }
+}
