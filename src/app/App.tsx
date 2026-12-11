@@ -16,6 +16,7 @@ import { DashboardPage } from '../features/dashboard/DashboardPage'
 import { Button } from '../ui/Button'
 import { State } from '../ui/State'
 import { ProfilePage } from '../features/profile/ProfilePage'
+import { dashboardAffordPrefill } from '../features/reports/affordability'
 import { ReportsPage, type AffordTarget } from '../features/reports/ReportsPage'
 import { WalletsPage } from '../features/wallets/WalletsPage'
 import { JoinInvitation } from '../features/wallets/JoinInvitation'
@@ -126,7 +127,7 @@ function Shell() {
           <main className={`page${(page === 'dashboard' || page === 'reports') && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
-            {!inviteToken && page === 'dashboard' && <DashboardPage key={dashTarget?.n ?? 0} userId={user.id} initialWalletId={dashTarget?.walletId} initialReserved={dashTarget?.reserved} initialBalances={dashTarget?.balances} initialEventId={dashTarget?.eventId} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} onWishlist={() => { setDashTarget(null); setQuickAdd(null); setConfirm(null); setPage('wishlist') }} onWishlistPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setWishlistBack({ page: 'dashboard', walletId: w.id }); setPage('wallets') }} />}
+            {!inviteToken && page === 'dashboard' && <DashboardPage key={dashTarget?.n ?? 0} userId={user.id} initialWalletId={dashTarget?.walletId} initialReserved={dashTarget?.reserved} initialBalances={dashTarget?.balances} initialEventId={dashTarget?.eventId} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} onWishlist={() => { setDashTarget(null); setQuickAdd(null); setConfirm(null); setPage('wishlist') }} onWishlistPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setWishlistBack({ page: 'dashboard', walletId: w.id }); setPage('wallets') }} onAfford={(walletId) => { setAffordTarget({ ...dashboardAffordPrefill(walletId), n: ++nonce.current }); setPage('reports') }} />}
             {!inviteToken && page === 'wallets' && <WalletsPage key={walletView?.n ?? 0} userId={user.id} openWallet={walletView?.wallet} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => { if (wishlistBack.page === 'dashboard') setDashTarget({ walletId: wishlistBack.walletId, n: ++nonce.current }); setPage(wishlistBack.page) }} />}
             {!inviteToken && page === 'wishlist' && <WishlistPage userId={user.id} onPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setWishlistBack({ page: 'wishlist' }); setPage('wallets') }} onOpenProfile={() => setPage('profile')} onAfford={(p) => { setAffordTarget({ ...p, n: ++nonce.current }); setPage('reports') }} />}
             {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} afford={affordTarget ?? undefined} />}

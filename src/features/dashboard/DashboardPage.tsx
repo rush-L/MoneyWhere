@@ -52,7 +52,7 @@ const remember = (id: string) => {
 const NOT_OFFLINE = "Your summary isn't saved on this device yet. Connect to the internet to load it."
 const LOAD_FAILED = "We couldn't load your financial summary. Please try again."
 
-export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd, onWishlist, onWishlistPrefill }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void; /** Open the Wishlist tab (the Wishlist card's View wishlist). */ onWishlist: () => void; /** The Wishlist card's Add funds / Mark bought (spec 9.4): the form, then back to the Dashboard. */ onWishlistPrefill: (wallet: Wallet, prefill: QuickPrefill) => void }) {
+export function DashboardPage({ userId, initialWalletId = null, initialReserved = false, initialBalances = false, initialEventId = null, onQuickAdd, onWishlist, onWishlistPrefill, onAfford }: { userId: string; /** Open on this wallet (a tapped notification, spec 16); it also becomes the remembered wallet. */ initialWalletId?: string | null; /** ...straight to its Reserved view (a tapped reserved-fund notification, spec 16). */ initialReserved?: boolean; /** ...or straight to the Balances view (a tapped split notification, spec 16). */ initialBalances?: boolean; /** ...or straight to an event's page (a tapped event notification, spec 16). */ initialEventId?: string | null; onQuickAdd: (wallet: Wallet, confirm?: DuePrefill | QuickPrefill) => void; /** Open the Wishlist tab (the Wishlist card's View wishlist). */ onWishlist: () => void; /** The Wishlist card's Add funds / Mark bought (spec 9.4): the form, then back to the Dashboard. */ onWishlistPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; /** The small Can I afford this? button (spec 13, report 20): opens the check in Reports for this wallet. */ onAfford: (walletId: string) => void }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const { cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
@@ -101,13 +101,13 @@ export function DashboardPage({ userId, initialWalletId = null, initialReserved 
           </select>
         </Field>
       )}
-      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} onWishlist={onWishlist} onWishlistPrefill={(p) => onWishlistPrefill(wallet, p)} />
+      <DashboardView key={wallet.id} wallet={wallet} userId={userId} onBudgets={() => setBudgetsOpen(true)} onReserved={() => setReservedOpen(true)} onBalances={(initial, confirmed) => setBalancesOpen({ initial, confirmed })} autoBalances={autoBalances} onAutoBalances={() => setAutoBalances(false)} onEvent={setEventOpen} onConfirm={(p) => onQuickAdd(wallet, p)} onWishlist={onWishlist} onWishlistPrefill={(p) => onWishlistPrefill(wallet, p)} onAfford={() => onAfford(wallet.id)} />
       <div className="fab-clear" aria-hidden="true" />
     </>
   )
 }
 
-function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist, onWishlistPrefill }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void; onWishlistPrefill: (p: QuickPrefill) => void }) {
+function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, autoBalances, onAutoBalances, onEvent, onConfirm, onWishlist, onWishlistPrefill, onAfford }: { wallet: Wallet; userId: string; onBudgets: () => void; onReserved: () => void; onBalances: (initial: SplitBaseline | undefined, confirmed: readonly string[]) => void; autoBalances: boolean; onAutoBalances: () => void; onEvent: (id: string) => void; onConfirm: (p: DuePrefill) => void; onWishlist: () => void; onWishlistPrefill: (p: QuickPrefill) => void; onAfford: () => void }) {
   const service = useMemo(() => (supabase ? createDashboardServiceFor(supabase) : null), [])
   const month = useMemo(() => currentMonth(), [])
   const { items, budgetItems, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
@@ -149,6 +149,7 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
   const over = data.totalRemaining < 0
   const owed = owedDisplay(data.owed)
   const alerts = attentionAlerts(data, items, wallet.id)
+  const affordButton = data.accountCount === 0 ? null : <Button variant="ghost" onClick={onAfford}>Can I afford this?</Button>
   const balances = balancesCard(wallet.mode, snap?.splits, (snap?.confirmed ?? []).map((id) => ({ id })), items, wallet.id, userId)
   return (
     <>
@@ -161,13 +162,13 @@ function DashboardView({ wallet, userId, onBudgets, onReserved, onBalances, auto
         </SummaryCard>
         <SummaryCard label="Monthly Income" note="This month, transfers excluded"><Money minor={data.monthlyIncome} /></SummaryCard>
         <SummaryCard label="Total Spent" note={<>Budgeted Spent: <Money minor={data.budgetedSpent} /></>}><Money minor={data.totalSpent} /></SummaryCard>
-        <SummaryCard label="Total Balance" note={data.accountCount === 0 ? 'No accounts yet. Add an account to start tracking your money.' : data.hasCredit ? 'Cash, e-wallet and bank accounts' : `${data.accountCount} account${data.accountCount === 1 ? '' : 's'}`}>
+        <SummaryCard label="Total Balance" note={data.accountCount === 0 ? 'No accounts yet. Add an account to start tracking your money.' : <>{data.hasCredit ? 'Cash, e-wallet and bank accounts' : `${data.accountCount} account${data.accountCount === 1 ? '' : 's'}`}{!data.reserved && affordButton && <> {affordButton}</>}</>}>
           {data.accountCount === 0 ? '—' : <Money minor={data.totalBalance} />}
         </SummaryCard>
         {data.reserved && (
           <>
             <SummaryCard label="Reserved" note={<>Set aside in funds, still in your accounts <Button variant="ghost" onClick={onReserved}>View reserved</Button></>}><Money minor={data.reserved.reserved} /></SummaryCard>
-            <SummaryCard label="Available to spend" tone={data.reserved.available < 0 ? 'over' : undefined} note="Total Balance minus Reserved"><Money minor={data.reserved.available} /></SummaryCard>
+            <SummaryCard label="Available to spend" tone={data.reserved.available < 0 ? 'over' : undefined} note={<>Total Balance minus Reserved{affordButton && <> {affordButton}</>}</>}><Money minor={data.reserved.available} /></SummaryCard>
           </>
         )}
         <BalancesCard card={balances} onOpen={() => onBalances(snap?.splits, snap?.confirmed ?? [])} />
