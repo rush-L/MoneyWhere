@@ -35,6 +35,7 @@ Implements spec section 9.7.2, with the changed parts of 9.7.1, 14, 21 and 25 (s
   - `PickReceipts` now reports preparing (`onPreparing`), and the form disables Save (*Preparing receipts…*) and refuses a submit meanwhile.
   - Clearing the list (a save or a dismissed confirmation) bumps `resetKey`, and files that finish later are dropped.
   - Two new `PickReceipts` tests failed before the fix and pass after it.
+  - DEV re-check (2026-12-11, port 5541, one throwaway mwb42 user, since deleted; 0 left): while a 1600 px dummy photo was being prepared, Save was disabled and said *Preparing receipts…*, and a click did nothing. Once it was ready, the save added its 1 receipt (*Saved · 1 receipt added.*), and the next form started with no receipts.
 
 ## Loans: shorten the term, undo-payoff safety (2026-12-11)
 
