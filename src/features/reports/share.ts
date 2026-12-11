@@ -20,6 +20,33 @@ export function equalShare(amount: Minor, n: number): { share: Minor; remainder:
   return { share: Number(share), remainder: Number(big - share * count) }
 }
 
+/**
+ * The equal share of a map of amounts (a category or an account breakdown, spec 13.1 report 18 *My share*): the values are divided among `n` members by
+ * **largest remainder**, so the shares add up exactly to the equal share of the total (`equalShare(sum, n).share`). Each entry gets its floor of value / n and the
+ * leftover centavos go one each to the entries with the largest remainders (ties by key, ascending as text). Values must not be negative (RangeError);
+ * entries with 0 are kept. BigInt, so a large sum is never rounded by floating point.
+ */
+export function shareMap<K>(m: ReadonlyMap<K, Minor>, n: number): Map<K, Minor> {
+  let sum: Minor = 0
+  for (const v of m.values()) {
+    assertMinor(v)
+    if (v < 0) throw new RangeError(`A share needs a non-negative amount: ${v}`)
+    sum = add(sum, v)
+  }
+  const target = equalShare(sum, n).share
+  const count = BigInt(n)
+  const items = [...m].map(([key, v]) => ({ key, floor: BigInt(v) / count, rem: BigInt(v) % count }))
+  let left = BigInt(target) - items.reduce((t, i) => t + i.floor, 0n)
+  const order = [...items].sort((a, b) => (a.rem === b.rem ? 0 : a.rem > b.rem ? -1 : 1) || (String(a.key) < String(b.key) ? -1 : String(a.key) > String(b.key) ? 1 : 0))
+  const extra = new Map<K, bigint>()
+  for (const i of order) {
+    if (left <= 0n) break
+    extra.set(i.key, 1n)
+    left -= 1n
+  }
+  return new Map(items.map((i) => [i.key, Number(i.floor + (extra.get(i.key) ?? 0n))]))
+}
+
 export const shareOfTotals = (t: WalletTotals, n: number): { share: WalletTotals; remainder: WalletTotals } => {
   const b = equalShare(t.totalBalance, n)
   const o = equalShare(t.owed, n)

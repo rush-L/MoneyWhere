@@ -164,8 +164,8 @@ function Answer({ a }: { a: AffordAnswer }) {
           </>
         ) : (
           <>
-            <Line label="Spendable now" sub={<>Total Balance <Money minor={b.totalBalance} /> minus Reserved <Money minor={b.reserved} /></>} minor={b.spendableNow} />
-            {b.cardsToPay !== 0 && <Line label={b.cardsMode === 'minimum' ? 'Card minimum payments' : 'Card balances to pay'} minor={b.cardsToPay} prefix="−" />}
+            <Line label="Spendable now" sub={<>{b.share ? 'Your share of Total Balance' : 'Total Balance'} <Money minor={b.totalBalance} /> minus {b.share ? 'your share of Reserved' : 'Reserved'} <Money minor={b.reserved} /></>} minor={b.spendableNow} />
+            {b.cardsToPay !== 0 && <Line label={`${b.share ? 'Your share of card' : 'Card'} ${b.cardsMode === 'minimum' ? 'minimum payments' : 'balances to pay'}`} minor={b.cardsToPay} prefix="−" />}
             <Line label="Income expected" minor={b.income} prefix="+" />
             <Line label="Spending expected" sub="without loan interest" minor={b.spending} prefix="−" />
             {b.loanPayments !== 0 && <Line label="Loan payments" minor={b.loanPayments} prefix="−" />}
@@ -173,8 +173,6 @@ function Answer({ a }: { a: AffordAnswer }) {
             {b.reserving !== 0 && <Line label="Scheduled reserving" minor={b.reserving} prefix="−" />}
             {b.share ? (
               <>
-                <Line label={`Free money of the whole wallets by the end of ${month}`} minor={b.share.whole} />
-                <Line label="Your equal share" minor={b.share.equal} />
                 <Line label="Split balance" minor={b.share.split} />
                 <Line label={`Your free money by the end of ${month}`} minor={b.free} strong />
               </>

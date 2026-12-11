@@ -9,9 +9,10 @@ import type { RecurringRule } from '../recurring/recurring'
 import {
   AFFORD_ACCOUNT_NOTE, AFFORD_ACCOUNT_SHARE_NOTE, AFFORD_ESTIMATE_NOTE, AFFORD_MINIMUM_NOTE, AFFORD_SHARED_NOTE, AFFORD_SHARE_NOTE,
   accountAffordability, accountOfScope, accountScope, affordNotes, affordStart, affordability, affordabilityMine, dashboardAffordPrefill, noShareMessage,
-  type AccountAffordInput, type AffordAnswer, type AffordInput, type AffordResult, type ShareWalletInput,
+  type AccountAffordInput, type AffordAnswer, type AffordInput, type AffordResult,
 } from './affordability'
 import { combineForecast, forecastMonths, type ForecastReport } from './forecast'
+import type { MyForecast } from './forecastShare'
 import { accountSchedule, ruleOccurrences, walletSchedule, type ScheduleInput } from './forecastSchedule'
 import { buildWalletReport, combineReports, type ReportInputs, type ReportMember, type ReportRow, type ReportSettlement, type ReportSplit, type ReportWallet } from './report'
 
@@ -172,7 +173,7 @@ const fc = (o: Spec = {}): ForecastReport => {
     scheduled: MONTHS.map((month) => ({ month, income: 0, spent: 0, interest: 0, payments: 0, cardPayments: 0, loanPayments: 0 })),
     hasScheduled: true, planned: [], plansMissing: [], categories: [], categoryTotals: [],
     funds: MONTHS.map((month, i) => ({ month, reserving: o.reserving?.[i] ?? 0, planned: 0 })), hasFunds: false, fundsMissing: [],
-    todayTotalBalance: o.balance ?? 0, reservedNow: o.reserved ?? 0, cardsToPay: o.cards ?? 0, cardsAtMinimum: o.cardsMin ?? o.cards ?? 0, cardsInFullAtMinimum: o.named ?? [], loadingFunds: false,
+    todayTotalBalance: o.balance ?? 0, reservedNow: o.reserved ?? 0, cardsToPay: o.cards ?? 0, cardsAtMinimum: o.cardsMin ?? o.cards ?? 0, cardsInFullAtMinimum: o.named ?? [], loadingFunds: false, splitToday: 0,
   }
 }
 const ok = (r: AffordResult): AffordAnswer => { if (r.kind !== 'answer') throw new Error(r.kind); return r }
@@ -271,69 +272,66 @@ describe('Card minimum payments', () => {
 
 // ---- My share ------------------------------------------------------------------------------------------------------
 
-const sw = (name: string, f: ForecastReport, memberCount: number | null, splitToday: number | null): ShareWalletInput => ({ name, forecast: f, memberCount, splitToday })
-const mine = (ws: ShareWalletInput[], amount: number, i: Partial<AffordInput> = {}, omitted: string[] = []) => affordabilityMine(ws, { amount, monthIndex: 0, buffer: 'none', ...i }, omitted)
-// Family: 2 members, 100,000 free all year, the user is owed 3,000. Trip: 3 members, 100,001 free, the user owes 4,000.
-const family = () => fc({ balance: 100000, flow: [[0, 0], [8000, 8000], [0, 0]] })
-const trip = () => fc({ balance: 100001, flow: [[0, 0], [5000, 5000], [0, 0]] })
+/** A hand-made My share forecast (spec 13.1 report 18): the user's own figures, with the split balance today inside the start. */
+const my = (f: ForecastReport, splitToday: number, o: Partial<MyForecast> = {}): MyForecast => ({ forecast: { ...f, splitToday }, omitted: [], equal: [], needsUpdate: [], templateUnknown: [], included: 1, none: false, ...o })
+const mine = (m: MyForecast, amount: number, i: Partial<AffordInput> = {}) => affordabilityMine(m, { amount, monthIndex: 0, buffer: 'none', ...i })
+// The user's own forecast: 50,000 of Total Balance (their equal share), owed 3,000 in split wallets, 4,000 spending expected next month.
+const mineFc = () => fc({ balance: 50000, flow: [[0, 0], [4000, 4000], [0, 0]] })
 
 describe('affordabilityMine (My share)', () => {
-  it('per wallet the equal share (toward zero) plus the split balance, summed', () => {
-    const a = ok(mine([sw('Family', family(), 2, 3000), sw('Trip', trip(), 3, -4000)], 80000))
+  it("the formula over the user's own forecast, starting with the split balance today", () => {
+    const a = ok(mine(my(mineFc(), 3000), 40000))
     expect(a.mode).toBe('share')
-    expect(a.free).toEqual([82333, 82333, 82333]) // 50,000 + 3,000 and 33,333 - 4,000
-    expect(a.left).toBe(82333 - 80000)
+    expect(a.free).toEqual([53000, 53000, 53000])
+    expect(a.left).toBe(13000)
     expect(a.verdict).toBe('fits')
-    expect(a.breakdown).toMatchObject({
-      kind: 'wallets', cardsMode: 'full', spendableNow: 200001, totalBalance: 200001, reserved: 0, free: 82333,
-      share: { whole: 200001, equal: 50000 + 33333, split: -1000 },
-    })
-    expect(a.shareLeftovers).toEqual([{ walletName: 'Trip', amount: 2 }]) // 100,001 / 3 leaves 2 centavos
+    expect(a.breakdown).toMatchObject({ kind: 'wallets', cardsMode: 'full', spendableNow: 50000, totalBalance: 50000, reserved: 0, free: 53000, share: { split: 3000 } })
+    expect(a.shareLeftovers).toEqual([])
+    const owes = ok(mine(my(mineFc(), -4000), 40000))
+    expect(owes.free[0]).toBe(46000)
+    expect(owes.breakdown).toMatchObject({ share: { split: -4000 } })
   })
-  it("the buffer is the sum of each wallet's equal share of next month's Expected spending", () => {
-    const ws = [sw('Family', family(), 2, 3000), sw('Trip', trip(), 3, -4000)]
-    const a = ok(mine(ws, 80000, { buffer: 'month' }))
-    expect(a.buffer).toBe(4000 + 1666) // 8,000 / 2 and 5,000 / 3 rounded toward zero
-    expect(a.verdict).toBe('tight') // left 2,333 < 5,666
-    expect(ok(mine(ws, 80000, { buffer: 'none' })).verdict).toBe('fits')
-    expect(ok(mine(ws, 76667, { buffer: 'month' })).verdict).toBe('fits') // left 5,666 = buffer
+  it("the buffer is the user's Expected spending of next month", () => {
+    const m = my(mineFc(), 3000)
+    const a = ok(mine(m, 50000, { buffer: 'month' }))
+    expect(a.buffer).toBe(4000)
+    expect(a.verdict).toBe('tight') // left 3,000 < 4,000
+    expect(ok(mine(m, 50000, { buffer: 'none' })).verdict).toBe('fits')
+    expect(ok(mine(m, 49000, { buffer: 'month' })).verdict).toBe('fits') // left 4,000 = buffer
   })
-  it('rounds toward zero for a negative free amount, and names the leftover as a magnitude', () => {
-    const a = ok(mine([sw('Family', fc({ balance: -5 }), 2, 0)], 1))
-    expect(a.free[0]).toBe(-2)
-    expect(a.shareLeftovers).toEqual([{ walletName: 'Family', amount: 1 }])
-    expect(affordNotes(a)).toContain("₱0.01 of Family's free money couldn't be split evenly.")
+  it('the same computation as whole wallets plus the split balance', () => {
+    const f = fc({ balance: 100000, cards: 20000, reserving: [0, 500, 0], flow: [[1000, 300], [8000, 8000], [0, 0]] })
+    const whole = ok(affordability(f, { amount: 1, monthIndex: 0, buffer: 'none' }))
+    const share = ok(mine(my(f, 2500), 1))
+    expect(share.free).toEqual(whole.free.map((v) => v + 2500))
   })
-  it('a wallet without a member list or a split balance is named and left out, never counted in full', () => {
-    const a = ok(mine([sw('Family', family(), 2, 3000), sw('Old', trip(), null, 0), sw('Bare', trip(), 3, null)], 1))
+  it("a wallet left out of My share is named; the forecast's own left-out wallets are named too", () => {
+    const f = { ...mineFc(), omitted: ['Ghost'] }
+    const a = ok(mine(my(f, 0, { omitted: ['Old', 'Bare'] }), 1))
     expect(a.shareOmitted).toEqual(['Old', 'Bare'])
-    expect(a.free[0]).toBe(53000)
-    expect(affordNotes(a)).toContain('My share leaves out Old, Bare: its saved data has no member list or split balances. Connect to the internet to refresh it.')
-  })
-  it('no wallet to include is noShare, with the exact message', () => {
-    expect(mine([sw('Old', trip(), null, 0), sw('Bare', trip(), 3, null)], 1)).toEqual({ kind: 'noShare', omitted: ['Old', 'Bare'] })
-    expect(noShareMessage(['Old', 'Bare'])).toBe("My share can't be worked out: Old, Bare have no member list or split balances saved on this device. Connect to the internet to refresh it, or switch to Whole wallets.")
-    expect(noShareMessage(['Old'])).toBe("My share can't be worked out: Old has no member list or split balances saved on this device. Connect to the internet to refresh it, or switch to Whole wallets.")
-    expect(mine([], 1)).toEqual({ kind: 'noShare', omitted: [] })
-  })
-  it("the notes: the share note replaces the whole-wallets one; the forecast's own left-out wallets are named", () => {
-    const a = ok(mine([sw('Family', family(), 2, 0)], 1, {}, ['Ghost']))
     expect(a.omitted).toEqual(['Ghost'])
+    expect(affordNotes(a)).toContain('My share leaves out Old, Bare: its saved data has no member list or split balances. Connect to the internet to refresh it.')
     expect(affordNotes(a).slice(0, 2)).toEqual([AFFORD_ESTIMATE_NOTE, AFFORD_SHARE_NOTE])
     expect(affordNotes(a)).toContain('Left out: Ghost (no Net Worth data to forecast from).')
-    expect(AFFORD_SHARE_NOTE).toBe("My share: each wallet's free money is divided equally among its current members, plus what you're owed and minus what you owe in split wallets, as in My share of Net Worth.")
+    expect(AFFORD_SHARE_NOTE).toBe("My share: your share of each wallet's money and of its Forecast, plus what you're owed and minus what you owe in split wallets, as in My share of Net Worth and the Forecast.")
     expect(AFFORD_SHARED_NOTE).toBe("In Whole wallets, shared wallets count in full (the whole wallet's money and commitments).")
   })
-  it('cards at the minimum work per wallet', () => {
-    const f = fc({ balance: 100000, cards: 20000, cardsMin: 4000, named: ['Visa'] })
-    const a = ok(mine([sw('Family', f, 2, 0)], 1, { cards: 'minimum' }))
+  it('no wallet to include is noShare, with the exact message', () => {
+    expect(mine(my(mineFc(), 0, { none: true, included: 0, omitted: ['Old', 'Bare'] }), 1)).toEqual({ kind: 'noShare', omitted: ['Old', 'Bare'] })
+    expect(mine(my(mineFc(), 0, { included: 0 }), 1)).toEqual({ kind: 'noShare', omitted: [] })
+    expect(noShareMessage(['Old', 'Bare'])).toBe("My share can't be worked out: Old, Bare have no member list or split balances saved on this device. Connect to the internet to refresh it, or switch to Whole wallets.")
+    expect(noShareMessage(['Old'])).toBe("My share can't be worked out: Old has no member list or split balances saved on this device. Connect to the internet to refresh it, or switch to Whole wallets.")
+  })
+  it('cards at the minimum work', () => {
+    const f = fc({ balance: 50000, cards: 10000, cardsMin: 2000, named: ['Visa'] })
+    const a = ok(mine(my(f, 0), 1, { cards: 'minimum' }))
     expect(a.free[0]).toBe(48000)
     expect(a.cardsInFull).toEqual(['Visa'])
-    expect(a.breakdown).toMatchObject({ cardsMode: 'minimum', cardsToPay: 4000 })
+    expect(a.breakdown).toMatchObject({ cardsMode: 'minimum', cardsToPay: 2000 })
   })
   it('the lowest point of a later month decides the answer', () => {
-    const f = fc({ balance: 100000, flow: [[0, 0], [0, 60000], [0, 0]] })
-    const a = ok(mine([sw('Family', f, 2, 0)], 20000))
+    const f = fc({ balance: 50000, flow: [[0, 0], [0, 30000], [0, 0]] })
+    const a = ok(mine(my(f, 0), 20000))
     expect(a.free).toEqual([50000, 20000, 20000])
     expect(a.lowestIndex).toBe(1)
     expect(a.lowestMonth).toBe(JAN)
@@ -341,9 +339,11 @@ describe('affordabilityMine (My share)', () => {
     expect(a.verdict).toBe('fits') // no buffer: left 0 is enough
   })
   it('overflow is an error', () => {
-    expect(mine([sw('Family', fc({ balance: Number.MAX_SAFE_INTEGER, flow: [[10, 0]] }), 1, 0)], 1)).toEqual({ kind: 'error' })
-    expect(mine([sw('Family', fc({ balance: Number.MAX_SAFE_INTEGER }), 1, 5)], 1)).toEqual({ kind: 'error' }) // equal share + split
-    expect(mine([sw('Family', family(), 2, 0)], Number.MAX_SAFE_INTEGER + 1)).toEqual({ kind: 'error' })
+    expect(mine(my(fc({ balance: Number.MAX_SAFE_INTEGER }), 5), 1)).toEqual({ kind: 'error' })
+    expect(mine(my(mineFc(), 0), Number.MAX_SAFE_INTEGER + 1)).toEqual({ kind: 'error' })
+  })
+  it('whole wallets are unchanged: a whole forecast has no split balance', () => {
+    expect(ok(affordability(mineFc(), { amount: 1, monthIndex: 0, buffer: 'none' })).free).toEqual([50000, 50000, 50000])
   })
 })
 

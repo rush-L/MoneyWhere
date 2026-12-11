@@ -212,19 +212,20 @@ describe('Can I afford this? follow-ups', () => {
     expect(screen.getByText("My share doesn't apply to one account: it is checked in full.")).toBeTruthy()
     expect(answer().getByText('Fits: about ₱90.01 left after upcoming commitments.')).toBeTruthy()
   })
-  it('My share shows the equal share and the split balance, and names the centavos that did not divide', async () => {
+  it('My share is the answer over my own forecast: my share of the money, then the split balance', async () => {
     load.mockImplementation(async () => ({ ...inputs(), members: twoMembers }) as ReportInputs)
     await open()
     await type('600')
     expect(answer().getByText('Fits: about ₱790.01 left after upcoming commitments.')).toBeTruthy()
     await userEvent.click(within(screen.getByRole('group', { name: 'Income vs spending view' })).getByRole('button', { name: 'My share' }))
-    expect(answer().getByText('Fits: about ₱95.00 left after upcoming commitments.')).toBeTruthy() // 1,390.01 / 2 = 695.00, minus 600.00
-    expect(dl().getByText(`Free money of the whole wallets by the end of ${monthLabel(THIS)}`)).toBeTruthy()
-    expect(dl().getByText('Your equal share')).toBeTruthy()
+    // Shared Log, 2 members: Total Balance 1,090.01 / 2 = 545.00 (toward zero), income still expected 300.00 / 2 = 150.00, nothing more to spend this month
+    // (usual spending 90.00 / 2 = 45.00 is below the 60.00 of my share already spent), split balance 0: free 695.00, minus 600.00 = 95.00. Buffer = 45.00.
+    expect(answer().getByText('Fits: about ₱95.00 left after upcoming commitments.')).toBeTruthy()
     expect(dl().getByText('Split balance')).toBeTruthy()
     expect(dl().getByText(`Your free money by the end of ${monthLabel(THIS)}`)).toBeTruthy()
-    expect(screen.getByText(/^My share: each wallet's free money is divided equally/)).toBeTruthy()
-    expect(screen.getByText("₱0.01 of Personal's free money couldn't be split evenly.")).toBeTruthy()
+    expect(dl().queryByText(/Your equal share|whole wallets/)).toBeNull()
+    expect(screen.getByText("My share: your share of each wallet's money and of its Forecast, plus what you're owed and minus what you owe in split wallets, as in My share of Net Worth and the Forecast.")).toBeTruthy()
+    expect(screen.queryByText(/couldn't be split evenly/)).toBeNull()
   })
   it('My share without a saved member list says so instead of counting the wallet in full', async () => {
     load.mockImplementation(async () => ({ ...inputs(), members: [] }) as ReportInputs)

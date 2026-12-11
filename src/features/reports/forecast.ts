@@ -70,6 +70,8 @@ export interface WalletForecast {
   loanAccountIds: string[]
   /** Today's balance of every asset account (not a credit card or a loan), pending items included: what Can I afford this? checks for one account. */
   assets: { id: string; name: string; balance: Minor }[]
+  /** My share only (spec 13.1 report 18): the user's split balance today, already inside `netWorth`; absent (0) for whole wallets. Can I afford this? adds it to the user's free money. */
+  splitToday?: Minor
 }
 
 /** Today's money of a wallet as Can I afford this? needs it. */
@@ -232,6 +234,8 @@ export interface ForecastReport {
   cardsInFullAtMinimum: string[]
   /** Some included wallet's funds are still loading (their Reserved may be missing). */
   loadingFunds: boolean
+  /** My share only: the user's split balance today summed over the included wallets (inside `todayNetWorth`); 0 for whole wallets. */
+  splitToday: Minor
 }
 
 /** Loading flags and funds of a wallet's data: a wallet still loading is forecast from history but not named. */
@@ -378,5 +382,6 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     cardsAtMinimum: cardTerms.reduce((t, c) => add(t, c.atMinimum), 0),
     cardsInFullAtMinimum: cardTerms.filter((c) => c.inFull > 0 && !c.known).map((c) => c.name),
     loadingFunds: included.some((x) => x.w.fundsLoading === true),
+    splitToday: sumOf((x) => x.f.splitToday ?? 0),
   }
 }

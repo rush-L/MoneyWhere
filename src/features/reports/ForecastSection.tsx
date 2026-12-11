@@ -16,27 +16,51 @@ export const FORECAST_EMPTY = 'Not enough history to forecast yet: a forecast ne
 export const FORECAST_SOURCES = "Recurring rules, loan interest and installment and loan payments come from their schedules; transactions recorded from them are left out of the usual average so nothing is counted twice. Reserved funds are shown only, and budgets are used only with Use my budgets. A forecast is an estimate, not a limit."
 export const BUDGETS_NOTE = 'Categories with a budget are forecast from the budget (incl. carry-over), which also covers their recurring items and loan interest. A forecast is an estimate, not a limit.'
 export const FUNDS_NOTE = "Reserving keeps money in its account and spending from a fund is recorded as an expense when it happens, so neither changes the forecast's figures."
+export const SHARE_BUDGETS_NOTE = "Budgets are the whole wallet's limits, so My share uses your usual spending."
+export const SHARE_NONE = "My share of the forecast can't be worked out on this device yet. Connect to the internet to refresh it, or switch to Whole wallets."
+export const SHARE_SOURCES = 'My share: in Split wallets your stored split shares and recurring split templates count, and unsplit items count fully for whoever paid or received them; Shared Log wallets are shared equally among their current members. Loan interest, payments, cards and reserved funds are equal shares.'
 export const SCHEDULED_NOTE = "Installment and loan payments are transfers: they don't change Net Worth. Loan interest counts as spending."
 
 /**
- * Report 18 (spec 13.1): the current month and the following ones up to the chosen length (3, 6 or 12 months), estimated from the last three full months. Wallet-wide (the My share toggle does not
- * change it) and independent of the period selector. A table, no chart: three rows read better as figures.
+ * Report 18 (spec 13.1): the current month and the following ones up to the chosen length (3, 6 or 12 months), estimated from the last three full months. Whole wallets, or the user's own
+ * forecast with `share` (the one Whole wallets / My share toggle; budgets never apply there). Independent of the period selector. A table, no chart: three rows read better as figures.
  */
-export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, onUseBudgets, ui }: { r: CombinedReport; labelOf: (walletId: string, line: PlanLine) => string; horizon: ForecastHorizon; onHorizon: (h: ForecastHorizon) => void; useBudgets: boolean; onUseBudgets: (v: boolean) => void; ui: Pick<ReportUi, 'Table' | 'CsvButton'> }) {
+export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets: useBudgetsChoice, onUseBudgets, share, ui }: { r: CombinedReport; labelOf: (walletId: string, line: PlanLine) => string; horizon: ForecastHorizon; onHorizon: (h: ForecastHorizon) => void; useBudgets: boolean; onUseBudgets: (v: boolean) => void; share: boolean; ui: Pick<ReportUi, 'Table' | 'CsvButton'> }) {
   const { Table, CsvButton } = ui
-  const f = r.forecast
-  const file = useMemo(() => forecastFile(r), [r])
-  const categoryFile = useMemo(() => forecastCategoryFile(r), [r])
+  const mine = r.forecastMine
+  const f = share ? mine.forecast : r.forecast
+  const useBudgets = share ? false : useBudgetsChoice // budgets are the whole wallet's limits: the choice stays remembered but never applies in My share
+  const file = useMemo(() => forecastFile(r, share), [r, share])
+  const categoryFile = useMemo(() => forecastCategoryFile(r, share), [r, share])
   const months = f.months.map((m) => m.month)
   const current = f.months[0]
   const hasBasis = f.basis.length > 0
   // Planned from scheduled income: each destination with its total (labelled with its wallet when several are selected), Not planned last.
+  const whole = r.forecast // an allocation divides the full income, so Planned stays the whole wallets' in My share
   const planned = useMemo(() => {
-    const lines = f.planned.flatMap((w) => w.lines.filter((l) => l.amount > 0).map((l) => ({ label: `${r.multiWallet ? `${w.walletName} · ` : ''}${labelOf(w.walletId, l.line)}`, amount: l.amount })))
-    return { lines, notPlanned: f.planned.reduce((t, w) => add(t, w.notPlanned), 0), any: f.planned.some((w) => w.occurrences > 0) }
-  }, [f.planned, r.multiWallet, labelOf])
+    const lines = whole.planned.flatMap((w) => w.lines.filter((l) => l.amount > 0).map((l) => ({ label: `${r.multiWallet ? `${w.walletName} · ` : ''}${labelOf(w.walletId, l.line)}`, amount: l.amount })))
+    return { lines, notPlanned: whole.planned.reduce((t, w) => add(t, w.notPlanned), 0), any: whole.planned.some((w) => w.occurrences > 0) }
+  }, [whole.planned, r.multiWallet, labelOf])
   const later = (values: readonly number[]) => values.slice(1).reduce((t, v) => add(t, v), 0)
   const totalOf = (values: readonly number[]) => values.reduce((t, v) => add(t, v), 0)
+  const shareNotes = share && (
+    <>
+      {mine.omitted.length > 0 && <p role="status" className="note">My share of the forecast leaves out {mine.omitted.join(', ')}: its saved data has no member list, payers or split balances. Connect to the internet to refresh it. Whole wallets isn&apos;t affected.</p>}
+      {mine.equal.length > 0 && <p role="status" className="note">Shared equally: {mine.equal.map((e) => `${e.name} (${e.members} members)`).join(', ')}. Equal shares are rounded toward zero to the centavo.</p>}
+      {mine.needsUpdate.map((n) => <p key={`u-${n}`} role="status" className="note">A recurring split in {n} needs updating; your share as saved is used.</p>)}
+      {mine.templateUnknown.length > 0 && <p role="status" className="note">{mine.templateUnknown.join(', ')} has recurring rules whose split isn&apos;t saved on this device yet; they count as an equal share.</p>}
+    </>
+  )
+  if (share && mine.none) {
+    return (
+      <div className="card">
+        <Section title="Forecast">
+          <p className="muted">{SHARE_NONE}</p>
+          {shareNotes}
+        </Section>
+      </div>
+    )
+  }
   return (
     <div className="card">
       <Section title="Forecast" actions={hasBasis ? <CsvButton file={file} months={months} /> : undefined}>
@@ -46,8 +70,9 @@ export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, on
           <>
             <div className="forecast-controls">
               <Segmented label="Forecast length" value={String(horizon)} options={FORECAST_HORIZONS.map((h) => [String(h), `${h} months`] as const)} onChange={(v) => onHorizon(Number(v) as ForecastHorizon)} />
-              <Segmented label="Spending from" value={useBudgets ? 'budgets' : 'usual'} options={[['usual', 'Usual spending'], ['budgets', 'Use my budgets']] as const} onChange={(v) => onUseBudgets(v === 'budgets')} />
+              {!share && <Segmented label="Spending from" value={useBudgets ? 'budgets' : 'usual'} options={[['usual', 'Usual spending'], ['budgets', 'Use my budgets']] as const} onChange={(v) => onUseBudgets(v === 'budgets')} />}
             </div>
+            {share && <p className="muted report-hint">{SHARE_BUDGETS_NOTE}</p>}
             <p className="muted report-hint">Based on {windowLabel(f.basis)}: the average of up to three full months; a wallet with less history uses the months since its first transaction. Always starts this month, whatever period is chosen above.</p>
             <Table label="Forecast by month" head={['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth']}>
               {f.months.map((m) => (
@@ -79,7 +104,7 @@ export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, on
                 </Table>
               </>
             )}
-            <p className="muted report-hint">Projected Net Worth = today&apos;s Net Worth (<Money minor={f.todayNetWorth} />) + what is still expected this month + the expected net of each later month. Transfers don&apos;t change Net Worth. Averages are rounded down to the centavo.</p>
+            <p className="muted report-hint">Projected Net Worth = {share ? <>your share of Net Worth today (<Money minor={f.todayNetWorth} />, as in My share of Net Worth)</> : <>today&apos;s Net Worth (<Money minor={f.todayNetWorth} />)</>} + what is still expected this month + the expected net of each later month. Transfers don&apos;t change Net Worth. Averages are rounded down to the centavo.</p>
             {f.hasScheduled && (
               <>
                 <h3>Scheduled</h3>
@@ -120,9 +145,9 @@ export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, on
               </Table>
             )}
             {useBudgets && <p className="muted report-hint">{BUDGETS_NOTE}</p>}
-            {(planned.any || f.plansMissing.length > 0) && (
+            {(planned.any || whole.plansMissing.length > 0) && (
               <>
-                <h3>Planned from scheduled income</h3>
+                <h3>Planned from scheduled income{share ? ' (whole wallets)' : ''}</h3>
                 {planned.any && (
                   <ul className="forecast-planned">
                     {planned.lines.map((l, i) => (
@@ -131,7 +156,7 @@ export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, on
                     <li>Not planned: <Money minor={planned.notPlanned} /></li>
                   </ul>
                 )}
-                {f.plansMissing.length > 0 && <p role="status" className="note">Planned from scheduled income leaves out {f.plansMissing.join(', ')}: its income plans couldn&apos;t be loaded. Connect to the internet to refresh it.</p>}
+                {whole.plansMissing.length > 0 && <p role="status" className="note">Planned from scheduled income leaves out {whole.plansMissing.join(', ')}: its income plans couldn&apos;t be loaded. Connect to the internet to refresh it.</p>}
               </>
             )}
             {f.hasFunds && (
@@ -150,11 +175,12 @@ export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, on
               </>
             )}
             {f.fundsMissing.length > 0 && <p role="status" className="note">Reserved funds leaves out {f.fundsMissing.join(', ')}: its funds aren&apos;t saved on this device yet.</p>}
-            <p className="muted report-hint">{FORECAST_SOURCES} Shared wallets count in full.</p>
+            <p className="muted report-hint">{FORECAST_SOURCES} {share ? SHARE_SOURCES : 'Shared wallets count in full.'}</p>
             {f.loadingSchedules && <p role="status" aria-busy="true" className="muted report-hint">Loading recurring rules…</p>}
             {f.historyOnly.length > 0 && <p role="status" className="note">The forecast uses history only for {f.historyOnly.join(', ')}: its recurring rules and payment schedules aren&apos;t saved on this device yet.</p>}
           </>
         )}
+        {shareNotes}
         {f.omitted.length > 0 && <p role="status" className="note">The forecast leaves out {f.omitted.join(', ')}: it is left out of Net Worth, so it isn&apos;t counted as zero. Connect to the internet to refresh it.</p>}
       </Section>
     </div>

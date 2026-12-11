@@ -111,10 +111,10 @@ export interface ReportFiles {
 }
 
 /** The Forecast table (report 18) with its scheduled items and the reserved-funds lines: one row per forecast month of the horizon, as on screen. No rule, plan, fund or destination names. */
-export function forecastFile(r: CombinedReport): CsvFile {
-  const f = r.forecast
+export function forecastFile(r: CombinedReport, share = false): CsvFile {
+  const f = share ? r.forecastMine.forecast : r.forecast
   return {
-    slug: f.useBudgets ? 'forecast-budgets' : 'forecast',
+    slug: share ? 'forecast-my-share' : f.useBudgets ? 'forecast-budgets' : 'forecast',
     header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments', 'Scheduled reserving', 'Planned fund spending'],
     rows: f.months.map((m, i): CsvCell[] => {
       const s = f.scheduled[i]
@@ -125,11 +125,11 @@ export function forecastFile(r: CombinedReport): CsvFile {
 }
 
 /** The Spending by category table of the Forecast: a row per category (prefixed with its wallet when several are selected), a column per forecast month and Total, and the *Total* row last. */
-export function forecastCategoryFile(r: CombinedReport): CsvFile {
-  const f = r.forecast
+export function forecastCategoryFile(r: CombinedReport, share = false): CsvFile {
+  const f = share ? r.forecastMine.forecast : r.forecast
   const total = f.categoryTotals.reduce((t, v) => t + v, 0)
   return {
-    slug: f.useBudgets ? 'forecast-by-category-budgets' : 'forecast-by-category',
+    slug: share ? 'forecast-by-category-my-share' : f.useBudgets ? 'forecast-by-category-budgets' : 'forecast-by-category',
     header: ['Category', ...f.months.map((m) => monthLabel(m.month)), 'Total'],
     rows: [
       ...f.categories.map((c): CsvCell[] => [r.multiWallet ? `${c.walletName} · ${c.name}` : c.name, ...c.months.map((v) => moneyCell(v)), moneyCell(c.total)]),
@@ -154,8 +154,8 @@ export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseS
     budgetPerformance: budgetFile(r, mine),
     netWorth: netWorthFile(r, share),
     accountAnalysis: accountFile(r),
-    forecast: forecastFile(r),
-    forecastByCategory: forecastCategoryFile(r),
+    forecast: forecastFile(r, mine),
+    forecastByCategory: forecastCategoryFile(r, mine),
   }
 }
 
