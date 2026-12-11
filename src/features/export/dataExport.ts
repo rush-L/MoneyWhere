@@ -202,9 +202,9 @@ export function buildExport(input: ExportInput) {
           created_by_label: by.label,
         }
       }),
-      // Extra payments of loan schedules (spec 9.5, Loan follow-ups): exactly these seven fields, read from each plan's extras. created_by is null for a former member. Additive: schema_version stays 1.
+      // Extra payments of loan schedules (spec 9.5, Loan follow-ups): exactly these eight fields (term_mode: 'lower' or 'shorten', an older record = 'lower'), read from each plan's extras. created_by is null for a former member. Additive: schema_version stays 1.
       loan_extra_payments: installmentPlans.flatMap((p) =>
-        (p.extras ?? []).map((x) => ({ id: x.id, plan_id: p.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: person(x.created_by, names).id })),
+        (p.extras ?? []).map((x) => ({ id: x.id, plan_id: p.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: person(x.created_by, names).id, term_mode: x.term_mode ?? 'lower' })),
       ),
       // Events (spec 12.2), field by field. Additive: schema_version stays 1. They carry no user reference.
       events: events.map((e) => ({

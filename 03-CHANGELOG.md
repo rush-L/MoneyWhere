@@ -2,6 +2,29 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Loans: shorten the term, undo-payoff safety (2026-12-11)
+
+Implements spec section 9.5 *Loan safety and shortening the term* with sections 21 and 25 (spec commit 94365a5). **State: committed on branch `batch/41`, not pushed; migration `20261206000000_loan_safety_term.sql` applied to DEV (2026-12-11), not yet to production.**
+
+- **Rules (auto-picked):**
+  - Each extra payment stores its choice: *Lower the payment* (default, as before) or *Shorten the term*. Shorten keeps the payment in force and ends earlier, never later than before. The last payment carries the rest (half up for interest, as before). Later payments are ₱0, *Not needed*: never due, notified or forecast, no interest.
+  - Extras apply in the order recorded, each with its own choice. *Lower* spreads over the payments still in the term at that moment; *Shorten* keeps the payment in force at that moment. A payoff is stored as *lower*.
+  - Add-on interest when the term shortens: each payment still due keeps its flat interest; dropped payments carry none, like a payoff.
+  - Undo-payoff: while a loan is paid off, the server refuses deleting an earlier extra payment (MWL03, *"This loan is paid off. Delete the payoff payment first."*). The payoff itself can be deleted, and its confirmation names the payments that fall due again. Every extra delete names its effect. Offline, a refused delete becomes BLOCKED, never dropped.
+- **Migration:** `loan_extra_payments.term_mode` (lower | shorten, default lower; existing rows lower). `loan_schedule` re-created with `p_extra_mode text[]`, same maths as the device. `loan_plan_schedule` passes the modes. New `loan_plan_paid_off(plan)` (definer, no client grant). `record_loan_extra_payment` re-created with `p_term_mode` (default lower, unknown = 22023, idempotent on the mode, *the plan is completed* refusal). `transactions_loan_extra_lock` adds MWL03 after MWL02. No policy changes; RLS unchanged.
+- **Device:** `loanSchedule` gains modes, `lastPayment` and `paidOff`. `planSchedule` exposes `notNeededRows`, `paidOff` and `lastNumber`, so the plan view, progress (*3 of 9 payments* after shortening), Upcoming & due, notifications, Accounts and the Forecast follow the shortened schedule.
+  - The extra-payment dialog has *After this payment* (hidden for a payoff) and a preview for each choice. The plan view shows *Not needed*, *Lowers the payment* / *Shortens the term* and *Term shortened: the last payment is payment N on …*.
+  - The transaction list names the effect of deleting an extra, and shows the MWL03 refusal instead of *Confirm delete*. MWL03 is handled in `errors.ts`, `syncLabels.ts` and `transactionService.ts`.
+  - Export: `loan_extra_payments` gains `term_mode` (8 fields).
+- **Tests:** `loanTerm.test.ts` (domain, 15), `loan_safety_term.rls.test.ts` (20, PGlite: device = server grid with modes, allowed and denied incl. member, other wallet, former and removed member, anon, MWL03 through the outbox mutation RPC and direct delete), `loanTerm.test.ts` + `loanTermUi.test.tsx` (installments), `loanExtraLock.test.ts` (MWL03 BLOCKED), export and service tests. Full suite 3530 passed. Typecheck, lint and build clean. New hosted script `supabase/hosted/loan_safety_term.verify.ts`.
+- **DEV check (2026-12-11):** migration applied to DEV by the lead (dry run listed only 20261206000000; afterwards up to date). Hosted verify on DEV: `loan_safety_term` 6/6, `loan_followups` 5/5, `loan_amortization` and `installments` 11/11 together. Browser-checked against DEV (local app on port 5531) with two throwaway mwb41 users and made-up amounts:
+  - shorten-term extra of ₱20,000 on ₱100,000 at 12% in 12: the preview *Then 9 payments of ₱8,884.88, then ₱4,299.14. 2 fewer payments: the loan ends with payment 10 (interest ₱2,355.47 less than before).* matched the saved plan view. It showed *Term shortened: the last payment is payment 10 on Fri, 15 Oct 2027.*, payments 11 and 12 *Not needed*, *0 of 10 payments* and the *Shortens the term* label. The *Lower* preview and the payoff preview were right; the choice is hidden for a payoff;
+  - mixed add-on loan (₱60,000 at 10% in 24; lower ₱5,000, then shorten ₱5,000): 22 payments of ₱2,791.66, total left ₱61,000.00, as hand-checked;
+  - paid-off loan: the earlier extra showed *This loan is paid off. Delete the payoff payment first.* with no *Confirm delete*. The payoff showed *This loan will no longer be paid off: 11 payments of ₱9,773.37, then ₱9,773.33 will be due again.* Deleting it re-opened the plan at ₱9,773.37 each, and the earlier extra then showed the generic undo text;
+  - Forecast: January 2027 loan interest ₱2,400.00 and payments ₱21,449.91, February ₱2,232.42 interest, matching the three schedules by hand;
+  - at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px (widths above 320 checked in same-origin iframes because the preview tab would not resize): no page overflow, nothing outside the plan view, the dialog or the list, choice labels and controls 44 px.
+  - Users removed with `delete_my_account` (sign-in refused) and the wallet deleted; a DEV query found 0 mwb41 users and 0 test wallets.
+
 ## Loans: add-on interest, extra and early payments, terms up to 360 (2026-12-10)
 
 Implements spec section 9.5 *Loan follow-ups* with sections 21 and 25 (spec commit 4c6b538). **State: committed on branch `batch/40`; migration `20261205000000_loan_followups.sql` applied to DEV (2026-12-10), not yet to production.**

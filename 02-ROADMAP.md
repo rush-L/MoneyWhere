@@ -360,7 +360,7 @@ Promoted into the spec (section 9.5): card installments with an optional flat fe
 
 ## Debt / Loan Management
 
-Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules, optionally amortized with an interest rate, are built (spec section 9.5). Add-on (flat) interest, extra and early payments (keep the term, lower the payment) and terms up to 360 months are promoted into the spec (section 9.5, Loan follow-ups). What remains here: variable rates, shortening the term after an extra payment, and using debt in future planning and affordability calculations.
+Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules, optionally amortized with an interest rate, are built (spec section 9.5). Add-on (flat) interest, extra and early payments and terms up to 360 months are promoted into the spec (section 9.5, Loan follow-ups). Shortening the term after an extra payment (a choice per extra payment) and the undo-payoff safety rule are promoted too (section 9.5, Loan safety and shortening the term). What remains here: variable rates and using debt in future planning and affordability calculations.
 
 ---
 

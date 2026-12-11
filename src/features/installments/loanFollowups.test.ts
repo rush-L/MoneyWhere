@@ -66,7 +66,7 @@ describe('payoff: a paid-off row is never due, upcoming, listed or counted', () 
     const g = planProgress(paidOff, handled)
     expect(g).toMatchObject({ state: 'completed', paidOff: true, handled: 3, left: 0, next: null })
     expect(progressText(g, formatPeso)).toBe('Paid off early · 3 of 12 payments')
-    expect(planSchedule(paidOff).paidOffRows.slice(3).every(Boolean)).toBe(true)
+    expect(planSchedule(paidOff).notNeededRows.slice(3).every(Boolean)).toBe(true)
   })
   it('classifyPayments lists nothing, far in the future or overdue', () => {
     expect(classifyPayments([paidOff], handled, '2027-01-01')).toEqual({ due: [], upcoming: [], earlierTotal: 0 })
@@ -81,8 +81,8 @@ describe('payoff: a paid-off row is never due, upcoming, listed or counted', () 
     expect(planProgress(p, new Set())).toMatchObject({ state: 'completed', paidOff: true, handled: 0 })
   })
   it('paymentStatus: Paid off for an unrecorded 0 row, Recorded wins', () => {
-    expect(paymentStatus(paidOff, '2027-06-15', false, '2026-12-10', true)).toBe('paid_off')
-    expect(paymentStatus(paidOff, '2027-06-15', true, '2026-12-10', true)).toBe('recorded')
+    expect(paymentStatus(paidOff, '2027-06-15', false, '2026-12-10', true, true)).toBe('paid_off')
+    expect(paymentStatus(paidOff, '2027-06-15', true, '2026-12-10', true, true)).toBe('recorded')
     expect(PAYMENT_STATUS_LABEL.paid_off).toBe('Paid off')
   })
   it('an ordinary card plan with 0 amounts (total below the count) is not treated as paid off', () => {
@@ -152,7 +152,7 @@ describe('extra payment helpers', () => {
     expect(parseExtraForm({ ...ok, note: '' }, ctx)).toMatchObject({ ok: true, value: { note: null } })
   })
   it('extraPreviewText: the new payments and the interest saved', () => {
-    const t = extraPreviewText(loan(), 2, 2_000_000, formatPeso)!
+    const t = extraPreviewText(loan(), 2, 2_000_000, 'lower', formatPeso)!
     expect(t).toMatch(/^Then 9 payments of ₱[\d,.]+, then ₱[\d,.]+ \(interest ₱[\d,.]+ less than before\)\.$/)
     const before = loanSchedule({ principal: 10_000_000, rateBp: 1200, count: 12 })
     const after = loanSchedule({ principal: 10_000_000, rateBp: 1200, count: 12, extras: [{ after: 2, amount: 2_000_000 }] })
@@ -160,13 +160,13 @@ describe('extra payment helpers', () => {
   })
   it('extraPreviewText: all equal payments, payoff, no rate, refusals, invalid', () => {
     const plain = loan({ annual_rate_bp: 0, interest_category_id: null, principal_minor: 1_200_000 })
-    expect(extraPreviewText(plain, 0, 120_000, formatPeso)).toBe('Then 12 payments of ₱900.00.')
-    expect(extraPreviewText(plain, 0, 1, formatPeso)).toBe('Then 11 payments of ₱999.99, then ₱1,000.10.')
+    expect(extraPreviewText(plain, 0, 120_000, 'lower', formatPeso)).toBe('Then 12 payments of ₱900.00.')
+    expect(extraPreviewText(plain, 0, 1, 'lower', formatPeso)).toBe('Then 11 payments of ₱999.99, then ₱1,000.10.')
     const owed = planOwed(loan(), 5)
-    expect(extraPreviewText(loan(), 5, owed, formatPeso)).toBe('This pays off the loan. The 7 remaining payments are no longer due.')
-    expect(extraPreviewText(loan(), 5, owed + 1, formatPeso)).toBeNull()
-    expect(extraPreviewText(loan(), 5, 0, formatPeso)).toBeNull()
-    expect(extraPreviewText(loan({ principal_minor: 1200, annual_rate_bp: 0, interest_category_id: null }), 0, 1195, formatPeso)).toBe(EXTRA_REST_TOO_SMALL)
+    expect(extraPreviewText(loan(), 5, owed, 'lower', formatPeso)).toBe('This pays off the loan. The 7 remaining payments are no longer due.')
+    expect(extraPreviewText(loan(), 5, owed + 1, 'lower', formatPeso)).toBeNull()
+    expect(extraPreviewText(loan(), 5, 0, 'lower', formatPeso)).toBeNull()
+    expect(extraPreviewText(loan({ principal_minor: 1200, annual_rate_bp: 0, interest_category_id: null }), 0, 1195, 'lower', formatPeso)).toBe(EXTRA_REST_TOO_SMALL)
   })
   describe('canRecordExtra', () => {
     const p = loan()

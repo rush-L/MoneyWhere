@@ -34,6 +34,10 @@ export interface AmortizationSchedule {
   rows: AmortizationRow[]
   total: Minor
   totalInterest: Minor
+  /** The number of the last payment that is due (0..count); rows after it are all 0. Equals the count unless an extra payment shortened the term or paid the loan off. */
+  lastPayment: number
+  /** True when an extra payment brought the balance to 0 (the loan is paid off). */
+  paidOff: boolean
 }
 
 export class AmortizationError extends RangeError {}
@@ -89,7 +93,7 @@ export function amortizationSchedule(principal: Minor, rateBp: number, count: nu
     if (total > MAX) throw new AmortizationError(TOO_LARGE)
     rows.push({ number: k, payment: Number(payment), interest: Number(interest), principal: Number(part), balance: Number(b) })
   }
-  return { rows, total: Number(total), totalInterest: Number(totalInterest) }
+  return { rows, total: Number(total), totalInterest: Number(totalInterest), lastPayment: count, paidOff: false }
 }
 
 /** The schedule, or the refusal message: for previews and form checks. */
@@ -104,10 +108,15 @@ export function tryAmortizationSchedule(principal: Minor, rateBp: number, count:
 
 export type InterestMethod = 'annuity' | 'add_on'
 
+/** What an extra payment does to the rest: 'lower' keeps the term and lowers the payment (default); 'shorten' keeps the payment and shortens the term. */
+export type TermMode = 'lower' | 'shorten'
+
 /** An extra payment: `after` = the number of scheduled payments before it (0..count-1), `amount` the principal it pays. */
 export interface LoanExtra {
   after: number
   amount: Minor
+  /** Absent = 'lower'. */
+  mode?: TermMode
 }
 
 export interface LoanScheduleInput {
@@ -122,12 +131,16 @@ export interface LoanScheduleInput {
 }
 
 /**
- * A loan schedule with an interest method and extra payments (spec 9.5, Loan follow-ups); the database computes exactly the
- * same rows (loan_schedule). Rows 1..N; before row k every extra with after = k - 1 is taken off the balance (more than the
- * balance is refused). A balance of 0 pays the loan off: that row and every later one is 0. After an extra the rest is
- * recalculated over the remaining payments n = N - k + 1 (the term stays, the payment drops):
+ * A loan schedule with an interest method and extra payments (spec 9.5, Loan follow-ups and Loan safety and shortening the term);
+ * the database computes exactly the same rows (loan_schedule). Rows 1..N; before row k every extra with after = k - 1 is taken off
+ * the balance (more than the balance is refused), in array order. A balance of 0 pays the loan off: that row and every later one is
+ * 0 (paidOff). E is the number of the last payment (N at first). After an extra with mode 'lower' (the default) the rest is
+ * recalculated over the payments still in the term n = E - k + 1 (the term stays, the payment drops):
  *   annuity  new level payment from the balance, the rate and n;      none (rate 0)  floor(B / n) each, rest on the last;
  *   add-on   floor(B / n) of principal each, the interest of the remaining rows unchanged.
+ * After an extra with mode 'shorten' the payment stays (annuity: the current level payment; otherwise the current principal part)
+ * and E moves earlier to the payment that repays the balance (never later than before); payments after E are 0 (not needed), an
+ * add-on payment still due keeps its interest and the last payment E takes the rest.
  * Throws AmortizationError (message safe to show).
  */
 export function loanSchedule(i: LoanScheduleInput): AmortizationSchedule {
@@ -142,6 +155,7 @@ export function loanSchedule(i: LoanScheduleInput): AmortizationSchedule {
   if (method === 'add_on' && rateBp < 1) throw new AmortizationError('Add-on interest needs an interest rate.')
   for (const x of extras) {
     if (!Number.isInteger(x.after) || x.after < 0 || x.after > count - 1 || !Number.isSafeInteger(x.amount) || x.amount < 1) throw new AmortizationError('The extra payment is not valid.')
+    if (x.mode !== undefined && x.mode !== 'lower' && x.mode !== 'shorten') throw new AmortizationError('The extra payment is not valid.')
   }
   const N = BigInt(count)
   const r = BigInt(rateBp)
@@ -151,41 +165,65 @@ export function loanSchedule(i: LoanScheduleInput): AmortizationSchedule {
   const t = addOn ? halfUp(BigInt(principal) * r * N, D) : 0n
   const ti = addOn ? t / N : 0n
   let b = BigInt(principal)
-  let a = 0n
-  let part = 0n
+  let end = count // E: the number of the current last payment
+  let a = declining ? levelPayment(principal, rateBp, count) : 0n
+  let part = declining ? 0n : BigInt(principal) / N
+  let paidOff = false
   let extraApplied = false
   let total = 0n
   let totalInterest = 0n
   const rows: AmortizationRow[] = []
+  const tooSmall = () => new AmortizationError(extraApplied ? EXTRA_REST_TOO_SMALL : TOO_SMALL)
+  /** The last payment needed when the payment is kept, from payment k on with balance bal; never later than the current end. */
+  const shortenEnd = (k: number, bal: bigint): number => {
+    if (declining) {
+      let bb = bal
+      for (let j = k; j <= end; j++) {
+        const interest = halfUp(bb * r, D)
+        if (j === end || bb + interest <= a) return j
+        const take = a - interest
+        if (take < 1n) throw new AmortizationError(EXTRA_REST_TOO_SMALL)
+        bb -= take
+      }
+      return end
+    }
+    if (part < 1n) throw new AmortizationError(EXTRA_REST_TOO_SMALL)
+    return Math.min(end, k - 1 + Number((bal + part - 1n) / part))
+  }
   for (let k = 1; k <= count; k++) {
-    const n = count - k + 1
     let hit = false
     for (const x of extras) {
       if (x.after !== k - 1) continue
       if (BigInt(x.amount) > b) throw new AmortizationError(EXTRA_TOO_LARGE)
       b -= BigInt(x.amount)
-      hit = true
       extraApplied = true
+      hit = true
+      if (b === 0n) {
+        paidOff = true
+        end = k - 1
+        continue
+      }
+      if ((x.mode ?? 'lower') === 'lower') {
+        const n = end - k + 1
+        if (declining) {
+          if (n >= 2) a = levelPayment(Number(b), rateBp, n)
+        } else {
+          part = b / BigInt(n)
+        }
+      } else {
+        end = shortenEnd(k, b)
+      }
     }
-    if (b === 0n) {
+    if (b === 0n || k > end) {
       rows.push({ number: k, payment: 0, interest: 0, principal: 0, balance: 0 })
       continue
-    }
-    const tooSmall = () => new AmortizationError(extraApplied ? EXTRA_REST_TOO_SMALL : TOO_SMALL)
-    if (hit || k === 1) {
-      if (declining) {
-        if (n >= 2) a = levelPayment(Number(b), rateBp, n)
-      } else {
-        part = b / BigInt(n)
-        if (n > 1 && part < 1n && extraApplied) throw new AmortizationError(EXTRA_REST_TOO_SMALL)
-      }
     }
     let interest: bigint
     let take: bigint
     let payment: bigint
     if (declining) {
       interest = halfUp(b * r, D)
-      if (k < count) {
+      if (k < end) {
         payment = a
         take = a - interest
         if (take < 1n) throw tooSmall()
@@ -194,18 +232,19 @@ export function loanSchedule(i: LoanScheduleInput): AmortizationSchedule {
         payment = b + interest
       }
     } else {
+      if (hit && k < end && part < 1n) throw new AmortizationError(EXTRA_REST_TOO_SMALL)
       interest = addOn ? (k < count ? ti : t - (N - 1n) * ti) : 0n
-      take = k < count ? part : b
+      take = k < end ? part : b
       payment = take + interest
     }
     b -= take
-    if (declining && k < count && b < 1n) throw tooSmall()
+    if (declining && k < end && b < 1n) throw tooSmall()
     total += payment
     totalInterest += interest
     if (total > MAX) throw new AmortizationError(TOO_LARGE)
     rows.push({ number: k, payment: Number(payment), interest: Number(interest), principal: Number(take), balance: Number(b) })
   }
-  return { rows, total: Number(total), totalInterest: Number(totalInterest) }
+  return { rows, total: Number(total), totalInterest: Number(totalInterest), lastPayment: end, paidOff }
 }
 
 /** The loan schedule, or the refusal message: for previews and form checks. */

@@ -466,14 +466,15 @@ describe('loan extra payments (spec 9.5, Loan follow-ups)', () => {
   const extras = [
     { id: 'x1', transaction_id: 't1', after_payment: 2, amount_minor: 250000, created_at: '2026-12-01T00:00:00Z', created_by: BELLA },
     { id: 'x2', transaction_id: 't2', after_payment: 5, amount_minor: 100, created_at: '2026-12-02T00:00:00Z', created_by: null },
-    { id: 'x3', transaction_id: 't3', after_payment: 5, amount_minor: 100, created_at: '2026-12-02T00:00:00Z', created_by: 'someone-who-left' },
+    { id: 'x3', transaction_id: 't3', after_payment: 5, amount_minor: 100, created_at: '2026-12-02T00:00:00Z', created_by: 'someone-who-left', term_mode: 'shorten' as const },
   ]
   const base = input.wallets[0]!
   const withExtras = () => buildExport({ ...input, wallets: [{ ...base, installmentPlans: [{ ...base.installmentPlans[0]!, interest_method: 'add_on', extras }, ...base.installmentPlans.slice(1)] }] })
   it('lists exactly the allowed fields, with the plan id and a null creator for a former member', () => {
     const d = withExtras()
-    expect(Object.keys(d.wallets[0]!.loan_extra_payments[0]!)).toEqual(['id', 'plan_id', 'transaction_id', 'after_payment', 'amount_minor', 'created_at', 'created_by'])
-    expect(d.wallets[0]!.loan_extra_payments[0]).toEqual({ id: 'x1', plan_id: base.installmentPlans[0]!.id, transaction_id: 't1', after_payment: 2, amount_minor: 250000, created_at: '2026-12-01T00:00:00Z', created_by: BELLA })
+    expect(Object.keys(d.wallets[0]!.loan_extra_payments[0]!)).toEqual(['id', 'plan_id', 'transaction_id', 'after_payment', 'amount_minor', 'created_at', 'created_by', 'term_mode'])
+    expect(d.wallets[0]!.loan_extra_payments[0]).toEqual({ id: 'x1', plan_id: base.installmentPlans[0]!.id, transaction_id: 't1', after_payment: 2, amount_minor: 250000, created_at: '2026-12-01T00:00:00Z', created_by: BELLA, term_mode: 'lower' })
+    expect(d.wallets[0]!.loan_extra_payments.map((x) => x.term_mode)).toEqual(['lower', 'lower', 'shorten'])
     expect(d.wallets[0]!.loan_extra_payments.map((x) => x.created_by)).toEqual([BELLA, null, null])
     expect(d.counts.loan_extra_payments).toBe(3)
     expect(d.wallets[0]!.installment_plans[0]!.interest_method).toBe('add_on')

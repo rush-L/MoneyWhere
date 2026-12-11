@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { createTransactionService } from '../transactions/transactionService'
 import type { TransactionRow } from '../transactions/transaction'
 import { describeSync } from './syncLabels'
-import { classifyFailure, LOAN_EXTRA_DELETE_MESSAGE, LOAN_EXTRA_LOCKED_MESSAGE, LoanExtraDeleteError, LoanExtraLockedError } from './sync/errors'
+import { classifyFailure, LOAN_EXTRA_DELETE_MESSAGE, LOAN_EXTRA_LOCKED_MESSAGE, LOAN_EXTRA_PAID_OFF_MESSAGE, LoanExtraDeleteError, LoanExtraLockedError, LoanExtraPaidOffError } from './sync/errors'
 import { sendItem } from './sync/sendItem'
 import { syncOutbox } from './sync/syncEngine'
 import { expense, freshStores } from './testing'
@@ -58,5 +58,29 @@ describe('a queued edit or delete of an extra payment transfer', () => {
   it('online, the service reports them with the same messages', async () => {
     await expect(server('MWL01').svc.update('t1', 3, expense({ amount_minor: 40000 }))).rejects.toThrow(LOAN_EXTRA_LOCKED_MESSAGE)
     await expect(server('MWL02').svc.remove('t1', 3)).rejects.toThrow(LOAN_EXTRA_DELETE_MESSAGE)
+  })
+})
+
+describe('MWL03: deleting an earlier extra payment of a paid-off loan (spec 9.5, Loan safety)', () => {
+  it('is a permanent refusal with the plain message', () => {
+    expect(classifyFailure(new LoanExtraPaidOffError())).toBe('permanent')
+    expect(classifyFailure({ code: 'MWL03', message: 'x', status: 400 })).toBe('permanent')
+    expect(LOAN_EXTRA_PAID_OFF_MESSAGE).toBe('This loan is paid off. Delete the payoff payment first.')
+  })
+  it('a queued delete becomes BLOCKED with the message, is never retried or dropped', async () => {
+    const s = await freshStores()
+    const { svc, rpcs } = server('MWL03')
+    await s.outbox.remove({ id: 't1', user_id: 'A', wallet_id: 'w1', expected_version: 3, base: transfer, mutation_id: 'm1' })
+    const run = () => syncOutbox({ outbox: s.outbox, userId: 'A', currentUserId: () => 'A', send: (i) => sendItem(svc, i) })
+    expect(await run()).toEqual({ synced: 0, conflicted: 0, stoppedBy: null })
+    const [item] = await s.outbox.list('A')
+    expect(item).toMatchObject({ status: 'BLOCKED', last_error: LOAN_EXTRA_PAID_OFF_MESSAGE })
+    expect(describeSync('BLOCKED', true, item!.last_error).text).toContain(LOAN_EXTRA_PAID_OFF_MESSAGE)
+    await run()
+    expect(rpcs).toHaveLength(1)
+    expect(await s.outbox.list('A')).toHaveLength(1)
+  })
+  it('online, the service reports it with the same message', async () => {
+    await expect(server('MWL03').svc.remove('t1', 3)).rejects.toThrow(LOAN_EXTRA_PAID_OFF_MESSAGE)
   })
 })

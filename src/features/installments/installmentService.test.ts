@@ -183,23 +183,23 @@ describe('extra payments (spec 9.5, Loan follow-ups)', () => {
   it('list reads only the allowed columns of loan_extra_payments and attaches them to their plans (without plan_id)', async () => {
     const { client, log } = fakeClient({ tables: { installment_plans: { data: [planRow, { ...planRow, id: 'plan-2' }] }, loan_extra_payments: { data: extraRows.slice(0, 1) } } })
     const plans = await createInstallmentService(client).list('w1')
-    expect(plans[0]!.extras).toEqual([{ id: 'x1', transaction_id: 't1', after_payment: 2, amount_minor: 5000, created_at: '2026-12-01T00:00:00+00:00', created_by: 'me' }])
+    expect(plans[0]!.extras).toEqual([{ id: 'x1', transaction_id: 't1', after_payment: 2, amount_minor: 5000, created_at: '2026-12-01T00:00:00+00:00', created_by: 'me', term_mode: 'lower' }])
     expect(plans[1]!.extras).toEqual([])
     const sel = log.find((l) => l.table === 'loan_extra_payments' && l.op === 'select')!
-    expect(sel.args[0]).toBe('id, plan_id, transaction_id, after_payment, amount_minor, created_at, created_by')
+    expect(sel.args[0]).toBe('id, plan_id, transaction_id, after_payment, amount_minor, term_mode, created_at, created_by')
   })
   it('load fails as a whole when the extras cannot be read', async () => {
     const bad = fakeClient({ tables: { installment_plans: { data: [planRow] }, transactions: { data: [] }, loan_extra_payments: { error: { code: 'x' } } } })
     await expect(createInstallmentService(bad.client).load('w1')).rejects.toBeInstanceOf(InstallmentError)
   })
-  const CALL = { extraId: 'e1', transactionId: 'tx1', planId: 'plan-1', fromAccountId: 'cash', amount: 250000, date: '2026-12-10', note: null }
+  const CALL = { extraId: 'e1', transactionId: 'tx1', planId: 'plan-1', fromAccountId: 'cash', amount: 250000, date: '2026-12-10', note: null, termMode: 'lower' as const }
   it('recordExtra is one RPC call with the ids from the device; a retry sends the same ids', async () => {
     const { client, rpcCalls, log } = fakeClient({ rpc: { data: { id: 'e1' } } })
     const svc = createInstallmentService(client)
     await svc.recordExtra(CALL)
     await svc.recordExtra(CALL)
     expect(rpcCalls).toHaveLength(2)
-    expect(rpcCalls[0]).toEqual({ fn: 'record_loan_extra_payment', args: { p_extra_id: 'e1', p_transaction_id: 'tx1', p_plan_id: 'plan-1', p_from_account_id: 'cash', p_amount_minor: 250000, p_date: '2026-12-10', p_note: null } })
+    expect(rpcCalls[0]).toEqual({ fn: 'record_loan_extra_payment', args: { p_extra_id: 'e1', p_transaction_id: 'tx1', p_plan_id: 'plan-1', p_from_account_id: 'cash', p_amount_minor: 250000, p_date: '2026-12-10', p_note: null, p_term_mode: 'lower' } })
     expect(rpcCalls[1]).toEqual(rpcCalls[0])
     expect(log).toEqual([])
   })
@@ -212,6 +212,7 @@ describe('extra payments (spec 9.5, Loan follow-ups)', () => {
     expect(m('MW006', 'the rest cannot be spread over the remaining payments')).toBe(EXTRA_REST_TOO_SMALL)
     expect(m('MW006', 'the loan is already paid off')).toBe('This loan is already paid off.')
     expect(m('MW006', 'the plan is ended')).toBe('This plan has ended.')
+    expect(m('22023', 'unknown term choice')).toBe('Choose Lower the payment or Shorten the term.')
     expect(m('MW006', 'the plan is completed')).toBe('Every payment of this plan is already recorded.')
     expect(m('MW006', 'extra payments are for loan schedules')).toBe('Extra payments are only for loan schedules.')
     expect(m('22023', 'choose a cash, e-wallet or bank account of this wallet')).toBe('Pay from must be a cash, e-wallet or bank account of this wallet.')

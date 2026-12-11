@@ -531,6 +531,10 @@ button:disabled { opacity: 0.6; cursor: default; }
 .extra-owed { margin: 0; overflow-wrap: anywhere; }
 .extra-amount { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); min-width: 0; }
 .extra-amount .btn { min-height: var(--tap); }
+/* After this payment (Lower the payment / Shorten the term): the two options stack on a phone, each a full-width 44px tap target. */
+.extra-mode { border: 0; margin: 0; padding: 0; display: grid; gap: 0; min-width: 0; }
+.extra-mode legend { padding: 0; margin-bottom: var(--s-1); font-size: var(--t-sm); }
+.extra-mode .check { min-width: 0; }
 .extra-row { background: var(--c-surface-2); padding: var(--s-2); border-radius: var(--r-1); border-bottom: 0; }
 .inst-window { display: grid; gap: var(--s-2); justify-items: stretch; }
 .inst-window .btn { min-height: var(--tap); }
