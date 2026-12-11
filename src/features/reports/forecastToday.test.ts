@@ -50,8 +50,9 @@ describe('wallet today figures', () => {
   it('Total Balance is the asset accounts only, cards list what they owe, loans are listed apart', () => {
     const f = report().forecast!
     expect(f.totalBalance).toBe(100000 + 90000 - 10000) // cash only: the card spending and the loan are not assets
-    expect(f.cards).toEqual([{ id: 'card', owed: 30000 }, { id: 'card2', owed: 0 }]) // a card in credit owes nothing
+    expect(f.cards).toEqual([{ id: 'card', name: 'Card', owed: 30000 }, { id: 'card2', name: 'Card 2', owed: 0 }]) // a card in credit owes nothing
     expect(f.loanAccountIds).toEqual(['loan'])
+    expect(f.assets).toEqual([{ id: 'cash', name: 'Cash', balance: 100000 + 90000 - 10000 }]) // asset accounts only, for the one-account check
   })
   it('the forecast sums Total Balance over wallets and keeps Net Worth unchanged', () => {
     const f = run({})

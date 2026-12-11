@@ -26,7 +26,7 @@ import {
 import { createWishlistService, LINKED_MESSAGE } from './wishlistService'
 import { useWishlistData } from './useWishlistData'
 import { AskLaterDialog } from './AskLaterDialog'
-import { wishlistAffordAmount } from '../reports/affordability'
+import { wishlistAffordAmount, type AffordPrefill } from '../reports/affordability'
 
 const TONE: Record<ItemStatus, Tone> = { still_want: 'caution', waiting: 'info', planned: 'neutral', bought: 'good', cancelled: 'pending' }
 
@@ -41,7 +41,7 @@ interface Row {
 }
 
 /** What Can I afford this? (Reports, report 20) opens with: the item's target minus what is reserved in its fund, its wallet (null = private) and name. */
-export interface AffordPrefill { amountMinor: number; walletId: string | null; name: string; reservedMinor: number }
+export type { AffordPrefill }
 
 export function WishlistPage({ userId, onPrefill, onOpenProfile, onAfford }: { userId: string; onPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; onOpenProfile: () => void; onAfford: (prefill: AffordPrefill) => void }) {
   const service = useMemo(() => (supabase ? createWishlistService(supabase) : null), [])
@@ -206,7 +206,7 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile, onAfford }: { u
           {(caps.buy || caps.needsWallet) && <Button variant="secondary" onClick={() => startMoney(r, 'buy')}>Mark bought</Button>}
           {status === 'cancelled' && <Button variant="secondary" disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'planned'), 'Reopened as planned')}>Reopen</Button>}
           {(status === 'still_want' || status === 'waiting' || status === 'planned') && (
-            <Button variant="ghost" onClick={() => onAfford({ amountMinor: wishlistAffordAmount(item.target_minor, r.fund?.reserved ?? 0), walletId: item.wallet_id, name: item.name, reservedMinor: r.fund?.reserved ?? 0 })}>Can I afford this?</Button>
+            <Button variant="ghost" onClick={() => onAfford({ source: 'wishlist', amountMinor: wishlistAffordAmount(item.target_minor, r.fund?.reserved ?? 0), walletId: item.wallet_id, name: item.name, reservedMinor: r.fund?.reserved ?? 0 })}>Can I afford this?</Button>
           )}
           <Button variant="ghost" onClick={() => openDetail(item.id)}>Details</Button>
           <Button variant="ghost" disabled={!online} onClick={() => openEdit(item)}>Edit</Button>

@@ -2,7 +2,7 @@ import {
   CARD_MIN_PCT_MAX_BPS, CARD_MIN_PCT_MIN_BPS, CARD_RATE_MAX_BPS, CARD_RATE_MIN_BPS, CARD_TRACK_FROM_MIN, CardMathError, cardStatements, classifyInterest,
   interestKey, statementOnOrBefore, STATEMENT_LIST_CAP, type CardTerms, type InterestCharge, type InterestLists, type Statement,
 } from '../../domain/finance/cardStatement'
-import { formatBp, formatMinor, formatPeso, isCalendarDate, parseMinor, parsePercentBp, shortDay, type Minor } from '../../domain/finance'
+import { formatBp, formatMinor, formatPeso, isCalendarDate, parseMinor, parsePercentBp, shortDay, sub, type Minor } from '../../domain/finance'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { pendingEffect } from '../offline/outbox/projection'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
@@ -156,6 +156,19 @@ export function cardViews(snapshot: CardSnapshot, accounts: readonly CardAccount
       if (!(e instanceof CardMathError)) throw e
       out.push({ ok: false, account, terms, error: CANT_COMPUTE })
     }
+  }
+  return out
+}
+
+/**
+ * What is left of each card's latest statement's minimum payment (spec 13.1 report 20, Card minimum payments): minimum - paid toward it, never below zero. A card whose
+ * statements can't be computed, without statements or without a minimum is left out: it has no known minimum.
+ */
+export function cardMinimumsLeft(views: readonly CardView[]): Map<string, Minor> {
+  const out = new Map<string, Minor>()
+  for (const v of views) {
+    if (!v.ok || v.latest === null || v.latest.minimum === null) continue
+    out.set(v.account.id, Math.max(0, sub(v.latest.minimum, v.latest.paid)))
   }
   return out
 }

@@ -65,14 +65,16 @@ export interface WalletForecast {
   /** Today's Total Balance (the Net Worth report's current month: asset accounts, pending items included). */
   totalBalance: Minor
   /** Every credit card with what it owes today (minus its balance when negative, else 0). */
-  cards: { id: string; owed: Minor }[]
+  cards: { id: string; name: string; owed: Minor }[]
   /** The wallet's loan accounts (their scheduled payments, not their balances, are counted by Can I afford this?). */
   loanAccountIds: string[]
+  /** Today's balance of every asset account (not a credit card or a loan), pending items included: what Can I afford this? checks for one account. */
+  assets: { id: string; name: string; balance: Minor }[]
 }
 
 /** Today's money of a wallet as Can I afford this? needs it. */
-export interface WalletToday { totalBalance: Minor; cards: { id: string; owed: Minor }[]; loanAccountIds: string[] }
-export const NO_TODAY: WalletToday = { totalBalance: 0, cards: [], loanAccountIds: [] }
+export interface WalletToday { totalBalance: Minor; cards: { id: string; name: string; owed: Minor }[]; loanAccountIds: string[]; assets: { id: string; name: string; balance: Minor }[] }
+export const NO_TODAY: WalletToday = { totalBalance: 0, cards: [], loanAccountIds: [], assets: [] }
 
 type Figures = (month: string) => { income: Minor; spent: Minor }
 
@@ -126,6 +128,7 @@ export function walletForecast(firstMonth: string | null, figures: Figures, netW
     totalBalance: today.totalBalance,
     cards: today.cards,
     loanAccountIds: today.loanAccountIds,
+    assets: today.assets,
   }
 }
 
@@ -223,6 +226,10 @@ export interface ForecastReport {
   reservedNow: Minor
   /** Credit card balances to pay in full: per card what it owes minus its unhandled card-installment payments (scheduled mode), never below zero. */
   cardsToPay: Minor
+  /** The same with each card at what is left of its latest statement's minimum (never above its in-full amount); a card with no known minimum counts in full. */
+  cardsAtMinimum: Minor
+  /** Cards owing something that count in full under the minimum because no minimum payment is known (named). */
+  cardsInFullAtMinimum: string[]
   /** Some included wallet's funds are still loading (their Reserved may be missing). */
   loadingFunds: boolean
 }
@@ -234,6 +241,8 @@ export interface ForecastStatus {
   /** The wallet's reserved-funds lines (see fundsForecast); null = its funds are not known (named unless still loading). */
   funds?: FundsForecast | null
   fundsLoading?: boolean
+  /** Per card id: what is left of the latest statement's minimum payment. A card absent from the map (or a null map) has no known minimum. */
+  cardMinimums?: ReadonlyMap<string, Minor> | null
 }
 
 export interface ForecastWalletInput extends ForecastStatus {
@@ -311,6 +320,15 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     return p ? [{ walletId: x.w.id ?? x.w.name, walletName: x.w.name, lines: p.lines, notPlanned: p.notPlanned, occurrences: p.occurrences }] : []
   })
   const withFunds = included.flatMap((x) => (x.w.funds ? [x.w.funds] : []))
+  // Per card: what it owes in full (minus its unhandled installment payments in scheduled mode, never below zero) and what the minimum asks, if known.
+  const cardTerms = included.flatMap((x) => {
+    const s = scheduledMode(x)
+    return x.f.cards.map((c) => {
+      const inFull = s ? clampZero(sub(c.owed, s.leftByAccount.get(c.id) ?? 0)) : c.owed
+      const minLeft = x.w.cardMinimums?.get(c.id)
+      return { name: c.name, inFull, known: minLeft !== undefined, atMinimum: minLeft === undefined ? inFull : Math.min(inFull, minLeft) }
+    })
+  })
   return {
     months: out,
     horizon,
@@ -356,10 +374,9 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     fundsMissing: included.filter((x) => x.w.funds === null && !x.w.fundsLoading).map((x) => x.w.name),
     todayTotalBalance: sumOf((x) => x.f.totalBalance),
     reservedNow: withFunds.reduce((t, f) => add(t, f.reservedNow), 0),
-    cardsToPay: included.reduce((t, x) => {
-      const s = scheduledMode(x)
-      return x.f.cards.reduce((u, c) => add(u, s ? clampZero(sub(c.owed, s.leftByAccount.get(c.id) ?? 0)) : c.owed), t)
-    }, 0),
+    cardsToPay: cardTerms.reduce((t, c) => add(t, c.inFull), 0),
+    cardsAtMinimum: cardTerms.reduce((t, c) => add(t, c.atMinimum), 0),
+    cardsInFullAtMinimum: cardTerms.filter((c) => c.inFull > 0 && !c.known).map((c) => c.name),
     loadingFunds: included.some((x) => x.w.fundsLoading === true),
   }
 }

@@ -224,13 +224,13 @@ describe('Wishlist page: Can I afford this? (spec 13.1 report 20)', () => {
     expect(buttons).toHaveLength(3)
     const planned = screen.getByText('Planned one').closest('li') as HTMLElement
     await userEvent.click(within(planned).getByRole('button', { name: 'Can I afford this?' }))
-    expect(onAfford).toHaveBeenCalledWith({ amountMinor: 120000, walletId: 'w1', name: 'Planned one', reservedMinor: 0 })
+    expect(onAfford).toHaveBeenCalledWith({ source: 'wishlist', amountMinor: 120000, walletId: 'w1', name: 'Planned one', reservedMinor: 0 })
   })
   it('a private item hands over no wallet; a dropped item has no button', async () => {
     hook.data = snap([item({ id: 'a', name: 'Mine', wallet_id: null }), item({ id: 'c', name: 'Dropped', decision: 'cancelled' })])
     const onAfford = renderPage()
     expect(screen.getAllByRole('button', { name: 'Can I afford this?' })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Can I afford this?' }))
-    expect(onAfford).toHaveBeenCalledWith({ amountMinor: 100000, walletId: null, name: 'Mine', reservedMinor: 0 })
+    expect(onAfford).toHaveBeenCalledWith({ source: 'wishlist', amountMinor: 100000, walletId: null, name: 'Mine', reservedMinor: 0 })
   })
 })

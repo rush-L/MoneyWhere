@@ -57,12 +57,12 @@ export interface ScheduleInput extends Pick<RecurringSnapshot, 'rules' | 'skips'
 
 const monthOf = (date: string) => date.slice(0, 7)
 
-/** The unhandled occurrences of each income / expense rule dated in `month`. A paused rule, an ended one and a transfer add nothing. */
-export function ruleOccurrences(input: Pick<ScheduleInput, 'rules' | 'skips' | 'links' | 'items'>, month: string) {
+/** The unhandled occurrences of each income / expense rule dated in `month`. A paused rule, an ended one and a transfer add nothing (unless `transfers` is asked for: one-account checks). */
+export function ruleOccurrences(input: Pick<ScheduleInput, 'rules' | 'skips' | 'links' | 'items'>, month: string, options: { transfers?: boolean } = {}) {
   const handled = handledKeys(input, input.items)
   const end = monthEndDate(month)
   return input.rules.flatMap((rule) => {
-    if (rule.paused_at !== null || rule.type === 'transfer') return []
+    if (rule.paused_at !== null || (rule.type === 'transfer' && options.transfers !== true)) return []
     return occurrencesUpTo(toRuleRef(rule), end)
       .filter((date) => monthOf(date) === monthOf(month) && !handled.has(occurrenceKey(rule.id, date)))
       .map((date) => ({ rule, date }))
@@ -183,4 +183,46 @@ export function walletSchedule(input: ScheduleInput, months: readonly string[]):
     leftByAccount: duePaymentsByAccount(plans, handled, null, months[0] ?? ''),
     planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
   }
+}
+
+/** One forecast month's scheduled money to and from one account. */
+export interface AccountScheduleMonth {
+  month: string
+  /** Recurring income into the account. */
+  income: Minor
+  /** Recurring expenses from the account. */
+  spending: Minor
+  /** Recurring transfers out of / into the account. */
+  transfersOut: Minor
+  transfersIn: Minor
+  /** Installment and loan payments whose pay-from account it is (unhandled, active plans). */
+  payments: Minor
+}
+
+/**
+ * What one account's schedules ask for in each forecast month (Can I afford this? for one account): the same unhandled occurrences and payments as walletSchedule,
+ * limited to the account. null = the recurring snapshot predates installment plans (the schedules are not known), as for walletSchedule.
+ */
+export function accountSchedule(input: ScheduleInput, accountId: string, months: readonly string[]): AccountScheduleMonth[] | null {
+  const { plans, planLinks } = input
+  if (!plans || !planLinks) return null
+  const handled = handledPayments(planLinks, input.items)
+  const mine = plans.filter((p) => p.pay_from_account_id === accountId)
+  return months.map((month): AccountScheduleMonth => {
+    let income: Minor = 0
+    let spending: Minor = 0
+    let transfersOut: Minor = 0
+    let transfersIn: Minor = 0
+    for (const { rule } of ruleOccurrences(input, month, { transfers: true })) {
+      if (rule.type === 'income') {
+        if (rule.account_id === accountId) income = add(income, rule.amount_minor)
+      } else if (rule.type === 'expense') {
+        if (rule.account_id === accountId) spending = add(spending, rule.amount_minor)
+      } else {
+        if (rule.account_id === accountId) transfersOut = add(transfersOut, rule.amount_minor)
+        if (rule.destination_account_id === accountId) transfersIn = add(transfersIn, rule.amount_minor)
+      }
+    }
+    return { month, income, spending, transfersOut, transfersIn, payments: duePayments(mine, handled, month) }
+  })
 }
