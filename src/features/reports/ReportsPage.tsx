@@ -36,8 +36,12 @@ import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, ty
 import { ReservedFundsSection } from './ReservedFundsSection'
 import { useReportFunds } from './useReportFunds'
 import { useReportSchedules } from './useReportSchedules'
-import { forecastMonths, type ForecastStatus } from './forecast'
+import { forecastMonths, type ForecastHorizon, type ForecastStatus } from './forecast'
+import { fundsForecast } from './forecastFunds'
 import { walletSchedule, type WalletScheduleResult } from './forecastSchedule'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
+import { buildFunds } from '../reserved/reserved'
+import { todayLocal } from '../transactions/transaction'
 import { destLabel, type LineNames, type PlanLine } from '../incomePlans/incomePlans'
 import { EventsReportSection } from './EventsReportSection'
 import { useReportEvents } from './useReportEvents'
@@ -110,7 +114,7 @@ type Loaded = { data: ReportInputs; stale: boolean; checking: boolean }
 export function ReportsPage({ userId }: { userId: string }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const service = useMemo(() => (supabase ? createReportsServiceFor(supabase) : null), [])
-  const { items, eventChoiceItems, syncedTick, cache, online } = useOffline()
+  const { items, eventChoiceItems, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [walletsError, setWalletsError] = useState(false)
   const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
@@ -211,17 +215,27 @@ export function ReportsPage({ userId }: { userId: string }) {
   const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
   const detailIndex = Math.max(0, months.indexOf(detail))
   const selected = useMemo(() => (wallets ?? []).filter((w) => selectedIds.includes(w.id)), [wallets, selectedIds])
+  const horizon = view.forecastHorizon
+  const forecastBudgets = view.forecastBudgets
   const schedules = useMemo(() => {
     const out: Record<string, WalletScheduleResult | null> = {}
     const status: Record<string, ForecastStatus> = {}
+    const months = forecastMonths(now, horizon)
+    const today = todayLocal(now)
     for (const w of selected) {
       const data = reportSchedules.recurring[w.id]
       const plans = reportSchedules.plans[w.id]
-      out[w.id] = data ? walletSchedule({ ...data, items: items.filter((i) => i.wallet_id === w.id), incomePlans: plans?.plans ?? null }, forecastMonths(now)) : null
-      status[w.id] = { scheduleLoading: !data && !reportSchedules.failedRecurring[w.id], plansLoading: !plans && !reportSchedules.failedPlans[w.id] }
+      const baseline = reportFunds.baselines[w.id]
+      out[w.id] = data ? walletSchedule({ ...data, items: items.filter((i) => i.wallet_id === w.id), incomePlans: plans?.plans ?? null }, months) : null
+      status[w.id] = {
+        scheduleLoading: !data && !reportSchedules.failedRecurring[w.id],
+        plansLoading: !plans && !reportSchedules.failedPlans[w.id],
+        funds: baseline ? fundsForecast(buildFunds(baseline, items, w.id, fundEntryItems).funds, baseline.skips, months, today) : null,
+        fundsLoading: !baseline && !reportFunds.failed[w.id],
+      }
     }
     return { out, status }
-  }, [selected, reportSchedules, items, now])
+  }, [selected, reportSchedules, reportFunds, items, fundEntryItems, now, horizon])
   const combined = useMemo(
     () =>
       combineReports(
@@ -233,8 +247,9 @@ export function ReportsPage({ userId }: { userId: string }) {
         now,
         schedules.out,
         schedules.status,
+        { horizon, useBudgets: forecastBudgets },
       ),
-    [selected, loaded, items, months, userId, now, schedules],
+    [selected, loaded, items, months, userId, now, schedules, horizon, forecastBudgets],
   )
   // Names of a plan line's destination for the Forecast's planned list: the wallet's saved categories and its funds baseline.
   const forecastLabel = useCallback(
@@ -281,6 +296,8 @@ export function ReportsPage({ userId }: { userId: string }) {
   }
   const setShare = (share: boolean) => changeView({ ...view, share })
   const setWhoseShare = (whoseShare: boolean) => changeView({ ...view, whoseShare })
+  const setHorizon = (forecastHorizon: ForecastHorizon) => changeView({ ...view, forecastHorizon })
+  const setForecastBudgets = (forecastBudgets: boolean) => changeView({ ...view, forecastBudgets })
 
   const { active, archived } = splitByArchive(wallets)
   const missing = selected.filter((w) => !loaded[w.id])
@@ -355,7 +372,7 @@ export function ReportsPage({ userId }: { userId: string }) {
       ) : (
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
-          <ReportBody r={combined} forecastLabels={forecastLabel} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
+          <ReportBody r={combined} forecastLabels={forecastLabel} horizon={view.forecastHorizon} onHorizon={setHorizon} forecastBudgets={view.forecastBudgets} onForecastBudgets={setForecastBudgets} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
           <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
           <EventsReportSection wallets={selected} months={months} events={reportEvents} items={items} choices={eventChoiceItems} now={now} ui={{ Table, CsvButton }} />
         </>
@@ -394,7 +411,7 @@ function TransactionsDownload({ months, wallets, loaded, items, userId }: { mont
   )
 }
 
-function ReportBody({ r, forecastLabels, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; forecastLabels: (walletId: string, line: PlanLine) => string; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
+function ReportBody({ r, forecastLabels, horizon, onHorizon, forecastBudgets, onForecastBudgets, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; forecastLabels: (walletId: string, line: PlanLine) => string; horizon: ForecastHorizon; onHorizon: (h: ForecastHorizon) => void; forecastBudgets: boolean; onForecastBudgets: (v: boolean) => void; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
   const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
   const files = useMemo(() => reportFiles(r, shareView, whoseShare), [r, shareView, whoseShare])
@@ -438,7 +455,7 @@ function ReportBody({ r, forecastLabels, detail, detailIndex, onDetail, share, o
       )}
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
-      <ForecastSection r={r} labelOf={forecastLabels} ui={{ Table, CsvButton }} />
+      <ForecastSection r={r} labelOf={forecastLabels} horizon={horizon} onHorizon={onHorizon} useBudgets={forecastBudgets} onUseBudgets={onForecastBudgets} ui={{ Table, CsvButton }} />
       <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
       {reserved}
 

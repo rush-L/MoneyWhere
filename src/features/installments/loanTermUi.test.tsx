@@ -94,4 +94,15 @@ describe('plan view of a shortened term', () => {
     expect(screen.getAllByText('Paid off')).toHaveLength(10)
     expect(screen.queryByText('Not needed')).toBeNull()
   })
+  it('the payoff says Pays off the loan; an earlier extra of the same paid-off plan keeps its own label', () => {
+    const first = extraRow({ id: 'x1', after_payment: 2, amount_minor: 3_000_000, term_mode: 'lower' })
+    const balance = loanSchedule({ principal: 10_000_000, rateBp: 1200, count: 12, extras: [{ after: 2, amount: 3_000_000, mode: 'lower' }] }).rows[2]!.balance
+    const payoff = extraRow({ id: 'x2', transaction_id: 'tx2', after_payment: 3, amount_minor: balance, created_at: '2027-04-20T08:00:00+00:00', term_mode: 'lower' })
+    view(loan({ extras: [first, payoff] }), new Set(['p1|1', 'p1|2', 'p1|3']))
+    const labels = screen.getAllByTestId('extra-row').map((row) => within(row).getByText(/Lowers the payment|Shortens the term|Pays off the loan/).textContent)
+    expect(labels).toEqual(['Lowers the payment', 'Pays off the loan'])
+    cleanup()
+    view(loan({ extras: [first] }), new Set(['p1|1', 'p1|2'])) // not paid off: the last extra keeps its label
+    expect(within(screen.getByTestId('extra-row')).getByText('Lowers the payment')).toBeTruthy()
+  })
 })

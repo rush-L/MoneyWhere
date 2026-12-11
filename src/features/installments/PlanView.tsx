@@ -27,12 +27,14 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
   const win = planViewWindow(plan.payment_count, g.next?.number ?? null, showAll)
   const extras = sortedExtras(plan)
   const extrasAfter = (n: number) => extras.filter((x) => x.after_payment === n)
+  const payoffId = paidOff ? extras[extras.length - 1]?.id : undefined // the last extra of a paid-off plan is the payoff, whatever mode it was stored with
+  const extraLabel = (x: (typeof extras)[number]) => (x.id === payoffId ? 'Pays off the loan' : x.term_mode === 'shorten' ? 'Shortens the term' : 'Lowers the payment')
   const extraRow = (x: (typeof extras)[number]) => (
     <li key={`extra-${x.id}`} className="due-item extra-row" data-testid="extra-row">
       <div className="due-top">
         <div className="due-body">
           <strong className="due-title">Extra payment</strong>
-          <small className="tx-meta">{x.term_mode === 'shorten' ? 'Shortens the term' : 'Lowers the payment'}</small>
+          <small className="tx-meta">{extraLabel(x)}</small>
           <small className="tx-meta">Recorded <time dateTime={todayLocal(new Date(x.created_at))}>{formatDay(todayLocal(new Date(x.created_at)))}</time></small>
         </div>
         <strong className="due-amount"><Money minor={x.amount_minor} /></strong>
