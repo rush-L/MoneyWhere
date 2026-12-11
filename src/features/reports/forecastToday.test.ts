@@ -79,6 +79,12 @@ describe('payments per account', () => {
     expect(s.months[2]?.paymentsByAccount.get('card')).toBe(10000)
     expect(duePaymentsByAccount(plans, new Set(), null).get('card')).toBe(60000)
   })
+  it('an overdue payment from an earlier month is not left on the plan: it stays in what the card owes', () => {
+    const plans = [plan('p1', 'card', { first_payment_date: '2026-11-20' })] // Nov (overdue, unhandled) + Dec..Apr
+    const s = walletSchedule(snap({ plans }), forecastMonths(NOW))!
+    expect(s.leftByAccount.get('card')).toBe(50000)
+    expect(duePaymentsByAccount(plans, new Set(), null).get('card')).toBe(60000)
+  })
   it('no plans: nothing left', () => {
     const s = walletSchedule(snap(), forecastMonths(NOW))!
     expect(s.leftByAccount.size).toBe(0)

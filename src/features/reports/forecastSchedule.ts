@@ -43,7 +43,7 @@ export interface PlannedFromSchedule {
 
 export interface WalletScheduleResult {
   months: ScheduleMonth[]
-  /** Per plan account: ALL unhandled payments (any date) of its active plans, the same handled set and amounts as `payments`. */
+  /** Per plan account: ALL unhandled payments dated from the first forecast month on (earlier overdue ones stay in what the card owes) of its active plans, the same handled set and amounts as `payments`. */
   leftByAccount: Map<string, Minor>
   /** null = the wallet's income plans are not known (not loaded): left out of the planned list only. */
   planned: PlannedFromSchedule | null
@@ -100,14 +100,17 @@ export function duePayments(plans: readonly InstallmentPlan[], handled: Readonly
   return total
 }
 
-/** The same payments as duePayments, per plan account; without a month: all dates (what is left to pay on each account). */
-export function duePaymentsByAccount(plans: readonly InstallmentPlan[], handled: ReadonlySet<string>, month: string | null = null): Map<string, Minor> {
+/**
+ * The same payments as duePayments, per plan account; without a month: every date on or after `from` (YYYY-MM-DD, default: all dates), what is left
+ * to pay on each account. Can I afford this? passes the first forecast month, so an overdue payment from an earlier month stays in what the card owes.
+ */
+export function duePaymentsByAccount(plans: readonly InstallmentPlan[], handled: ReadonlySet<string>, month: string | null = null, from = ''): Map<string, Minor> {
   const out = new Map<string, Minor>()
   for (const p of plans) {
     if (p.ended_at !== null) continue
     const amounts = planAmounts(p)
     planDates(p).forEach((date, i) => {
-      if ((month === null || monthOf(date) === monthOf(month)) && !handled.has(paymentKey(p.id, i + 1))) out.set(p.account_id, add(out.get(p.account_id) ?? 0, amounts[i] ?? 0))
+      if ((month === null ? date >= from : monthOf(date) === monthOf(month)) && !handled.has(paymentKey(p.id, i + 1))) out.set(p.account_id, add(out.get(p.account_id) ?? 0, amounts[i] ?? 0))
     })
   }
   return out
@@ -177,7 +180,7 @@ export function walletSchedule(input: ScheduleInput, months: readonly string[]):
       for (const v of paymentsByAccount.values()) payments = add(payments, v)
       return { month, income, spent, interest, payments, paymentsByAccount, spentByCategory }
     }),
-    leftByAccount: duePaymentsByAccount(plans, handled),
+    leftByAccount: duePaymentsByAccount(plans, handled, null, months[0] ?? ''),
     planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
   }
 }
