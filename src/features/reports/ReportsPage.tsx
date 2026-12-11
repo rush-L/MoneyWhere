@@ -21,6 +21,7 @@ import { subscribeWalletChanges } from '../offline/realtime/walletChanges'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import { add } from '../../domain/finance'
 import { csvFilename } from './csv'
 import { ForecastSection } from './ForecastSection'
 import { AffordabilitySection, type AffordContext, type AffordWalletOption } from './AffordabilitySection'
@@ -308,7 +309,7 @@ export function ReportsPage({ userId, afford }: { userId: string; afford?: Affor
       walletName: r.wallet.name,
       months,
       balance: asset.balance,
-      earmarked: funds.reduce((t, v) => t + v.reserved, 0),
+      earmarked: funds.reduce((t, v) => add(t, v.reserved), 0),
       flows: months.map((_, i) => ({
         income: schedule?.[i]?.income ?? 0,
         transfersIn: schedule?.[i]?.transfersIn ?? 0,
