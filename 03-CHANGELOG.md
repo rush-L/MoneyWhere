@@ -2,6 +2,37 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Receipts kept on the device until a queued transaction syncs (2026-12-11)
+
+Implements spec section 9.7.2, with the changed parts of 9.7.1, 14, 21 and 25 (spec commit ec8e63f). **State: committed on branch `batch/42`, not pushed. No migration, no policy change.**
+
+- **Rules (auto-picked):**
+  - Receipts picked for a transaction that is queued are kept in a new IndexedDB store, `receipt_queue` (offline DB v2; the upgrade keeps the v1 stores). Each record holds a client receipt id that is also the server id, the user, wallet and transaction, the type, size and bytes, a status (Waiting or Not uploaded), the attempts and the last error. One save's files are kept all or none.
+  - Limits: the 4 types, 1 B to 2 MB, at most 5 per transaction, and a 25 MB device cap per user. A refused limit, a full disk (quota) or a storage error keeps nothing, and the notice says why.
+  - Uploads run in the same sync run, after the outbox, only when it finished cleanly and the device is online. They only ever go for the run's user, re-checked before each file. A receipt waits while its transaction's queued create is in the outbox, in any status. The upload is the existing `receiptService.add` with the stable id. `add_receipt` is idempotent on that id, and an upload answered 409 *already exists* counts as success.
+  - A lost connection or a temporary error stops the run, and the next sync trigger retries. After 5 attempts, or at once for a refusal (MWR01–05, MW002, 42501, 23505, Storage 403/413/415), the receipt becomes **Not uploaded**. The Transactions panel *Receipts not uploaded (N)* offers Retry and Discard, and Discard asks first. The sync badge counts these receipts.
+  - Each row shows *N receipts on this device · upload after sync* (queued) or *· waiting to upload*. Dismissing a never-saved create turns its receipts Not uploaded. Deleting the transaction removes them, and the delete confirmation says so.
+  - Like outbox items, kept receipts stay across sign-out and are never shown or sent for another user. Account deletion is refused while any are kept.
+- **Code:**
+  - New: `offline/receipts/receiptQueue.ts`, `offline/sync/uploadQueuedReceipts.ts` and `receipts/QueuedReceiptsPanel.tsx`.
+  - `receiptService.add` takes an optional id, and `ReceiptError` gains `kind` (network / transient / permanent).
+  - `OfflineProvider` adds `queuedReceipts`, `keepReceipts`, `retryReceipt`, `discardReceipt` and `receiptsAvailable`. Its `hasPendingChanges` also counts kept receipts.
+  - The offline add form offers the picker, with *Kept on this device and uploaded once this transaction syncs.*
+- **Tests:**
+  - New files: `receiptQueue.test.ts` (16), `queuedReceipts.test.ts` (14) and `QueuedReceiptsPanel.test.tsx` (5).
+  - Extended: the `receiptService`, `pendingReceipts` and `PickReceipts` tests.
+  - They cover sync then upload, failure then retry, the 5-attempt limit, refusals, BLOCKED and dismissed creates, delete before sync, sign-out, user switch, quota, the limits and the v1 to v2 upgrade.
+  - Full suite: 189 files, 3575 tests passed. Typecheck, lint and build are clean.
+- **DEV check (2026-12-11):** local app on port 5541 against DEV, one throwaway mwb42 user, made-up amounts, 8 px dummy PNGs. Offline was simulated in the page by stubbing `navigator.onLine` and making `fetch` fail.
+  - Offline save with receipts: the notice said they were kept and the row line appeared. The IndexedDB store (v2) held them as Waiting. Back online, the transaction synced and the receipts uploaded (*Receipts · 4*, files listed). The store was then empty.
+  - `add_receipt` answered MWR04 (intercepted): the transaction synced and the receipts showed as Not uploaded with the reason, with the badge *⚠ Sync issue (2)*. Retry uploaded one, and Discard asked first, then removed the other.
+  - Delete before sync showed *Its receipt on this device will be removed too.* and left the store empty.
+  - A Not uploaded receipt stayed across sign-out and came back after the same user signed in again.
+  - On real Storage, re-adding with the same id returned the same path, and a second upload answered statusCode 409 *The resource already exists*.
+  - At 320 px, and at 360–1440 px in same-origin iframes (the tab would not resize past 320): no page overflow, and the panel's buttons are 44 px.
+  - Cleanup: receipts, the wallet and the user were deleted (`delete_my_account`, and sign-in was then refused). A DEV query found 0 mwb42 users and 0 wallets.
+- **Follow-up (pre-existing, batch/39):** Save stays enabled while a picked photo is still being prepared (*Working…*). Files that finish preparing after the save stay picked and attach to the next transaction. This was seen in the browser check.
+
 ## Loans: shorten the term, undo-payoff safety (2026-12-11)
 
 Implements spec section 9.5 *Loan safety and shortening the term* with sections 21 and 25 (spec commit 94365a5). **State: committed on branch `batch/41`, not pushed; migration `20261206000000_loan_safety_term.sql` applied to DEV (2026-12-11), not yet to production.**
