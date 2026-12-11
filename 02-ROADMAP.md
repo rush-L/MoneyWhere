@@ -392,7 +392,7 @@ Future notifications for relevant financial events, reminders, commitments, and 
 
 Allow users to attach receipts or supporting documents to financial records.
 
-A first slice, **receipts on saved transactions** (photos or PDFs, private storage, limits, clean-up on delete), was promoted into the spec (section 9.7). Also promoted (section 9.7): attaching receipts while adding a transaction (uploaded once the server has it) and receipts in the data export (details in the JSON, files in a ZIP). Still open here, and not requirements: keeping a receipt on the device until a queued transaction syncs, receipts on wishlist items or events, and reading amounts from a receipt.
+A first slice, **receipts on saved transactions** (photos or PDFs, private storage, limits, clean-up on delete), was promoted into the spec (section 9.7). Also promoted (section 9.7): attaching receipts while adding a transaction (uploaded once the server has it), receipts in the data export (details in the JSON, files in a ZIP) and keeping receipts picked for a queued transaction on the device until it syncs (section 9.7.2). Still open here, and not requirements: receipts on wishlist items or events, and reading amounts from a receipt.
 
 ---
 
