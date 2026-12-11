@@ -2,6 +2,22 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Loans: shorten the term, undo-payoff safety (2026-12-11)
+
+Implements spec section 9.5 *Loan safety and shortening the term* with sections 21 and 25 (spec commit 94365a5). **State: committed on branch `batch/41`, not pushed; migration `20261206000000_loan_safety_term.sql` not yet applied to DEV or production.**
+
+- **Rules (auto-picked):**
+  - Each extra payment stores its choice: *Lower the payment* (default, as before) or *Shorten the term*. Shorten keeps the payment in force and ends earlier, never later than before. The last payment carries the rest (half up for interest, as before). Later payments are ₱0, *Not needed*: never due, notified or forecast, no interest.
+  - Extras apply in the order recorded, each with its own choice. *Lower* spreads over the payments still in the term at that moment; *Shorten* keeps the payment in force at that moment. A payoff is stored as *lower*.
+  - Add-on interest when the term shortens: each payment still due keeps its flat interest; dropped payments carry none, like a payoff.
+  - Undo-payoff: while a loan is paid off, the server refuses deleting an earlier extra payment (MWL03, *"This loan is paid off. Delete the payoff payment first."*). The payoff itself can be deleted, and its confirmation names the payments that fall due again. Every extra delete names its effect. Offline, a refused delete becomes BLOCKED, never dropped.
+- **Migration:** `loan_extra_payments.term_mode` (lower | shorten, default lower; existing rows lower). `loan_schedule` re-created with `p_extra_mode text[]`, same maths as the device. `loan_plan_schedule` passes the modes. New `loan_plan_paid_off(plan)` (definer, no client grant). `record_loan_extra_payment` re-created with `p_term_mode` (default lower, unknown = 22023, idempotent on the mode, *the plan is completed* refusal). `transactions_loan_extra_lock` adds MWL03 after MWL02. No policy changes; RLS unchanged.
+- **Device:** `loanSchedule` gains modes, `lastPayment` and `paidOff`. `planSchedule` exposes `notNeededRows`, `paidOff` and `lastNumber`, so the plan view, progress (*3 of 9 payments* after shortening), Upcoming & due, notifications, Accounts and the Forecast follow the shortened schedule.
+  - The extra-payment dialog has *After this payment* (hidden for a payoff) and a preview for each choice. The plan view shows *Not needed*, *Lowers the payment* / *Shortens the term* and *Term shortened: the last payment is payment N on …*.
+  - The transaction list names the effect of deleting an extra, and shows the MWL03 refusal instead of *Confirm delete*. MWL03 is handled in `errors.ts`, `syncLabels.ts` and `transactionService.ts`.
+  - Export: `loan_extra_payments` gains `term_mode` (8 fields).
+- **Tests:** `loanTerm.test.ts` (domain, 15), `loan_safety_term.rls.test.ts` (20, PGlite: device = server grid with modes, allowed and denied incl. member, other wallet, former and removed member, anon, MWL03 through the outbox mutation RPC and direct delete), `loanTerm.test.ts` + `loanTermUi.test.tsx` (installments), `loanExtraLock.test.ts` (MWL03 BLOCKED), export and service tests. Full suite 3530 passed. Typecheck, lint and build clean. New hosted script `supabase/hosted/loan_safety_term.verify.ts` (not yet run).
+
 ## Loans: add-on interest, extra and early payments, terms up to 360 (2026-12-10)
 
 Implements spec section 9.5 *Loan follow-ups* with sections 21 and 25 (spec commit 4c6b538). **State: committed on branch `batch/40`; migration `20261205000000_loan_followups.sql` applied to DEV (2026-12-10), not yet to production.**
