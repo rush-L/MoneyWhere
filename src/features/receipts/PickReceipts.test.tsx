@@ -18,9 +18,9 @@ vi.mock('./prepareFile', async (orig) => {
 
 afterEach(cleanup)
 
-function Host({ online = true, start = [] }: { online?: boolean; start?: PickedReceipt[] }) {
+function Host({ online = true, start = [], canKeep }: { online?: boolean; start?: PickedReceipt[]; canKeep?: boolean }) {
   const [picked, setPicked] = useState<PickedReceipt[]>(start)
-  return <PickReceipts picked={picked} onChange={setPicked} online={online} busy={false} />
+  return <PickReceipts picked={picked} onChange={setPicked} online={online} busy={false} canKeep={canKeep} />
 }
 const file = (name: string, type: string) => new File(['x'], name, { type })
 const pick = (files: File[]) => fireEvent.change(document.querySelector('input[type=file]')!, { target: { files } })
@@ -57,7 +57,15 @@ describe('PickReceipts', () => {
     expect((screen.getByRole('button', { name: 'Add receipt' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('alert').textContent).toMatch(/up to 5/)
   })
-  it('offline: the note, no Add button, picked files stay with Remove', () => {
+  it('offline and the device can keep them: the picker and the kept-on-device hint', async () => {
+    render(<Host online={false} canKeep />)
+    expect(screen.getByText('Kept on this device and uploaded once this transaction syncs.')).toBeTruthy()
+    expect(screen.queryByText(/Receipts need a connection/)).toBeNull()
+    pick([file('a.jpg', 'image/jpeg')])
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
+    expect((screen.getByRole('button', { name: 'Add receipt' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+  it('offline without storage: the note, no Add button, picked files stay with Remove', () => {
     render(<Host online={false} start={[item('k')]} />)
     expect(screen.getByRole('status').textContent).toBe('Receipts need a connection. Add them from Edit once this transaction has synced.')
     expect(screen.queryByRole('button', { name: 'Add receipt' })).toBeNull()

@@ -21,6 +21,11 @@ import { CardTermsGoneError, InterestTakenError, classifyFailure, ITEM_BOUGHT_ME
 import { subscribeWalletChanges, type RealtimeStatus } from '../realtime/walletChanges'
 import { sendItem } from '../sync/sendItem'
 import { createSyncer, syncOutbox } from '../sync/syncEngine'
+import { createReceiptService } from '../../receipts/receiptService'
+import type { PickedReceipt } from '../../receipts/pendingReceipts'
+import { NOT_SAVED_REASON } from '../../receipts/pendingReceipts'
+import { createReceiptQueue, QUEUE_MSG, ReceiptQueueError, type QueuedReceiptView, type ReceiptQueue } from '../receipts/receiptQueue'
+import { uploadQueuedReceipts } from '../sync/uploadQueuedReceipts'
 
 interface OfflineValue {
   /** Browser connectivity hint only. Supabase may still be unreachable; the sync engine decides on real failures. */
@@ -70,9 +75,22 @@ interface OfflineValue {
    * show (EventError, OutboxBusyError); a conflict throws EventError with the conflict text.
    */
   setEventChoice: (walletId: string, a: { transactionId: string; payload: EventChoicePayload; base: EventChoiceBase }, txResult: 'synced' | 'queued') => Promise<'synced' | 'queued' | 'unchanged'>
-  /** Keep server version: drop a CONFLICT/BLOCKED item. */
+  /**
+   * The signed-in user's receipts kept on this device until their transaction syncs (spec 9.7.2), oldest first, without the file bytes.
+   * Optional for callers and tests that predate the queue: read it with a default.
+   */
+  queuedReceipts?: readonly QueuedReceiptView[]
+  /** The device can keep receipts (IndexedDB opened). False: the picker offline is replaced by the old note. */
+  receiptsAvailable?: boolean
+  /** Keeps the picked files of a queued transaction on this device, all or none, then starts a sync. Never throws; `error` is safe to show. */
+  keepReceipts?: (walletId: string, transactionId: string, picked: readonly PickedReceipt[]) => Promise<{ kept: number; error: string | null }>
+  /** Not uploaded -> Waiting again (attempts reset), then a sync starts. */
+  retryReceipt?: (id: string) => Promise<void>
+  /** Removes a kept receipt from this device (the user confirmed). */
+  discardReceipt?: (id: string) => Promise<void>
+  /** Keep server version: drop a CONFLICT/BLOCKED item. A dismissed never-saved create turns its receipts Not uploaded. */
   discardItem: (id: string) => Promise<void>
-  /** A FRESH IndexedDB read (not React state): does this user's outbox hold ANY item, in any status? Read-only. */
+  /** A FRESH IndexedDB read (not React state): does this user's outbox (or receipt queue) hold ANY item, in any status? Read-only. */
   hasPendingChanges: () => Promise<boolean>
 }
 
@@ -94,12 +112,13 @@ export const useOnline = () => useSyncExternalStore(subscribeOnline, () => navig
 /** Mounted only while a user is authenticated; remounted (key) when the user changes. */
 export function OfflineProvider({ userId, children }: { userId: string; children: ReactNode }) {
   const online = useOnline()
-  const [stores, setStores] = useState<{ outbox: Outbox; cache: Cache } | null>(null)
+  const [stores, setStores] = useState<{ outbox: Outbox; cache: Cache; receiptQueue: ReceiptQueue } | null>(null)
   const [opened, setOpened] = useState(false) // the IndexedDB open attempt has finished (either way)
   const [items, setItems] = useState<readonly OutboxItem[]>([])
   const [budgetItems, setBudgetItems] = useState<readonly BudgetOutboxItem[]>([])
   const [fundEntryItems, setFundEntryItems] = useState<readonly FundEntryOutboxItem[]>([])
   const [eventChoiceItems, setEventChoiceItems] = useState<readonly EventChoiceOutboxItem[]>([])
+  const [queuedReceipts, setQueuedReceipts] = useState<readonly QueuedReceiptView[]>([])
   const [syncedTick, setSyncedTick] = useState(0)
   const [watchedWallet, setWatchedWallet] = useState<string | null>(null)
   const [realtime, setRealtime] = useState<RealtimeStatus>('DISCONNECTED')
@@ -111,7 +130,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   useEffect(() => {
     openOfflineDb().then(
       (db) => {
-        setStores({ outbox: createOutbox(db), cache: createCache(db) })
+        setStores({ outbox: createOutbox(db), cache: createCache(db), receiptQueue: createReceiptQueue(db) })
         setOpened(true)
       },
       (e) => {
@@ -125,6 +144,7 @@ export function OfflineProvider({ userId, children }: { userId: string; children
   const budgetService = useMemo(() => (supabase ? createBudgetService(supabase) : null), [])
   const fundService = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
   const eventService = useMemo(() => (supabase ? createEventService(supabase) : null), [])
+  const receiptService = useMemo(() => (supabase ? createReceiptService(supabase) : null), [])
   const syncRef = useRef<(() => Promise<void>) | null>(null)
 
   // Outbox view + sync triggers: session available / app start (this effect), browser back online, queueing.
@@ -137,6 +157,9 @@ export function OfflineProvider({ userId, children }: { userId: string; children
       void listEventChoiceItems(stores.outbox, userId).then(setEventChoiceItems, (e) => console.error('[offline]', e))
     }
     refresh()
+    const refreshReceipts = () => void stores.receiptQueue.list(userId).then(setQueuedReceipts, (e) => console.error('[offline]', e))
+    refreshReceipts()
+    const offReceipts = stores.receiptQueue.subscribe(refreshReceipts)
     const off = stores.outbox.subscribe(refresh)
     const sync = createSyncer(async () => {
       // Offline: no attempt at all. An attempt that fails still marks the item "may have reached the server", which
@@ -151,7 +174,14 @@ export function OfflineProvider({ userId, children }: { userId: string; children
         sendFundEntry: (i) => sendFundEntryItem(fundService, i),
         ...(eventService ? { sendEventChoice: (i: EventChoiceOutboxItem) => sendEventChoiceItem(eventService, i, async (id) => (await stores.outbox.list(userId)).find((t) => t.id === id)?.status) } : {}),
       })
-      if (r.synced + r.conflicted > 0) setSyncedTick((n) => n + 1)
+      // Receipts kept on the device go right after the outbox, in the same run (spec 9.7.2), only when the outbox finished cleanly.
+      let receiptsDone = 0
+      if (receiptService && r.stoppedBy === null && navigator.onLine) {
+        const openCreateIds = new Set((await stores.outbox.list(userId)).filter((i) => i.op === 'CREATE').map((i) => i.id))
+        const u = await uploadQueuedReceipts({ queue: stores.receiptQueue, userId, currentUserId: () => userRef.current, openCreateIds, add: (txId, blob, mime, id) => receiptService.add(txId, blob, mime, id) })
+        receiptsDone = u.uploaded + u.failed
+      }
+      if (r.synced + r.conflicted + receiptsDone > 0) setSyncedTick((n) => n + 1)
       return r
     })
     syncRef.current = sync
@@ -164,9 +194,10 @@ export function OfflineProvider({ userId, children }: { userId: string; children
     return () => {
       syncRef.current = null
       off()
+      offReceipts()
       removeEventListener('online', onOnline)
     }
-  }, [stores, txService, budgetService, fundService, eventService, userId])
+  }, [stores, txService, budgetService, fundService, eventService, receiptService, userId])
 
   // Realtime = invalidation only: a (debounced) change bumps the same tick a finished sync does, and pages reload.
   // The provider is keyed on the user, so logout / user switch unmounts this effect and closes the channel.
@@ -259,6 +290,8 @@ export function OfflineProvider({ userId, children }: { userId: string; children
         () => stores!.outbox.remove({ id: row.id, user_id: userId, wallet_id: walletId, expected_version: row.version ?? null, base: row }),
       )
       await dropChoicesFor(stores!.outbox, userId, row.id) // its never-sent event choice goes with it (spec 14)
+      // Its receipts kept on this device go too (spec 9.7.2); a refused delete threw above and kept them.
+      await stores!.receiptQueue.removeForTransaction(userId, row.id).catch((e) => console.error('[offline] receipts', e))
       return r
     },
     [mutateOrQueue, txService, stores, userId],
@@ -367,12 +400,44 @@ export function OfflineProvider({ userId, children }: { userId: string; children
     },
     [stores, fundService, userId],
   )
-  const discardItem = useCallback(async (id: string) => void (await stores?.outbox.discard(id)), [stores])
-  const hasPendingChanges = useCallback(async () => (stores ? stores.outbox.hasAny(userId) : false), [stores, userId])
+  const discardItem = useCallback(
+    async (id: string) => {
+      if (!stores) return
+      const item = (await stores.outbox.list(userId)).find((i) => i.id === id)
+      await stores.outbox.discard(id)
+      // A never-saved create was dismissed: its receipts cannot be added, but nothing is dropped silently (spec 9.7.2).
+      if (item && item.op === 'CREATE' && (item.status === 'CONFLICT' || item.status === 'BLOCKED')) {
+        await stores.receiptQueue.failForTransaction(userId, id, NOT_SAVED_REASON).catch((e) => console.error('[offline] receipts', e))
+      }
+    },
+    [stores, userId],
+  )
+  const hasPendingChanges = useCallback(async () => (stores ? (await stores.outbox.hasAny(userId)) || (await stores.receiptQueue.hasAny(userId)) : false), [stores, userId])
+  const keepReceipts = useCallback(
+    async (walletId: string, transactionId: string, picked: readonly PickedReceipt[]) => {
+      if (!stores) return { kept: 0, error: QUEUE_MSG.other }
+      try {
+        const kept = await stores.receiptQueue.keep({ user_id: userId, wallet_id: walletId, transaction_id: transactionId, files: picked })
+        void syncRef.current?.() // the transaction may already be on the server: nothing else would start the upload
+        return { kept, error: null }
+      } catch (e) {
+        return { kept: 0, error: e instanceof ReceiptQueueError ? e.message : QUEUE_MSG.other }
+      }
+    },
+    [stores, userId],
+  )
+  const retryReceipt = useCallback(
+    async (id: string) => {
+      await stores?.receiptQueue.retry(userId, id)
+      void syncRef.current?.()
+    },
+    [stores, userId],
+  )
+  const discardReceipt = useCallback(async (id: string) => void (await stores?.receiptQueue.discard(userId, id)), [stores, userId])
 
   const value = useMemo(
-    () => ({ online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges }),
-    [online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges],
+    () => ({ online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime: watchedWallet ? realtime : ('DISCONNECTED' as const), setWatchedWallet, cache: stores?.cache ?? null, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges, queuedReceipts, receiptsAvailable: !!stores, keepReceipts, retryReceipt, discardReceipt }),
+    [online, items, budgetItems, fundEntryItems, eventChoiceItems, syncedTick, realtime, watchedWallet, stores, saveTransaction, editTransaction, deleteTransaction, saveBudget, editBudget, deleteBudget, saveFundEntry, setEventChoice, discardItem, hasPendingChanges, queuedReceipts, keepReceipts, retryReceipt, discardReceipt],
   )
   // Pages load on mount: wait for the (millisecond) IndexedDB open so their first read can already use the snapshot
   // instead of starting a network request that offline can only fail slowly.

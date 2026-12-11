@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Button } from '../../ui/Button'
-import { canPickMore, PICK_CAP_NOTE, PICK_OFFLINE_NOTE, type PickedReceipt } from './pendingReceipts'
+import { canPickMore, PICK_CAP_NOTE, PICK_KEPT_NOTE, PICK_OFFLINE_NOTE, type PickedReceipt } from './pendingReceipts'
 import { prepareFile, ReceiptFileError } from './prepareFile'
 import { formatSize, RECEIPTS_PER_TRANSACTION } from './receipts'
 
@@ -8,13 +8,16 @@ const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf'
 
 /**
  * Receipts picked while adding a transaction (spec 9.7.1). Each file is checked and prepared at pick time, so a refused
- * file shows its message before Save. Nothing is stored: the files are uploaded after the transaction is saved online.
+ * file shows its message before Save. Nothing is stored here: the files are uploaded after the transaction is saved online, or
+ * (offline, when the device can keep them) kept on this device until the queued transaction syncs (spec 9.7.2).
  */
-export function PickReceipts({ picked, onChange, online, busy }: {
+export function PickReceipts({ picked, onChange, online, busy, canKeep = false }: {
   picked: PickedReceipt[]
   onChange: (update: (prev: PickedReceipt[]) => PickedReceipt[]) => void
   online: boolean
   busy: boolean
+  /** The device can keep receipts for a queued transaction (IndexedDB available). Offline without it: no picker. */
+  canKeep?: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [preparing, setPreparing] = useState(false)
@@ -51,7 +54,7 @@ export function PickReceipts({ picked, onChange, online, busy }: {
   return (
     <section className="receipts" aria-label="Receipts (optional)">
       <h3 className="receipts-title">Receipts (optional)</h3>
-      {online ? <p className="field-hint">Uploaded after the transaction is saved.</p> : <p role="status" className="note info">{PICK_OFFLINE_NOTE}</p>}
+      {online ? <p className="field-hint">Uploaded after the transaction is saved.</p> : canKeep ? <p className="field-hint">{PICK_KEPT_NOTE}</p> : <p role="status" className="note info">{PICK_OFFLINE_NOTE}</p>}
       {picked.length > 0 && (
         <ul className="receipt-list">
           {picked.map((p, i) => (
@@ -68,7 +71,7 @@ export function PickReceipts({ picked, onChange, online, busy }: {
           ))}
         </ul>
       )}
-      {online && (
+      {(online || canKeep) && (
         <div className="actions">
           <input ref={input} type="file" accept={ACCEPT} multiple hidden onChange={(e) => void pick(Array.from(e.target.files ?? []))} />
           <Button variant="secondary" onClick={() => input.current?.click()} disabled={busy || preparing || !canPickMore(picked.length)}>{preparing ? 'Working…' : 'Add receipt'}</Button>

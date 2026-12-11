@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { addOutcomeNotice, canPickMore, uploadPicked, type PickedReceipt } from './pendingReceipts'
+import { addOutcomeNotice, canPickMore, deviceDeleteNote, deviceReceiptsLine, failedReceiptsTitle, uploadPicked, type PickedReceipt } from './pendingReceipts'
 
 const pk = (key: string): PickedReceipt => ({ key, blob: new Blob(['x']), mime: 'image/jpeg', size: 1 })
 
@@ -22,6 +22,18 @@ describe('addOutcomeNotice', () => {
       .toBe('Saved to device · Pending sync. The receipts were not kept: add them from Edit once this transaction has synced.')
     expect(addOutcomeNotice({ ...base, result: 'queued', savedNotice: 'Saved to device · Pending sync', picked: 1, added: 0 }))
       .toBe('Saved to device · Pending sync. The receipt was not kept: add it from Edit once this transaction has synced.')
+  })
+  it('queued: receipts kept on the device (spec 9.7.2)', () => {
+    expect(addOutcomeNotice({ ...base, result: 'queued', savedNotice: 'Saved to device · Pending sync', picked: 2, added: 0, kept: 2 }))
+      .toBe('Saved to device · Pending sync. 2 receipts kept on this device: they upload once this transaction syncs.')
+    expect(addOutcomeNotice({ ...base, result: 'queued', savedNotice: 'Saved to device · Pending sync', picked: 1, added: 0, kept: 1 }))
+      .toBe('Saved to device · Pending sync. 1 receipt kept on this device: it uploads once this transaction syncs.')
+  })
+  it('queued: they could not be kept, and why', () => {
+    expect(addOutcomeNotice({ ...base, result: 'queued', savedNotice: 'Saved to device · Pending sync', picked: 2, added: 0, kept: 0, keepError: 'This device is out of storage space.' }))
+      .toBe('Saved to device · Pending sync. The receipts were not kept: This device is out of storage space. Add them from Edit once this transaction has synced.')
+    expect(addOutcomeNotice({ ...base, result: 'queued', savedNotice: 'Saved to device · Pending sync', picked: 1, added: 0, kept: 0, keepError: 'This file is larger than 2 MB' }))
+      .toBe('Saved to device · Pending sync. The receipt was not kept: This file is larger than 2 MB. Add it from Edit once this transaction has synced.')
   })
   it('all added', () => {
     expect(addOutcomeNotice({ ...base, savedNotice: 'Saved', picked: 1, added: 1 })).toBe('Saved · 1 receipt added.')
@@ -54,5 +66,21 @@ describe('uploadPicked', () => {
     const add = vi.fn()
     expect(await uploadPicked(add, 'tx', [])).toEqual({ added: 0, firstError: null })
     expect(add).not.toHaveBeenCalled()
+  })
+})
+
+describe('device receipt texts (spec 9.7.2)', () => {
+  it('row line', () => {
+    expect(deviceReceiptsLine(1, true)).toBe('1 receipt on this device · uploads after sync')
+    expect(deviceReceiptsLine(2, true)).toBe('2 receipts on this device · upload after sync')
+    expect(deviceReceiptsLine(1, false)).toBe('1 receipt on this device · waiting to upload')
+    expect(deviceReceiptsLine(3, false)).toBe('3 receipts on this device · waiting to upload')
+  })
+  it('delete note and panel title', () => {
+    expect(deviceDeleteNote(undefined)).toBeNull()
+    expect(deviceDeleteNote(0)).toBeNull()
+    expect(deviceDeleteNote(1)).toBe('Its receipt on this device will be removed too.')
+    expect(deviceDeleteNote(2)).toBe('Its 2 receipts on this device will be removed too.')
+    expect(failedReceiptsTitle(2)).toBe('Receipts not uploaded (2)')
   })
 })
