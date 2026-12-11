@@ -49,7 +49,9 @@ import { eventTags, type EventTx } from '../events/events'
 import { MSG as RECEIPT_MSG, deleteNote as receiptDeleteNote } from '../receipts/receipts'
 import { ReceiptsPanel } from '../receipts/ReceiptsPanel'
 import { PickReceipts } from '../receipts/PickReceipts'
-import { addOutcomeNotice, uploadPicked, type PickedReceipt } from '../receipts/pendingReceipts'
+import { addOutcomeNotice, deviceDeleteNote, deviceReceiptsLine, uploadPicked, type PickedReceipt } from '../receipts/pendingReceipts'
+import { QueuedReceiptsPanel } from '../receipts/QueuedReceiptsPanel'
+import type { QueuedReceiptView } from '../offline/receipts/receiptQueue'
 import { useReceipts } from '../receipts/useReceipts'
 import { Button } from '../../ui/Button'
 import { Dialog } from '../../ui/Dialog'
@@ -76,6 +78,7 @@ function CheckGroup({ legend, options, selected, onChange }: { legend: string; o
 }
 
 const SAVED = 'Saved'
+const NO_RECEIPTS: readonly QueuedReceiptView[] = Object.freeze([])
 /** `wishlist`: item names of this wallet, to label linked transactions. Absent in a snapshot saved before the Wishlist existed. */
 /** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
 /** `funds`: fund names of the wallet, to label expenses spent from a fund. Absent in a snapshot saved before reserved funds existed. */
@@ -87,7 +90,7 @@ const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinat
 export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved, wallets = [] }: { wallet: Wallet; userId: string; /** All of the user's wallets: names a settlement's wallet in the transfer's list. */ wallets?: readonly Wallet[]; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
-  const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem, setEventChoice: sendEventChoice } = useOffline()
+  const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem, setEventChoice: sendEventChoice, queuedReceipts = NO_RECEIPTS, receiptsAvailable = false, keepReceipts, retryReceipt, discardReceipt } = useOffline()
   useWatchWallet(wallet.id)
   const seq = useRef(0) // newest load wins
   const [stale, setStale] = useState(false) // showing the last saved snapshot because the server is unreachable
@@ -201,6 +204,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [receiptsFor, setReceiptsFor] = useState<TransactionRow | null>(null)
   // Receipts picked in the add form (spec 9.7.1): in memory only, uploaded after an online save, cleared after a save or a dismissed confirmation.
   const [picked, setPicked] = useState<PickedReceipt[]>([])
+  // Files still being prepared: Save waits (disabled). A clear bumps the key, so late files are dropped instead of joining the next transaction.
+  const [preparingReceipts, setPreparingReceipts] = useState(false)
+  const [receiptReset, setReceiptReset] = useState(0)
+  const clearPicked = () => {
+    setPicked([])
+    setReceiptReset((n) => n + 1)
+  }
   const [uploadingReceipts, setUploadingReceipts] = useState(false)
   const labels = fromSnapshot ? null : memberLabelMap
   const settlementWalletIds = useMemo(() => (settlementLinks ?? []).flatMap((l) => (l.other_wallet && l.settlement_wallet_id ? [l.settlement_wallet_id] : [])), [settlementLinks])
@@ -327,9 +337,28 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const evChoice = effectiveChoice(eventChoice ?? evStart, evDate)
   const evNow = useMemo(() => (eventData && evShown && editing ? nowEventOf(editing.id, eventLinks(eventData, eventRows(eventData, items, wallet.id))) : null), [eventData, evShown, editing, items, wallet.id])
 
-  // Uploads the picked receipts to a transaction the server has (never throws) and returns the notice that says how it went.
+  // Receipts kept on this device for queued transactions of this wallet (spec 9.7.2): a row line, a delete note and the Not uploaded panel.
+  const deviceCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of queuedReceipts) if (r.wallet_id === wallet.id) m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + 1)
+    return m
+  }, [queuedReceipts, wallet.id])
+  const waitingCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of queuedReceipts) if (r.wallet_id === wallet.id && r.status === 'WAITING') m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + 1)
+    return m
+  }, [queuedReceipts, wallet.id])
+  const failedReceipts = useMemo(() => queuedReceipts.filter((r) => r.wallet_id === wallet.id && r.status === 'FAILED'), [queuedReceipts, wallet.id])
+  const createQueued = (txId: string) => items.some((i) => i.id === txId && i.op === 'CREATE')
+
+  // Uploads the picked receipts to a transaction the server has, or keeps them on this device for a queued one (never throws),
+  // and returns the notice that says how it went.
   async function uploadAndNotice(savedNotice: string, result: 'synced' | 'queued', txId: string, files: PickedReceipt[]): Promise<string> {
-    let outcome: { added: number; firstError: string | null } = { added: 0, firstError: null }
+    let outcome: { added: number; firstError: string | null; kept?: number; keepError?: string | null } = { added: 0, firstError: null }
+    if (result === 'queued') {
+      const k = keepReceipts ? await keepReceipts(wallet.id, txId, files) : { kept: 0, error: null }
+      outcome = { added: 0, firstError: null, kept: k.kept, keepError: k.error }
+    }
     if (result === 'synced') {
       setUploadingReceipts(true)
       try {
@@ -344,6 +373,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   async function save(ev: FormEvent) {
     ev.preventDefault()
+    if (!editing && preparingReceipts) return setFormError('Wait until the receipts are ready, then save.') // Save is disabled meanwhile; Enter in a field still submits
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
@@ -374,7 +404,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setPayInst(false)
         setInstRaw(emptyPlanForm())
         setInstIds({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })
-        setPicked([])
+        clearPicked()
         const planNotice = 'Installment plan created. The purchase is on the card now and the payments are scheduled.'
         // Receipts go to the purchase, after the plan exists; a failed one never undoes the plan (spec 9.7.1).
         setNotice(toUpload.length ? await uploadAndNotice(planNotice, 'synced', purchaseId, toUpload) : planNotice)
@@ -430,8 +460,8 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         const toUpload = picked
         const result = await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : interestLink ? withInterestLink(value, interestLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value, newId)
         const savedNotice = await afterSave(result, newId)
-        setPicked([])
-        // Receipts only when the server has the transaction; a queued save keeps nothing (spec 9.7.1).
+        clearPicked()
+        // Receipts: uploaded when the server has the transaction, otherwise kept on this device until it syncs (spec 9.7.1, 9.7.2).
         setNotice(toUpload.length ? await uploadAndNotice(savedNotice, result, newId, toUpload) : savedNotice)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
         if (!link) lastType.current = parsed.value.type
@@ -512,7 +542,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     else if (link) {
       setLink(null) // a confirmation that was not saved leaves nothing behind: the next new transaction must not carry its link
       setSplitState(null)
-      setPicked([])
+      clearPicked()
       setForm(blank(lastType.current))
       setFormOpen(false)
     } else setFormOpen(false)
@@ -580,6 +610,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
       {loadError && <State kind="error">{loadError}</State>}
       {stale && <p role="status" className="note">{staleNote(checking)}</p>}
       {notice && <p role="status" className="note info">{notice}</p>}
+      <QueuedReceiptsPanel receipts={failedReceipts} onRetry={retryReceipt ?? (() => {})} onDiscard={discardReceipt ?? (() => {})} />
       {!shown && !loadError && <State kind="loading">Loading transactions…</State>}
       {shown?.length === 0 && <State kind="empty" action={accounts.length > 0 && !archived ? <Button onClick={openAdd}>Add your first transaction</Button> : undefined}>No transactions yet.</State>}
       {shown && shown.length > 0 && (
@@ -616,6 +647,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
+                    {waitingCounts.get(t.id) && <small className="tx-meta">{deviceReceiptsLine(waitingCounts.get(t.id)!, createQueued(t.id))}</small>}
                     {eventTagById.get(t.id) && <small className="tx-meta tx-event">Event: {eventTagById.get(t.id)!.name}{eventTagById.get(t.id)!.added ? ' (added)' : ''}</small>}
                     <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{interestMarker(t) && <Badge tone="info">{interestMarker(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
                   </div>
@@ -649,6 +681,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                         {!extraDelete(t.id)?.blocked && <Button variant="danger" onClick={() => void remove(t)}>Confirm delete</Button>}
                         <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
                         {receiptDeleteNote(receipts.counts?.get(t.id)) && <small role="status" className="field-hint">{receiptDeleteNote(receipts.counts?.get(t.id))}</small>}
+                        {deviceDeleteNote(deviceCounts.get(t.id)) && <small role="status" className="field-hint">{deviceDeleteNote(deviceCounts.get(t.id))}</small>}
                       </>
                     ) : (
                       <Button variant="ghost" className="text-danger" onClick={() => setConfirmDelete(t.id)}>Delete</Button>
@@ -770,10 +803,10 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 onChanged={receipts.reload}
               />
             )}
-            {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} />}
+            {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} onPreparing={setPreparingReceipts} resetKey={receiptReset} />}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
-              <Button type="submit" disabled={busy}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+              <Button type="submit" disabled={busy || (!editing && preparingReceipts)}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : !editing && preparingReceipts ? 'Preparing receipts…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
             </div>
           </form>
         </Dialog>
