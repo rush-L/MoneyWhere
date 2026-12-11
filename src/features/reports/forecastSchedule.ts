@@ -19,6 +19,11 @@ export interface ScheduleMonth {
   interest: Minor
   /** Installment and loan payments: shown only, never income, spending or Net Worth. */
   payments: Minor
+  /**
+   * `spent + interest` by the RAW category id: an expense rule's category, a loan's interest category (null = none). The values add up to exactly
+   * `spent + interest`; the forecast maps each id to its top-level category (an unknown id is *Other scheduled*).
+   */
+  spentByCategory: Map<string | null, Minor>
 }
 
 /** One destination of the income plans, with the amount planned there over the forecast months (the line only labels it). */
@@ -60,17 +65,27 @@ export function ruleOccurrences(input: Pick<ScheduleInput, 'rules' | 'skips' | '
   })
 }
 
-/** Loan interest due in `month`: the scheduled interest of each payment of an active plan with a rate whose payment is not linked on the SERVER (a queued payment keeps it). */
-export function loanInterest(plans: readonly InstallmentPlan[], serverLinks: readonly PaymentLink[], month: string): Minor {
+/** Loan interest due in `month` by the plan's interest category (null = none): the scheduled interest of each payment of an active plan with a rate whose payment is not linked on the SERVER (a queued payment keeps it). */
+export function loanInterestByCategory(plans: readonly InstallmentPlan[], serverLinks: readonly PaymentLink[], month: string): Map<string | null, Minor> {
   const onServer = new Set(serverLinks.map((l) => paymentKey(l.installment_plan_id, l.installment_number)))
-  let total: Minor = 0
+  const out = new Map<string | null, Minor>()
   for (const p of plans) {
     if (p.ended_at !== null || planRate(p) <= 0) continue
     const rows = planAmortization(p)
     planDates(p).forEach((date, i) => {
-      if (monthOf(date) === monthOf(month) && !onServer.has(paymentKey(p.id, i + 1))) total = add(total, rows?.[i]?.interest ?? 0)
+      const interest = rows?.[i]?.interest ?? 0
+      if (interest === 0 || monthOf(date) !== monthOf(month) || onServer.has(paymentKey(p.id, i + 1))) return
+      const key = p.interest_category_id ?? null
+      out.set(key, add(out.get(key) ?? 0, interest))
     })
   }
+  return out
+}
+
+/** Loan interest due in `month` (all categories): see loanInterestByCategory. */
+export function loanInterest(plans: readonly InstallmentPlan[], serverLinks: readonly PaymentLink[], month: string): Minor {
+  let total: Minor = 0
+  for (const v of loanInterestByCategory(plans, serverLinks, month).values()) total = add(total, v)
   return total
 }
 
@@ -132,11 +147,21 @@ export function walletSchedule(input: ScheduleInput, months: readonly string[]):
     months: months.map((month): ScheduleMonth => {
       let income: Minor = 0
       let spent: Minor = 0
+      const spentByCategory = new Map<string | null, Minor>()
       for (const { rule } of ruleOccurrences(input, month)) {
         if (rule.type === 'income') income = add(income, rule.amount_minor)
-        else spent = add(spent, rule.amount_minor)
+        else {
+          spent = add(spent, rule.amount_minor)
+          const key = rule.category_id ?? null
+          spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, rule.amount_minor))
+        }
       }
-      return { month, income, spent, interest: loanInterest(plans, planLinks, month), payments: duePayments(plans, handled, month) }
+      let interest: Minor = 0
+      for (const [key, v] of loanInterestByCategory(plans, planLinks, month)) {
+        interest = add(interest, v)
+        spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, v))
+      }
+      return { month, income, spent, interest, payments: duePayments(plans, handled, month), spentByCategory }
     }),
     planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
   }

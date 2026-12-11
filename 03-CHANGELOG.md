@@ -2,6 +2,46 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Forecast extensions: horizon, budgets, reserved funds, per category (2026-12-11)
+
+Implements the extended spec 13.1 report 18, with the changed parts of 9.5, 21 and 25 (spec commit 604eb7b). **State: committed on branch `batch/43`, not pushed. No migration, no policy change.**
+
+- **Rules (auto-picked):**
+  - **Horizon:** *3 / 6 / 12 months* on the Forecast card, default 3, counting the current month and remembered on the device with the report view. The basis stays the last three full months. Every table, the schedules, the plans list, the fund lines and both CSVs follow the horizon.
+  - **Per category:** a *Spending by category* table (This month / Later months / Total, plus a Total row).
+    - Usual spending per top-level category is split from the wallet's usual average by largest remainder, so the categories add up exactly.
+    - Scheduled spending is counted under the rule's category or the plan's interest category, and *Other scheduled* when that category is unknown.
+    - **Changed rule:** this month's still-expected spending is clamped at zero per category instead of wallet-wide.
+  - **Use my budgets:** opt-in, default *Usual spending*.
+    - A category with a budget uses the month's own budget, or else its latest earlier budget from the first basis month on. That budget repeats virtually with its amount and carry-over setting, and nothing is saved.
+    - A later month forecasts the larger of the limit and that category's scheduled items. This month forecasts So far + max(0, limit − So far, scheduled still to come). Recurring items and loan interest are therefore never counted on top of a budget.
+    - Carry-over uses `computeRollover`, with actual spending before the current month and forecast spending from then on, so only overspending carries forward. Income is unchanged.
+  - **Reserved funds:** an advisory table that never changes income, spending, net or Net Worth.
+    - *Scheduled reserving* counts unhandled occurrences at min(amount, left to target) and stops at the target across months.
+    - *Planned fund spending* shows a fund's expected Reserved in the month of its target date.
+    - A wallet whose funds data is missing is named.
+  - **Split wallets:** the forecast stays wallet-wide, and the My share toggle changes nothing.
+  - **CSV:** `forecast` / `forecast-budgets` gain *Scheduled reserving* and *Planned fund spending*. The new `forecast-by-category(-budgets)` file has one column per month, a Total column and a Total row.
+  - **Loan plan view:** the payoff extra payment (the last extra of a paid-off loan) reads *Pays off the loan* instead of *Lowers the payment*. It is still stored as `lower`.
+- **Code:**
+  - New: `reports/forecastCategories.ts` and `reports/forecastFunds.ts`.
+  - `forecast.ts` adds horizons, options, category rows and fund lines. `forecastSchedule.ts` adds `spentByCategory`. `report.ts` adds the view fields and the per-category inputs. `reportCsv.ts` adds the new columns and file.
+  - `ForecastSection.tsx` has the two Segmented choices (stacked on a phone, side by side from 640 px) and the new tables. `ReportsPage.tsx` passes the horizon and the fund lines, and `PlanView.tsx` has the new label.
+- **Tests:**
+  - New files: `forecastExtensions.test.ts` (40), `forecastFunds.test.ts` (11) and `forecastUi.test.tsx` (8), plus 1 new `loanTermUi` test.
+  - Existing view and CSV expectations were updated for the new fields and columns.
+  - Full suite: 192 files, 3642 tests passed. Typecheck, lint and build are clean.
+- **DEV check (2026-12-11):** local app on port 5551 against DEV, one throwaway mwb43 user (@example.com), made-up amounts. Every figure matched a hand calculation:
+  - **History:** Sep–Nov income ₱30,000 a month. Food ₱9,000 / ₱10,000 / ₱11,000.02 and Transportation ₱3,000 / ₱3,000 / ₱3,000.02.
+  - **December:** Food ₱4,000 and Transportation ₱3,500 so far. Recurring Internet (a Bills subcategory) ₱1,500 monthly from Dec 20. Food budgets of ₱11,000 in Nov and ₱12,000 in Dec carry over, and Bills has a Dec budget of ₱1,000.
+  - **Fund:** target ₱5,000 by Feb 15, ₱1,500 reserved, ₱2,000 reserved monthly from Dec 15.
+  - **Usual view:** Food ₱10,000.01 (the largest-remainder centavo), Transportation ₱3,500 (clamped per category; the old wallet-wide rule would have given ₱14,500.01 for December), Bills ₱1,500. December spending ₱15,000.01, then ₱14,500.01 a month. Projected Net Worth ₱165,999.95, ₱181,499.94 and ₱196,999.93 from today's ₱143,499.96.
+  - **Use my budgets:** Food ₱11,999.98 (a −₱0.02 carry), Bills ₱1,500 (the scheduled amount, larger than the ₱1,000 budget; not added on top). December ₱16,999.98, then ₱16,500 a month. Net Worth ₱163,999.98, ₱177,499.98 and ₱190,999.98.
+  - **12 months:** 12 rows, ending Nov 2027 at ₱312,499.98, with Food ₱143,999.98 in total. The choice was remembered in the stored view.
+  - **Reserved funds:** reserving ₱2,000 in Dec and ₱1,500 in Jan, then the target stops it. Planned fund spending is ₱5,000 in Feb. The month table was unchanged.
+  - **Widths:** at 320 px (resized tab) and 360–1440 px (same-origin iframes) there was no page overflow and nothing outside the Forecast card. The controls are one column below 640 px and two from 640 px, and every button is 44 px.
+  - **Cleanup:** the wallet was deleted and the user removed with `delete_my_account`. A DEV query found 0 mwb43 users and 0 wallets.
+
 ## Receipts kept on the device until a queued transaction syncs (2026-12-11)
 
 Implements spec section 9.7.2, with the changed parts of 9.7.1, 14, 21 and 25 (spec commit ec8e63f). **State: committed on branch `batch/42`, not pushed. No migration, no policy change.**

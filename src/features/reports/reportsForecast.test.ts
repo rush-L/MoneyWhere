@@ -191,9 +191,9 @@ describe('Reports: Forecast (spec 13.1 report 18)', () => {
     const r = run(inputs([inc('i1', 30000, '2026-11-10'), exp('e1', 10000, 'A', '2026-11-12')]))
     const file = reportFiles(r, null).forecast
     expect(file.slug).toBe('forecast')
-    expect(file.header).toEqual(['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments'])
-    expect(fileText(file)).toContain('December 2026,300.00,100.00,200.00,1400.00,0.00,0.00,0.00,0.00')
-    expect(fileText(file)).toContain('February 2027,300.00,100.00,200.00,1800.00,0.00,0.00,0.00,0.00')
+    expect(file.header).toEqual(['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments', 'Scheduled reserving', 'Planned fund spending'])
+    expect(fileText(file)).toContain('December 2026,300.00,100.00,200.00,1400.00,0.00,0.00,0.00,0.00,0.00,0.00')
+    expect(fileText(file)).toContain('February 2027,300.00,100.00,200.00,1800.00,0.00,0.00,0.00,0.00,0.00,0.00')
   })
 })
 

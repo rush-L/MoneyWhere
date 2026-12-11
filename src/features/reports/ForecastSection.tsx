@@ -1,26 +1,32 @@
 import { useMemo } from 'react'
 import { add } from '../../domain/finance'
+import { Badge } from '../../ui/Badge'
 import { Money } from '../../ui/Money'
 import { Section } from '../../ui/Section'
+import { Segmented } from '../../ui/Segmented'
 import { monthLabel } from '../budgets/budget'
 import type { PlanLine } from '../incomePlans/incomePlans'
 import type { CombinedReport } from './report'
 import { windowLabel } from './report'
-import { forecastFile } from './reportCsv'
+import { FORECAST_HORIZONS, type ForecastHorizon } from './forecast'
+import { forecastCategoryFile, forecastFile } from './reportCsv'
 import type { ReportUi } from './ReservedFundsSection'
 
 export const FORECAST_EMPTY = 'Not enough history to forecast yet: a forecast needs at least one full month of transactions.'
-export const FORECAST_SOURCES = "Recurring rules, loan interest and installment and loan payments come from their schedules; transactions recorded from them are left out of the usual average so nothing is counted twice. Budgets and reserved funds are not added. A forecast is an estimate, not a limit."
+export const FORECAST_SOURCES = "Recurring rules, loan interest and installment and loan payments come from their schedules; transactions recorded from them are left out of the usual average so nothing is counted twice. Reserved funds are shown only, and budgets are used only with Use my budgets. A forecast is an estimate, not a limit."
+export const BUDGETS_NOTE = 'Categories with a budget are forecast from the budget (incl. carry-over), which also covers their recurring items and loan interest. A forecast is an estimate, not a limit.'
+export const FUNDS_NOTE = "Reserving keeps money in its account and spending from a fund is recorded as an expense when it happens, so neither changes the forecast's figures."
 export const SCHEDULED_NOTE = "Installment and loan payments are transfers: they don't change Net Worth. Loan interest counts as spending."
 
 /**
- * Report 18 (spec 13.1): the current month and the next two, estimated from the last three full months. Wallet-wide (the My share toggle does not
+ * Report 18 (spec 13.1): the current month and the following ones up to the chosen length (3, 6 or 12 months), estimated from the last three full months. Wallet-wide (the My share toggle does not
  * change it) and independent of the period selector. A table, no chart: three rows read better as figures.
  */
-export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf: (walletId: string, line: PlanLine) => string; ui: Pick<ReportUi, 'Table' | 'CsvButton'> }) {
+export function ForecastSection({ r, labelOf, horizon, onHorizon, useBudgets, onUseBudgets, ui }: { r: CombinedReport; labelOf: (walletId: string, line: PlanLine) => string; horizon: ForecastHorizon; onHorizon: (h: ForecastHorizon) => void; useBudgets: boolean; onUseBudgets: (v: boolean) => void; ui: Pick<ReportUi, 'Table' | 'CsvButton'> }) {
   const { Table, CsvButton } = ui
   const f = r.forecast
   const file = useMemo(() => forecastFile(r), [r])
+  const categoryFile = useMemo(() => forecastCategoryFile(r), [r])
   const months = f.months.map((m) => m.month)
   const current = f.months[0]
   const hasBasis = f.basis.length > 0
@@ -29,6 +35,8 @@ export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf
     const lines = f.planned.flatMap((w) => w.lines.filter((l) => l.amount > 0).map((l) => ({ label: `${r.multiWallet ? `${w.walletName} · ` : ''}${labelOf(w.walletId, l.line)}`, amount: l.amount })))
     return { lines, notPlanned: f.planned.reduce((t, w) => add(t, w.notPlanned), 0), any: f.planned.some((w) => w.occurrences > 0) }
   }, [f.planned, r.multiWallet, labelOf])
+  const later = (values: readonly number[]) => values.slice(1).reduce((t, v) => add(t, v), 0)
+  const totalOf = (values: readonly number[]) => values.reduce((t, v) => add(t, v), 0)
   return (
     <div className="card">
       <Section title="Forecast" actions={hasBasis ? <CsvButton file={file} months={months} /> : undefined}>
@@ -36,6 +44,10 @@ export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf
           <p className="muted">{FORECAST_EMPTY}</p>
         ) : (
           <>
+            <div className="forecast-controls">
+              <Segmented label="Forecast length" value={String(horizon)} options={FORECAST_HORIZONS.map((h) => [String(h), `${h} months`] as const)} onChange={(v) => onHorizon(Number(v) as ForecastHorizon)} />
+              <Segmented label="Spending from" value={useBudgets ? 'budgets' : 'usual'} options={[['usual', 'Usual spending'], ['budgets', 'Use my budgets']] as const} onChange={(v) => onUseBudgets(v === 'budgets')} />
+            </div>
             <p className="muted report-hint">Based on {windowLabel(f.basis)}: the average of up to three full months; a wallet with less history uses the months since its first transaction. Always starts this month, whatever period is chosen above.</p>
             <Table label="Forecast by month" head={['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth']}>
               {f.months.map((m) => (
@@ -85,6 +97,29 @@ export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf
                 <p className="muted report-hint">{SCHEDULED_NOTE}</p>
               </>
             )}
+            <h3>Spending by category</h3>
+            <div className="forecast-actions"><CsvButton file={categoryFile} months={months} label="Download category CSV" /></div>
+            {f.categories.length === 0 ? (
+              <p className="muted">No spending is expected in any category.</p>
+            ) : (
+              <Table label="Forecast spending by category" head={['Category', 'This month', 'Later months', 'Total']}>
+                {f.categories.map((c) => (
+                  <tr key={c.key}>
+                    <th scope="row">{r.multiWallet ? `${c.walletName} · ` : ''}{c.name}{c.budget && <> <Badge tone="info">Budget</Badge></>}</th>
+                    <td><Money minor={c.months[0] ?? 0} /></td>
+                    <td><Money minor={later(c.months)} /></td>
+                    <td><Money minor={c.total} /></td>
+                  </tr>
+                ))}
+                <tr>
+                  <th scope="row">Total</th>
+                  <td><Money minor={f.categoryTotals[0] ?? 0} /></td>
+                  <td><Money minor={later(f.categoryTotals)} /></td>
+                  <td><Money minor={totalOf(f.categoryTotals)} /></td>
+                </tr>
+              </Table>
+            )}
+            {useBudgets && <p className="muted report-hint">{BUDGETS_NOTE}</p>}
             {(planned.any || f.plansMissing.length > 0) && (
               <>
                 <h3>Planned from scheduled income</h3>
@@ -99,6 +134,22 @@ export function ForecastSection({ r, labelOf, ui }: { r: CombinedReport; labelOf
                 {f.plansMissing.length > 0 && <p role="status" className="note">Planned from scheduled income leaves out {f.plansMissing.join(', ')}: its income plans couldn&apos;t be loaded. Connect to the internet to refresh it.</p>}
               </>
             )}
+            {f.hasFunds && (
+              <>
+                <h3>Reserved funds</h3>
+                <Table label="Forecast reserved funds by month" head={['Month', 'Scheduled reserving', 'Planned fund spending']}>
+                  {f.funds.map((m) => (
+                    <tr key={m.month}>
+                      <th scope="row">{monthLabel(m.month)}</th>
+                      <td><Money minor={m.reserving} /></td>
+                      <td><Money minor={m.planned} /></td>
+                    </tr>
+                  ))}
+                </Table>
+                <p className="muted report-hint">{FUNDS_NOTE}</p>
+              </>
+            )}
+            {f.fundsMissing.length > 0 && <p role="status" className="note">Reserved funds leaves out {f.fundsMissing.join(', ')}: its funds aren&apos;t saved on this device yet.</p>}
             <p className="muted report-hint">{FORECAST_SOURCES} Shared wallets count in full.</p>
             {f.loadingSchedules && <p role="status" aria-busy="true" className="muted report-hint">Loading recurring rules…</p>}
             {f.historyOnly.length > 0 && <p role="status" className="note">The forecast uses history only for {f.historyOnly.join(', ')}: its recurring rules and payment schedules aren&apos;t saved on this device yet.</p>}

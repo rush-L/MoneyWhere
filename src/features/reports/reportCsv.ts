@@ -107,17 +107,34 @@ export interface ReportFiles {
   netWorth: CsvFile
   accountAnalysis: CsvFile
   forecast: CsvFile
+  forecastByCategory: CsvFile
 }
 
-/** The Forecast table (report 18) with its scheduled items: the current month and the next two, as on screen. No rule, plan or destination names. */
+/** The Forecast table (report 18) with its scheduled items and the reserved-funds lines: one row per forecast month of the horizon, as on screen. No rule, plan, fund or destination names. */
 export function forecastFile(r: CombinedReport): CsvFile {
+  const f = r.forecast
   return {
-    slug: 'forecast',
-    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments'],
-    rows: r.forecast.months.map((m, i): CsvCell[] => {
-      const s = r.forecast.scheduled[i]
-      return [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth), moneyCell(s?.income ?? 0), moneyCell(s?.spent ?? 0), moneyCell(s?.interest ?? 0), moneyCell(s?.payments ?? 0)]
+    slug: f.useBudgets ? 'forecast-budgets' : 'forecast',
+    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments', 'Scheduled reserving', 'Planned fund spending'],
+    rows: f.months.map((m, i): CsvCell[] => {
+      const s = f.scheduled[i]
+      const u = f.funds[i]
+      return [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth), moneyCell(s?.income ?? 0), moneyCell(s?.spent ?? 0), moneyCell(s?.interest ?? 0), moneyCell(s?.payments ?? 0), moneyCell(u?.reserving ?? 0), moneyCell(u?.planned ?? 0)]
     }),
+  }
+}
+
+/** The Spending by category table of the Forecast: a row per category (prefixed with its wallet when several are selected), a column per forecast month and Total, and the *Total* row last. */
+export function forecastCategoryFile(r: CombinedReport): CsvFile {
+  const f = r.forecast
+  const total = f.categoryTotals.reduce((t, v) => t + v, 0)
+  return {
+    slug: f.useBudgets ? 'forecast-by-category-budgets' : 'forecast-by-category',
+    header: ['Category', ...f.months.map((m) => monthLabel(m.month)), 'Total'],
+    rows: [
+      ...f.categories.map((c): CsvCell[] => [r.multiWallet ? `${c.walletName} · ${c.name}` : c.name, ...c.months.map((v) => moneyCell(v)), moneyCell(c.total)]),
+      ['Total', ...f.categoryTotals.map((v) => moneyCell(v)), moneyCell(total)],
+    ],
   }
 }
 
@@ -138,6 +155,7 @@ export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseS
     netWorth: netWorthFile(r, share),
     accountAnalysis: accountFile(r),
     forecast: forecastFile(r),
+    forecastByCategory: forecastCategoryFile(r),
   }
 }
 

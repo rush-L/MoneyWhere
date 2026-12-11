@@ -415,6 +415,14 @@ button:disabled { opacity: 0.6; cursor: default; }
 @media (min-width: 640px) {
   .report-table th, .report-table td { padding: var(--s-2) var(--s-4); }
 }
+/* Forecast card: length and spending-source choices stacked full width on a phone, side by side from tablet */
+.forecast-controls { display: grid; gap: var(--s-2); min-width: 0; }
+.forecast-actions { display: flex; }
+.forecast-actions .btn { flex: 1 1 auto; }
+@media (min-width: 640px) {
+  .forecast-controls { grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+  .forecast-actions .btn { flex: 0 0 auto; }
+}
 
 /* Recurring transactions (spec 9.3): Dashboard "Upcoming & due" card and the wallet's Recurring page. Phone layout first. */
 .tx-badges, .rec-badges { display: flex; flex-wrap: wrap; gap: var(--s-1); }
