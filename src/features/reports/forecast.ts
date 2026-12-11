@@ -62,7 +62,17 @@ export interface WalletForecast {
   netWorth: Minor
   /** The per-category inputs (Spending by category, Use my budgets). Without them (empty) only Other scheduled is listed per category. */
   byCategory: ForecastCategoryData
+  /** Today's Total Balance (the Net Worth report's current month: asset accounts, pending items included). */
+  totalBalance: Minor
+  /** Every credit card with what it owes today (minus its balance when negative, else 0). */
+  cards: { id: string; owed: Minor }[]
+  /** The wallet's loan accounts (their scheduled payments, not their balances, are counted by Can I afford this?). */
+  loanAccountIds: string[]
 }
+
+/** Today's money of a wallet as Can I afford this? needs it. */
+export interface WalletToday { totalBalance: Minor; cards: { id: string; owed: Minor }[]; loanAccountIds: string[] }
+export const NO_TODAY: WalletToday = { totalBalance: 0, cards: [], loanAccountIds: [] }
 
 type Figures = (month: string) => { income: Minor; spent: Minor }
 
@@ -88,7 +98,7 @@ export const forecastMonths = (now = new Date(), horizon: ForecastHorizon = DEFA
  * over the unscheduled transactions only, and whether the saved data has the links to tell them apart; without it the usual figures equal the
  * whole-history ones and `links` is false.
  */
-export function walletForecast(firstMonth: string | null, figures: Figures, netWorth: Minor, now = new Date(), usual?: { figures: Figures; links: boolean }, byCategory: ForecastCategoryData = NO_CATEGORY_DATA): WalletForecast {
+export function walletForecast(firstMonth: string | null, figures: Figures, netWorth: Minor, now = new Date(), usual?: { figures: Figures; links: boolean }, byCategory: ForecastCategoryData = NO_CATEGORY_DATA, today: WalletToday = NO_TODAY): WalletForecast {
   const basis = basisMonths(firstMonth, now)
   const cur = currentMonth(now)
   const u = usual?.figures ?? figures
@@ -113,6 +123,9 @@ export function walletForecast(firstMonth: string | null, figures: Figures, netW
     links: usual?.links ?? false,
     netWorth,
     byCategory,
+    totalBalance: today.totalBalance,
+    cards: today.cards,
+    loanAccountIds: today.loanAccountIds,
   }
 }
 
@@ -133,6 +146,9 @@ export interface ScheduledMonth {
   spent: Minor
   interest: Minor
   payments: Minor
+  /** `payments` split by the plan's account: a credit card of the wallet (card installments) or anything else (loans). */
+  cardPayments: Minor
+  loanPayments: Minor
 }
 
 /** Planned-from-scheduled-income destinations of one wallet. */
@@ -201,6 +217,14 @@ export interface ForecastReport {
   hasFunds: boolean
   /** Included wallets whose funds can't be loaded and have no snapshot (named; not those still loading). */
   fundsMissing: string[]
+  /** Today's Total Balance over the included wallets (asset accounts). */
+  todayTotalBalance: Minor
+  /** Today's Reserved over the included wallets with funds data. */
+  reservedNow: Minor
+  /** Credit card balances to pay in full: per card what it owes minus its unhandled card-installment payments (scheduled mode), never below zero. */
+  cardsToPay: Minor
+  /** Some included wallet's funds are still loading (their Reserved may be missing). */
+  loadingFunds: boolean
 }
 
 /** Loading flags and funds of a wallet's data: a wallet still loading is forecast from history but not named. */
@@ -298,13 +322,26 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     omitted: wallets.filter((w) => !w.forecast).map((w) => w.name),
     historyOnly: included.filter((x) => !scheduledMode(x) && !x.w.scheduleLoading).map((x) => x.w.name),
     loadingSchedules: included.some((x) => !scheduledMode(x) && x.w.scheduleLoading),
-    scheduled: months.map((month, i): ScheduledMonth => ({
-      month,
-      income: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.income ?? 0), 0),
-      spent: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.spent ?? 0), 0),
-      interest: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.interest ?? 0), 0),
-      payments: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.payments ?? 0), 0),
-    })),
+    scheduled: months.map((month, i): ScheduledMonth => {
+      let cardPayments: Minor = 0
+      let loanPayments: Minor = 0
+      for (const x of scheduledWallets) {
+        const cards = new Set(x.f.cards.map((c) => c.id))
+        for (const [account, v] of at(x, i)?.paymentsByAccount ?? []) {
+          if (cards.has(account)) cardPayments = add(cardPayments, v)
+          else loanPayments = add(loanPayments, v)
+        }
+      }
+      return {
+        month,
+        income: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.income ?? 0), 0),
+        spent: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.spent ?? 0), 0),
+        interest: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.interest ?? 0), 0),
+        payments: scheduledWallets.reduce((t, x) => add(t, at(x, i)?.payments ?? 0), 0),
+        cardPayments,
+        loanPayments,
+      }
+    }),
     hasScheduled: scheduledWallets.length > 0,
     planned,
     plansMissing: scheduledWallets.filter((x) => !x.w.schedule?.planned && !x.w.plansLoading).map((x) => x.w.name),
@@ -317,5 +354,12 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     })),
     hasFunds: withFunds.some((f) => f.any),
     fundsMissing: included.filter((x) => x.w.funds === null && !x.w.fundsLoading).map((x) => x.w.name),
+    todayTotalBalance: sumOf((x) => x.f.totalBalance),
+    reservedNow: withFunds.reduce((t, f) => add(t, f.reservedNow), 0),
+    cardsToPay: included.reduce((t, x) => {
+      const s = scheduledMode(x)
+      return x.f.cards.reduce((u, c) => add(u, s ? clampZero(sub(c.owed, s.leftByAccount.get(c.id) ?? 0)) : c.owed), t)
+    }, 0),
+    loadingFunds: included.some((x) => x.w.fundsLoading === true),
   }
 }

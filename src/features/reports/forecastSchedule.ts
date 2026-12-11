@@ -19,6 +19,8 @@ export interface ScheduleMonth {
   interest: Minor
   /** Installment and loan payments: shown only, never income, spending or Net Worth. */
   payments: Minor
+  /** The same payments per plan account (`account_id`); the values add up to exactly `payments`. */
+  paymentsByAccount: Map<string, Minor>
   /**
    * `spent + interest` by the RAW category id: an expense rule's category, a loan's interest category (null = none). The values add up to exactly
    * `spent + interest`; the forecast maps each id to its top-level category (an unknown id is *Other scheduled*).
@@ -41,6 +43,8 @@ export interface PlannedFromSchedule {
 
 export interface WalletScheduleResult {
   months: ScheduleMonth[]
+  /** Per plan account: ALL unhandled payments dated from the first forecast month on (earlier overdue ones stay in what the card owes) of its active plans, the same handled set and amounts as `payments`. */
+  leftByAccount: Map<string, Minor>
   /** null = the wallet's income plans are not known (not loaded): left out of the planned list only. */
   planned: PlannedFromSchedule | null
 }
@@ -92,14 +96,24 @@ export function loanInterest(plans: readonly InstallmentPlan[], serverLinks: rea
 /** Installment and loan payments dated in `month` that are not handled (server link or any outbox item): shown only. */
 export function duePayments(plans: readonly InstallmentPlan[], handled: ReadonlySet<string>, month: string): Minor {
   let total: Minor = 0
+  for (const v of duePaymentsByAccount(plans, handled, month).values()) total = add(total, v)
+  return total
+}
+
+/**
+ * The same payments as duePayments, per plan account; without a month: every date on or after `from` (YYYY-MM-DD, default: all dates), what is left
+ * to pay on each account. Can I afford this? passes the first forecast month, so an overdue payment from an earlier month stays in what the card owes.
+ */
+export function duePaymentsByAccount(plans: readonly InstallmentPlan[], handled: ReadonlySet<string>, month: string | null = null, from = ''): Map<string, Minor> {
+  const out = new Map<string, Minor>()
   for (const p of plans) {
     if (p.ended_at !== null) continue
     const amounts = planAmounts(p)
     planDates(p).forEach((date, i) => {
-      if (monthOf(date) === monthOf(month) && !handled.has(paymentKey(p.id, i + 1))) total = add(total, amounts[i] ?? 0)
+      if ((month === null ? date >= from : monthOf(date) === monthOf(month)) && !handled.has(paymentKey(p.id, i + 1))) out.set(p.account_id, add(out.get(p.account_id) ?? 0, amounts[i] ?? 0))
     })
   }
-  return total
+  return out
 }
 
 const destKey = (l: PlanLine) => `${l.dest_kind}|${l.dest_kind === 'category' ? (l.category_id ?? '') : l.dest_kind === 'fund' ? (l.fund_id ?? '') : (l.other_label ?? '')}`
@@ -161,8 +175,12 @@ export function walletSchedule(input: ScheduleInput, months: readonly string[]):
         interest = add(interest, v)
         spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, v))
       }
-      return { month, income, spent, interest, payments: duePayments(plans, handled, month), spentByCategory }
+      const paymentsByAccount = duePaymentsByAccount(plans, handled, month)
+      let payments: Minor = 0
+      for (const v of paymentsByAccount.values()) payments = add(payments, v)
+      return { month, income, spent, interest, payments, paymentsByAccount, spentByCategory }
     }),
+    leftByAccount: duePaymentsByAccount(plans, handled, null, months[0] ?? ''),
     planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
   }
 }

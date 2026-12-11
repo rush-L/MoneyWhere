@@ -5,7 +5,7 @@ import {
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
 import { FORMER_MEMBER, memberLabels } from '../wallets/membership'
-import { basisMonths, combineForecast, DEFAULT_HORIZON, FORECAST_HORIZONS, walletForecast, type ForecastHorizon, type ForecastOptions, type ForecastReport, type ForecastStatus, type WalletForecast } from './forecast'
+import { basisMonths, combineForecast, DEFAULT_HORIZON, FORECAST_HORIZONS, walletForecast, type ForecastHorizon, type ForecastOptions, type ForecastReport, type ForecastStatus, type ForecastWalletInput, type WalletForecast, type WalletToday } from './forecast'
 import type { WalletScheduleResult } from './forecastSchedule'
 import { isArchived, type Wallet, type WalletRole } from '../wallets/wallet'
 
@@ -172,8 +172,10 @@ export function customRangeError(r: CustomRange, now = new Date()): string | nul
 }
 
 /** What is remembered on this device for this user: the period, the last custom range, the Net Worth share toggle, the Spending by member *Whose share* toggle (false = Who paid), and the Forecast's horizon and *Use my budgets* choice. */
-export interface ReportView { period: ReportPeriod; range: CustomRange | null; share: boolean; whoseShare: boolean; forecastHorizon: ForecastHorizon; forecastBudgets: boolean }
-export const DEFAULT_VIEW: ReportView = { period: DEFAULT_PERIOD, range: null, share: false, whoseShare: false, forecastHorizon: DEFAULT_HORIZON, forecastBudgets: false }
+export interface ReportView { period: ReportPeriod; range: CustomRange | null; share: boolean; whoseShare: boolean; forecastHorizon: ForecastHorizon; forecastBudgets: boolean; affordBuffer: AffordBuffer }
+/** The Can I afford this? safety buffer (report 20): none, or one month of spending (default). */
+export type AffordBuffer = 'none' | 'month'
+export const DEFAULT_VIEW: ReportView = { period: DEFAULT_PERIOD, range: null, share: false, whoseShare: false, forecastHorizon: DEFAULT_HORIZON, forecastBudgets: false, affordBuffer: 'month' }
 
 export const periodKey = (userId: string) => `moneywhere.reportPeriod:${userId}`
 
@@ -196,16 +198,16 @@ export function parseReportView(raw: string | null, now = new Date()): ReportVie
     return DEFAULT_VIEW
   }
   if (typeof v !== 'object' || v === null) return DEFAULT_VIEW
-  const o = v as { period?: unknown; from?: unknown; to?: unknown; share?: unknown; whoseShare?: unknown; forecastHorizon?: unknown; forecastBudgets?: unknown }
+  const o = v as { period?: unknown; from?: unknown; to?: unknown; share?: unknown; whoseShare?: unknown; forecastHorizon?: unknown; forecastBudgets?: unknown; affordBuffer?: unknown }
   const range = isMonthString(o.from) && isMonthString(o.to) && customRangeError({ from: o.from, to: o.to }, now) === null ? { from: o.from, to: o.to } : null
   const period = o.period === '6m' || o.period === '12m' || o.period === 'year' ? o.period : o.period === 'custom' && range ? 'custom' : DEFAULT_PERIOD
   const forecastHorizon = FORECAST_HORIZONS.find((h) => h === o.forecastHorizon) ?? DEFAULT_HORIZON
-  return { period, range, share: o.share === true, whoseShare: o.whoseShare === true, forecastHorizon, forecastBudgets: o.forecastBudgets === true }
+  return { period, range, share: o.share === true, whoseShare: o.whoseShare === true, forecastHorizon, forecastBudgets: o.forecastBudgets === true, affordBuffer: o.affordBuffer === 'none' ? 'none' : 'month' }
 }
 
 /** The stored form: a bare period when there is nothing else to keep (the format before custom ranges), else JSON. */
 export const serializeReportView = (v: ReportView): string =>
-  v.period !== 'custom' && !v.range && !v.share && !v.whoseShare && v.forecastHorizon === DEFAULT_HORIZON && !v.forecastBudgets
+  v.period !== 'custom' && !v.range && !v.share && !v.whoseShare && v.forecastHorizon === DEFAULT_HORIZON && !v.forecastBudgets && v.affordBuffer === 'month'
     ? v.period
     : JSON.stringify({
       period: v.period,
@@ -214,6 +216,7 @@ export const serializeReportView = (v: ReportView): string =>
       ...(v.whoseShare ? { whoseShare: true } : {}),
       ...(v.forecastHorizon !== DEFAULT_HORIZON ? { forecastHorizon: v.forecastHorizon } : {}),
       ...(v.forecastBudgets ? { forecastBudgets: true } : {}),
+      ...(v.affordBuffer === 'none' ? { affordBuffer: 'none' } : {}),
     })
 
 /**
@@ -497,7 +500,13 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
  * per-category spending (spendingByBudgetCategory, so subcategories roll up as in Budgets) of the basis months and this month, the wallet's budgets and its actual spending lookup.
  */
 function buildForecast(rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], accounts: readonly ReportAccount[], firstDate: string | null, now: Date): WalletForecast {
-  const today = buildWalletNetWorth(accounts, rows, [currentMonth(now)], now).months[0]?.totals.netWorth ?? 0
+  const current = buildWalletNetWorth(accounts, rows, [currentMonth(now)], now).months[0]
+  const today = current?.totals.netWorth ?? 0
+  const todayMoney: WalletToday = {
+    totalBalance: current?.totals.totalBalance ?? 0,
+    cards: (current?.accounts ?? []).filter((a) => a.type === 'credit_card').map((a) => ({ id: a.id, owed: a.balanceMinor < 0 ? sub(0, a.balanceMinor) : 0 })),
+    loanAccountIds: (current?.accounts ?? []).filter((a) => a.type === 'loan').map((a) => a.id),
+  }
   const usual = rows.filter((r) => !isScheduledRow(r)) // what the schedules do not already cover
   const firstMonth = firstDate === null ? null : `${firstDate.slice(0, 7)}-01`
   const basis = basisMonths(firstMonth, now)
@@ -518,6 +527,7 @@ function buildForecast(rows: readonly ReportRow[], categories: readonly Category
     now,
     { figures: (m) => ({ income: monthlyIncome(usual, m), spent: spentIn(usual, categories, m) }), links: hasScheduleLinks(rows) },
     byCategory,
+    todayMoney,
   )
 }
 
@@ -903,6 +913,10 @@ export function compareLastYear(m: Pick<MonthFigures, 'income' | 'spent' | 'net'
   return { income: sub(m.income, last.income), spent: sub(m.spent, last.spent), net: sub(m.net, last.net) }
 }
 
+/** The per-wallet inputs of combineForecast (also used by Can I afford this? to forecast a single wallet with the same schedules and status). */
+export const forecastInputs = (reports: readonly WalletReport[], schedules: Readonly<Record<string, WalletScheduleResult | null>> = {}, status: Readonly<Record<string, ForecastStatus>> = {}): ForecastWalletInput[] =>
+  reports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, forecast: r.forecast, schedule: schedules[r.wallet.id] ?? null, ...status[r.wallet.id] }))
+
 /** Sum of per-wallet figures (never a second formula). Different currencies are never added. `userId` is the signed-in user ("You" in the member reports); `now` sets the forecast's months; `forecast` its horizon and Use my budgets choice. */
 export function combineReports(reports: readonly WalletReport[], userId = '', now = new Date(), schedules: Readonly<Record<string, WalletScheduleResult | null>> = {}, status: Readonly<Record<string, ForecastStatus>> = {}, forecast: ForecastOptions = {}): Combined {
   const [first, ...rest] = reports
@@ -924,7 +938,7 @@ export function combineReports(reports: readonly WalletReport[], userId = '', no
     members: combineMembers(reports, userId),
     mine: combineMine(reports, months.map((m) => m.month), multi),
     accounts: reports.flatMap((r) => r.accounts ?? []),
-    forecast: combineForecast(reports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, forecast: r.forecast, schedule: schedules[r.wallet.id] ?? null, ...status[r.wallet.id] })), now, forecast),
+    forecast: combineForecast(forecastInputs(reports, schedules, status), now, forecast),
     multiWallet: multi,
     hasTransactions: months.some((m) => m.income !== 0 || m.spent !== 0),
     hasBudgets: budgets.some((b) => b.length > 0),

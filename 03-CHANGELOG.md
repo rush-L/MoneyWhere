@@ -2,6 +2,49 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Can I afford this? (2026-12-11)
+
+Implements spec 13.1 report 20, plus the matching parts of 9.4, 21, 24 and 25 (spec commit c42e7b6). The roadmap's Advanced Financial Insights and Debt / Loan Management entries are trimmed. **State: committed on branch `batch/44`, not pushed. No migration, no policy change.**
+
+- **Rules (auto-picked):**
+  - **Card in Reports:** a read-only card directly above the Forecast. It has *Amount*, *When* (a month of the Forecast horizon, default this month) and *Check against* (all selected wallets, or one of them).
+    - *Safety buffer* is *None* or *One month of spending* (the default). One month of spending means next month's Expected spending. The choice is remembered with the report view.
+    - The card records nothing and never blocks anything. A *Doesn't fit yet* answer uses an *info* badge, not *over*.
+  - **Free money at a month's end** = Total Balance (asset accounts) − Reserved − card balances to pay + (income expected − spending expected without loan interest − loan payments − card installment payments − scheduled reserving) up to that month. Every one of these terms reuses the Forecast's figures.
+  - **Cards and loans:**
+    - Cards count as paid in full. Per card, that is what it owes minus its unhandled card-installment payments from this month on, never below zero. Overdue installments stay in what the card owes. Minimum payments are not used.
+    - Loans count through their scheduled payments only, with the interest taken out of spending so it is not counted twice.
+    - Planned fund spending is not subtracted, because that money is already reserved.
+  - **The purchase** lowers the chosen month and every later one. The lowest point decides the answer.
+  - **Answers:** *Fits* when Left ≥ the buffer, *Tight* when 0 ≤ Left < the buffer, *Doesn't fit yet* below zero. When the answer is not *Fits*, the card names the first later month in which it would fit.
+  - **Split wallets** count in full, and the My share toggle changes nothing, as for the Forecast.
+  - **No history:** the card works from balances and scheduled items only, and a note says so.
+  - **Named and left out:** wallets left out of Net Worth, history-only wallets and wallets whose funds are unknown are named.
+  - **Overflow:** shows *Can't compute this amount.*
+  - **Wishlist entry:** each open item has *Can I afford this?*. It opens Reports with the item's target minus what its linked fund already holds, and with the item's wallet as the scope when that wallet is selected.
+  - **Deferred:** a Dashboard entry, account scope, card minimums and a My share answer (spec 25).
+- **Code:**
+  - New: `reports/affordability.ts` and `reports/AffordabilitySection.tsx`.
+  - `forecastSchedule.ts` adds `paymentsByAccount` and `leftByAccount`. `forecast.ts` adds today's Total Balance, cards and loan accounts, `cardsToPay`, `reservedNow`, card and loan payments per month and `loadingFunds`. `forecastFunds.ts` adds `reservedNow`. `report.ts` adds `forecastInputs` and `affordBuffer`.
+  - `ReportsPage.tsx` handles scope and the Wishlist prefill. `WishlistPage.tsx` and `App.tsx` wire the entry point. CSS is in `index.css`.
+- **Tests:**
+  - New files: `affordability.test.ts` (31), `forecastToday.test.ts` (12) and `affordabilityUi.test.tsx` (9), plus 2 new Wishlist UI tests.
+  - Full suite: 195 files, 3696 tests passed. Typecheck, lint and build are clean.
+  - One full-suite run had 1 flaky failure that did not repeat on the rerun.
+- **DEV check (2026-12-11):** local app on port 5561 against DEV, one throwaway mwb44 user (@example.com), made-up amounts. Every figure matched a hand calculation. The user and wallets were deleted afterwards (0 left).
+  - **Data:** a Home wallet with a Bank opening of ₱50,000, Sep–Nov income of ₱30,000 a month and Food of ₱12,000 a month. December so far: Food ₱4,000 on a Visa card. ₱10,000 is reserved in a fund linked to a wishlist Laptop with a ₱30,000 target. A Side wallet has Cash of ₱5,000.
+  - **All wallets, this month:** spendable ₱99,000, cards −₱4,000, income +₱30,000, spending −₱8,000, so free money is ₱117,000.
+    - ₱100,000 fits with ₱17,000 left.
+    - ₱120,000 is ₱3,000 short and *would fit in January 2027*.
+  - **Home only, buffer ₱12,000:**
+    - ₱100,000 fits with ₱12,000 left (exactly the buffer).
+    - ₱100,000.01 is Tight.
+    - With buffer None, ₱112,000 fits with ₱0.00 left and ₱112,000.01 is ₱0.01 short.
+    - In February, ₱148,000 fits with ₱0.00 left (income +₱90,000, spending −₱32,000).
+  - **Input checks:** an invalid amount and a zero amount show their messages.
+  - **Wishlist:** *Can I afford this?* on the Laptop opens Reports scrolled to the card with ₱20,000.00, Home scope and the *₱10,000.00 already reserved* note. The answer is Fits with ₱92,000 left.
+  - **Layout:** no overflow at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px, measured in same-origin iframes because the hidden preview could not be resized. Taps are at least 44 px, with one column on phones and two from 768.
+
 ## Forecast extensions: horizon, budgets, reserved funds, per category (2026-12-11)
 
 Implements the extended spec 13.1 report 18, with the changed parts of 9.5, 21 and 25 (spec commit 604eb7b). **State: committed on branch `batch/43`, not pushed. No migration, no policy change.**

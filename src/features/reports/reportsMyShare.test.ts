@@ -199,7 +199,7 @@ describe('Reports: My share in Income vs spending and the categories (spec 13.1 
     expect(mine.spendingByMember).toEqual(whole.spendingByMember)
   })
   it('the one stored setting is the existing share flag: an old stored view with share on now drives all four reports', () => {
-    expect(parseReportView(JSON.stringify({ period: '6m', share: true }), NOW)).toEqual({ period: '6m', range: null, share: true, whoseShare: false, forecastHorizon: 3, forecastBudgets: false })
+    expect(parseReportView(JSON.stringify({ period: '6m', share: true }), NOW)).toEqual({ period: '6m', range: null, share: true, whoseShare: false, forecastHorizon: 3, forecastBudgets: false, affordBuffer: 'month' })
     expect(parseReportView(serializeReportView({ ...DEFAULT_VIEW, share: true }), NOW).share).toBe(true)
   })
 })

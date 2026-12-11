@@ -18,6 +18,8 @@ export interface FundsForecast {
   months: FundsForecastMonth[]
   /** Some fund has a schedule or a target date within the horizon (the table shows only then). */
   any: boolean
+  /** Today's Reserved over the funds (the sum of the views' `reserved`). */
+  reservedNow: Minor
 }
 
 const monthOf = (date: string) => `${date.slice(0, 7)}-01`
@@ -31,10 +33,11 @@ const monthOf = (date: string) => `${date.slice(0, 7)}-01`
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `_today` keeps the call the same as the Due & upcoming functions
 export function fundsForecast(views: readonly FundView[], skips: readonly FundSkip[] | undefined, months: readonly string[], _today: string): FundsForecast {
+  const reservedNow = views.reduce((t, v) => add(t, v.reserved), 0)
   const out = months.map((month): FundsForecastMonth => ({ month, reserving: 0, planned: 0 }))
   const first = months[0]
   const last = months[months.length - 1]
-  if (first === undefined || last === undefined) return { months: out, any: false }
+  if (first === undefined || last === undefined) return { months: out, any: false, reservedNow }
   const index = new Map(months.map((m, i) => [m, i]))
   const handled = handledReserveKeys(views.flatMap((v) => v.entries), skips)
   const end = monthEndDate(last)
@@ -69,5 +72,5 @@ export function fundsForecast(views: readonly FundView[], skips: readonly FundSk
       if (row) row.planned = add(row.planned, counted.filter((c) => c.date <= fund.target_date!).reduce((t, c) => add(t, c.amount), view.reserved))
     }
   }
-  return { months: out, any }
+  return { months: out, any, reservedNow }
 }

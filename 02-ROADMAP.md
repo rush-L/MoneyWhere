@@ -354,13 +354,13 @@ The first slice was promoted into the spec (section 7.1) and built (see `03-CHAN
 
 ## Installments
 
-Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Amortized loan schedules with an interest rate are built too (section 9.5). Possible follow-ups, not requirements: interest on card installments, other frequencies, editing a schedule in place, variable payments, and showing remaining installments in affordability (the Forecast already shows scheduled payments and loan interest, spec 13.1 report 18).
+Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Amortized loan schedules with an interest rate are built too (section 9.5). Possible follow-ups, not requirements: interest on card installments, other frequencies, editing a schedule in place, variable payments, (remaining installments are used in *Can I afford this?*, spec 13.1 report 20).
 
 ---
 
 ## Debt / Loan Management
 
-Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules, optionally amortized with an interest rate, are built (spec section 9.5). Add-on (flat) interest, extra and early payments and terms up to 360 months are promoted into the spec (section 9.5, Loan follow-ups). Shortening the term after an extra payment (a choice per extra payment) and the undo-payoff safety rule are promoted too (section 9.5, Loan safety and shortening the term). What remains here: variable rates and using debt in future planning and affordability calculations.
+Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules, optionally amortized with an interest rate, are built (spec section 9.5). Add-on (flat) interest, extra and early payments and terms up to 360 months are promoted into the spec (section 9.5, Loan follow-ups). Shortening the term after an extra payment (a choice per extra payment) and the undo-payoff safety rule are promoted too (section 9.5, Loan safety and shortening the term). Loan payments, card balances and card installment payments are used in *Can I afford this?* (spec 13.1, report 20). What remains here: variable rates.
 
 ---
 
@@ -427,6 +427,8 @@ Potential future capabilities include:
 * Planning recommendations
 
 These insights should remain advisory and should not prevent users from making legitimate financial decisions.
+
+A first slice of **affordability guidance**, *Can I afford this?* (an amount checked against spendable money minus reserved funds, card balances and the Forecast's commitments, with a safety buffer, opened from Reports or a wishlist item), was promoted into the spec (section 13.1, report 20). Still open here: a Dashboard entry point, financial safety indicators, spending pattern analysis and planning recommendations.
 
 ---
 

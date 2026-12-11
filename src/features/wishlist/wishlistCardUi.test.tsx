@@ -74,7 +74,7 @@ describe('Dashboard Wishlist card', () => {
 
 describe('Wishlist page: Ask me later', () => {
   const stillWant = () => item({ decision: 'waiting', wait_until: addDays(today, -1) })
-  const renderPage = () => render(<WishlistPage userId="me" onPrefill={() => {}} onOpenProfile={() => {}} />)
+  const renderPage = () => render(<WishlistPage userId="me" onPrefill={() => {}} onOpenProfile={() => {}} onAfford={() => {}} />)
   it('is offered only on Still want it? items', () => {
     hook.data = snap([item({ id: 'p', name: 'Planned one' }), item({ id: 'w', name: 'Waiting one', decision: 'waiting', wait_until: addDays(today, 5) })])
     renderPage()
@@ -154,7 +154,7 @@ describe('Dashboard Wishlist card: actions (spec 9.4)', () => {
 })
 
 describe('Wishlist page: link and price history (spec 9.4)', () => {
-  const renderPage = (onPrefill = vi.fn()) => (render(<WishlistPage userId="me" onPrefill={onPrefill} onOpenProfile={() => {}} />), onPrefill)
+  const renderPage = (onPrefill = vi.fn()) => (render(<WishlistPage userId="me" onPrefill={onPrefill} onOpenProfile={() => {}} onAfford={() => {}} />), onPrefill)
   const price = (o: Partial<PriceCheck> & { id: string }): PriceCheck => ({ item_id: 'i1', created_by: 'me', price_minor: 95000, seen_on: '2026-12-01', note: null, created_at: '2026-12-01T00:00:00Z', ...o })
   it('shows Open link by host name in a new tab without a referrer; an unsafe link is never rendered', () => {
     hook.data = snap([item({ link: 'https://shop.example.com/bike' }), item({ id: 'i2', name: 'Bad', link: 'javascript:alert(1)' })])
@@ -208,5 +208,29 @@ describe('Wishlist page: link and price history (spec 9.4)', () => {
     renderPage()
     await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect((screen.getByRole('button', { name: 'Log price' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('Wishlist page: Can I afford this? (spec 13.1 report 20)', () => {
+  const renderPage = (onAfford = vi.fn()) => (render(<WishlistPage userId="me" onPrefill={() => {}} onOpenProfile={() => {}} onAfford={onAfford} />), onAfford)
+  it('is offered on Still want it?, Waiting and Planned items and hands over the amount, wallet and name', async () => {
+    hook.data = snap([
+      item({ id: 'p', name: 'Planned one', target_minor: 120000 }),
+      item({ id: 'w', name: 'Waiting one', decision: 'waiting', wait_until: addDays(today, 5) }),
+      item({ id: 's', name: 'Still one', decision: 'waiting', wait_until: addDays(today, -1) }),
+    ])
+    const onAfford = renderPage()
+    const buttons = screen.getAllByRole('button', { name: 'Can I afford this?' })
+    expect(buttons).toHaveLength(3)
+    const planned = screen.getByText('Planned one').closest('li') as HTMLElement
+    await userEvent.click(within(planned).getByRole('button', { name: 'Can I afford this?' }))
+    expect(onAfford).toHaveBeenCalledWith({ amountMinor: 120000, walletId: 'w1', name: 'Planned one', reservedMinor: 0 })
+  })
+  it('a private item hands over no wallet; a dropped item has no button', async () => {
+    hook.data = snap([item({ id: 'a', name: 'Mine', wallet_id: null }), item({ id: 'c', name: 'Dropped', decision: 'cancelled' })])
+    const onAfford = renderPage()
+    expect(screen.getAllByRole('button', { name: 'Can I afford this?' })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Can I afford this?' }))
+    expect(onAfford).toHaveBeenCalledWith({ amountMinor: 100000, walletId: null, name: 'Mine', reservedMinor: 0 })
   })
 })
