@@ -416,7 +416,7 @@ describe('Use my budgets', () => {
 })
 
 describe('Reserved funds are advisory', () => {
-  const funds: FundsForecast = { months: forecastMonths(NOW).map((month) => ({ month, reserving: 7000, planned: 9000 })), any: true }
+  const funds: FundsForecast = { months: forecastMonths(NOW).map((month) => ({ month, reserving: 7000, planned: 9000 })), any: true, reservedNow: 0 }
   it('figures are identical with and without funds data; the lines are summed and named', () => {
     const rows = [...history(), exp('d1', 2000, '2026-12-02')]
     const base = run(rows, { snapshot: { rules: [rule('r1')] } })
@@ -433,10 +433,10 @@ describe('Reserved funds are advisory', () => {
     const c = (status: Record<string, ForecastStatus>) => ok(combineReports([a, b], 'A', NOW, {}, status)).forecast
     expect(c({ w1: { funds }, w2: { funds: null } }).fundsMissing).toEqual(['Trip'])
     expect(c({ w1: { funds }, w2: { funds: null, fundsLoading: true } }).fundsMissing).toEqual([])
-    const both = c({ w1: { funds }, w2: { funds: { months: funds.months.map((m) => ({ ...m, reserving: 1, planned: 2 })), any: false } } })
+    const both = c({ w1: { funds }, w2: { funds: { months: funds.months.map((m) => ({ ...m, reserving: 1, planned: 2 })), any: false, reservedNow: 0 } } })
     expect(both.funds[0]).toMatchObject({ reserving: 7001, planned: 9002 })
     expect(both.hasFunds).toBe(true)
-    expect(c({ w1: { funds: { ...funds, any: false } } }).hasFunds).toBe(false)
+    expect(c({ w1: { funds: { ...funds, any: false, reservedNow: 0 } } }).hasFunds).toBe(false)
   })
 })
 
@@ -459,7 +459,7 @@ describe('Forecast CSV files', () => {
     const schedule = walletSchedule(snap(snapshot), forecastMonths(NOW, horizon))
     const reports = [wallet(inputs([...history(), exp('d1', 2000, '2026-12-02')], { budgets: [bud('food', 12000, DEC)] }))]
     if (o.second) reports.push(wallet(inputs([inc('v1', 1000, '2026-11-02'), exp('v2', 3000, '2026-11-03')], { categories: [{ id: 'food', walletId: 'w2', parentId: null, name: 'Food', kind: 'expense' }] }), W2))
-    const funds: FundsForecast = { months: forecastMonths(NOW, horizon).map((month, i) => ({ month, reserving: 100 * (i + 1), planned: i === 1 ? 4000 : 0 })), any: true }
+    const funds: FundsForecast = { months: forecastMonths(NOW, horizon).map((month, i) => ({ month, reserving: 100 * (i + 1), planned: i === 1 ? 4000 : 0 })), any: true, reservedNow: 0 }
     return ok(combineReports(reports, 'A', NOW, { w1: schedule, w2: walletSchedule(snap(), forecastMonths(NOW, horizon)) }, { w1: { funds } }, { horizon, useBudgets: o.useBudgets }))
   }
   const cents = (n: number) => (n / 100).toFixed(2)

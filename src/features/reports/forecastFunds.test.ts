@@ -95,7 +95,7 @@ describe('fundsForecast', () => {
     const r = fundsForecast([view(fund('a', monthly(1000, '2026-12-01'))), view(fund('b', monthly(250, '2026-12-20'))), view(fund('c'))], [], M3, TODAY)
     expect(reserving(r)).toEqual([1250, 1250, 1250])
     expect(fundsForecast([view(fund('c'))], [], M3, TODAY).any).toBe(false)
-    expect(fundsForecast([], undefined, M3, TODAY)).toEqual({ months: M3.map((month) => ({ month, reserving: 0, planned: 0 })), any: false })
+    expect(fundsForecast([], undefined, M3, TODAY)).toEqual({ months: M3.map((month) => ({ month, reserving: 0, planned: 0 })), any: false, reservedNow: 0 })
   })
   it('a 12-month horizon crosses the year end', () => {
     const f = fund('f1', { ...monthly(100, '2026-12-31'), target_amount_minor: 100000, target_date: '2027-11-30' })
@@ -108,6 +108,6 @@ describe('fundsForecast', () => {
     const a = view(fund('a', monthly(1000, '2026-12-01')))
     const b = view(fund('b', { ...monthly(500, '2026-12-02'), target_amount_minor: 700 }))
     expect(fundsForecast([a, b], [], M3, TODAY)).toEqual(fundsForecast([b, a], [], M3, TODAY))
-    expect(fundsForecast([a], [], [], TODAY)).toEqual({ months: [], any: false })
+    expect(fundsForecast([a], [], [], TODAY)).toEqual({ months: [], any: false, reservedNow: 0 })
   })
 })
