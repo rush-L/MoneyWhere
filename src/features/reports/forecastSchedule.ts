@@ -1,8 +1,12 @@
-import { add, monthEndDate, occurrenceKey, occurrencesUpTo, type Minor } from '../../domain/finance'
+import { add, monthEndDate, occurrenceKey, occurrencesUpTo, type Minor, type Participant } from '../../domain/finance'
 import { allocationFigures, type IncomePlan, type PlanLine } from '../incomePlans/incomePlans'
 import { handledPayments, paymentKey, planAmortization, planAmounts, planDates, planRate, type InstallmentPlan, type PaymentLink } from '../installments/installments'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { handledKeys, toRuleRef, type RecurringSnapshot } from '../recurring/recurring'
+import { templateSplitState } from '../recurring/recurringSplit'
+import { buildSplit } from '../split/splitForm'
+import type { WalletMode } from '../wallets/wallet'
+import { equalShare, shareMap } from './share'
 
 /**
  * What a wallet already knows is coming in the forecast months (spec 13.1 report 18): unhandled recurring income and spending, the interest of
@@ -149,40 +153,134 @@ export function plannedFromSchedule(input: Pick<ScheduleInput, 'rules' | 'skips'
   return { lines: [...byDest.values()], notPlanned, occurrences }
 }
 
-/**
- * One wallet's scheduled items for each forecast month (the current month first: it includes this month's items dated before today, nothing
- * earlier). null = the recurring snapshot predates installment plans, so the schedules are not known (the wallet is forecast from history only).
- */
-export function walletSchedule(input: ScheduleInput, months: readonly string[]): WalletScheduleResult | null {
+type Occurrence = ReturnType<typeof ruleOccurrences>[number]
+
+/** How a schedule's figures are shaped: whole wallets keep them as they are, My share replaces the recurring part and divides the per-category / per-account maps. */
+interface ScheduleShape {
+  /** One month's unhandled occurrences -> the recurring income and the recurring spending by the rule's RAW category. */
+  recurring: (occurrences: readonly Occurrence[]) => { income: Minor; spentByCategory: Map<string | null, Minor> }
+  /** A per-category or per-account map of the whole wallet -> the map as it counts. */
+  map: <K>(m: Map<K, Minor>) => Map<K, Minor>
+}
+
+const sumValues = (m: ReadonlyMap<unknown, Minor>): Minor => {
+  let total: Minor = 0
+  for (const v of m.values()) total = add(total, v)
+  return total
+}
+
+/** The whole wallet's recurring income and spending by raw category: every occurrence at the rule's amount. */
+function wholeRecurring(occurrences: readonly Occurrence[]) {
+  let income: Minor = 0
+  const spentByCategory = new Map<string | null, Minor>()
+  for (const { rule } of occurrences) {
+    if (rule.type === 'income') income = add(income, rule.amount_minor)
+    else {
+      const key = rule.category_id ?? null
+      spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, rule.amount_minor))
+    }
+  }
+  return { income, spentByCategory }
+}
+
+/** The one schedule path of walletSchedule and myWalletSchedule: only the `shape` differs, so there is no second formula. */
+function buildSchedule(input: ScheduleInput, months: readonly string[], shape: ScheduleShape): WalletScheduleResult | null {
   const { plans, planLinks } = input
   if (!plans || !planLinks) return null
   const handled = handledPayments(planLinks, input.items)
   return {
     months: months.map((month): ScheduleMonth => {
-      let income: Minor = 0
-      let spent: Minor = 0
-      const spentByCategory = new Map<string | null, Minor>()
-      for (const { rule } of ruleOccurrences(input, month)) {
-        if (rule.type === 'income') income = add(income, rule.amount_minor)
-        else {
-          spent = add(spent, rule.amount_minor)
-          const key = rule.category_id ?? null
-          spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, rule.amount_minor))
-        }
-      }
+      const rec = shape.recurring(ruleOccurrences(input, month))
+      const spentByCategory = new Map(rec.spentByCategory)
+      const spent = sumValues(rec.spentByCategory)
+      const interestByCategory = shape.map(loanInterestByCategory(plans, planLinks, month))
       let interest: Minor = 0
-      for (const [key, v] of loanInterestByCategory(plans, planLinks, month)) {
+      for (const [key, v] of interestByCategory) {
         interest = add(interest, v)
         spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, v))
       }
-      const paymentsByAccount = duePaymentsByAccount(plans, handled, month)
-      let payments: Minor = 0
-      for (const v of paymentsByAccount.values()) payments = add(payments, v)
-      return { month, income, spent, interest, payments, paymentsByAccount, spentByCategory }
+      const paymentsByAccount = shape.map(duePaymentsByAccount(plans, handled, month))
+      return { month, income: rec.income, spent, interest, payments: sumValues(paymentsByAccount), paymentsByAccount, spentByCategory }
     }),
-    leftByAccount: duePaymentsByAccount(plans, handled, null, months[0] ?? ''),
+    leftByAccount: shape.map(duePaymentsByAccount(plans, handled, null, months[0] ?? '')),
     planned: input.incomePlans ? plannedFromSchedule(input, input.incomePlans, months) : null,
   }
+}
+
+/**
+ * One wallet's scheduled items for each forecast month (the current month first: it includes this month's items dated before today, nothing
+ * earlier). null = the recurring snapshot predates installment plans, so the schedules are not known (the wallet is forecast from history only).
+ */
+export function walletSchedule(input: ScheduleInput, months: readonly string[]): WalletScheduleResult | null {
+  return buildSchedule(input, months, { recurring: wholeRecurring, map: (m) => m })
+}
+
+/** Who a wallet's My share is worked out for: the wallet's mode, its N current members, the user and the current members as split participants. */
+export interface ScheduleShare {
+  mode: WalletMode
+  n: number
+  userId: string
+  people: readonly Participant[]
+}
+
+export interface MyWalletSchedule {
+  schedule: WalletScheduleResult
+  /** A recurring split template no longer adds up after dropping a former member: the user's share as saved is used (the wallet is named). */
+  needsUpdate: boolean
+  /** A rule's template isn't saved on this device (an older snapshot): it counted as an equal share (the wallet is named). */
+  templateUnknown: boolean
+}
+
+/**
+ * The user's own scheduled items (spec 13.1 report 18, *My share*), in the same shape as walletSchedule; null when walletSchedule would be null. The planned
+ * list stays the whole wallet's (an allocation divides the full income). Loan interest, installment and loan payments and what is left to pay per account are the
+ * equal share in both modes, divided by largest remainder (shareMap) so they add up exactly.
+ *   Shared Log   every occurrence is the equal share (a template is ignored, as at confirm): the month's income and each category's spending, by largest remainder.
+ *   Split        each occurrence by the rule's split template as a confirmation would pre-fill it (buildSplit over today's members); no template: the whole amount when the
+ *                rule's payer is the user, nothing when it is another member, the equal share when it is left to whoever confirms; a template not saved here: the equal share.
+ */
+export function myWalletSchedule(input: ScheduleInput, months: readonly string[], share: ScheduleShare): MyWalletSchedule | null {
+  const flags = { needsUpdate: false, templateUnknown: false }
+  const equal = (amount: Minor) => equalShare(amount, share.n).share
+  const ofRule = (rule: Occurrence['rule']): Minor => {
+    const amount = rule.amount_minor
+    const template = rule.split_template
+    if (template === undefined) {
+      flags.templateUnknown = true
+      return equal(amount)
+    }
+    const unsplit = (): Minor => (rule.paid_by_user_id === share.userId ? amount : rule.paid_by_user_id === null ? equal(amount) : 0)
+    if (template === null) return unsplit()
+    const { state } = templateSplitState(template, share.people)
+    if (state.choice === 'none') return unsplit()
+    const built = buildSplit(state, amount, rule.paid_by_user_id, share.people, null)
+    if (!built.ok) {
+      flags.needsUpdate = true
+      return template.shares.find((x) => x.user_id === share.userId)?.amount_minor ?? 0
+    }
+    if (!built.split) return unsplit()
+    return built.split.shares.find((x) => x.user_id === share.userId)?.amount_minor ?? 0
+  }
+  const recurring: ScheduleShape['recurring'] = (occurrences) => {
+    if (share.mode === 'shared_log') {
+      const whole = wholeRecurring(occurrences)
+      return { income: equal(whole.income), spentByCategory: shareMap(whole.spentByCategory, share.n) }
+    }
+    let income: Minor = 0
+    const spentByCategory = new Map<string | null, Minor>()
+    for (const { rule } of occurrences) {
+      const mine = ofRule(rule)
+      if (rule.type === 'income') income = add(income, mine)
+      else {
+        const key = rule.category_id ?? null
+        spentByCategory.set(key, add(spentByCategory.get(key) ?? 0, mine))
+      }
+    }
+    return { income, spentByCategory }
+  }
+  const schedule = buildSchedule(input, months, { recurring, map: (m) => shareMap(m, share.n) })
+  if (!schedule) return null
+  return { schedule, ...flags }
 }
 
 /** One forecast month's scheduled money to and from one account. */

@@ -1,13 +1,15 @@
 import {
   accountBalance, add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, netBalances, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
-  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type SettlementAmounts, type SplitExpense, type Transaction, type WalletTotals,
+  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Participant, type SettlementAmounts, type SplitExpense, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
 import { FORMER_MEMBER, memberLabels } from '../wallets/membership'
 import { basisMonths, combineForecast, DEFAULT_HORIZON, FORECAST_HORIZONS, walletForecast, type ForecastHorizon, type ForecastOptions, type ForecastReport, type ForecastStatus, type ForecastWalletInput, type WalletForecast, type WalletToday } from './forecast'
-import type { WalletScheduleResult } from './forecastSchedule'
-import { isArchived, type Wallet, type WalletRole } from '../wallets/wallet'
+import type { MyWalletSchedule, WalletScheduleResult } from './forecastSchedule'
+import { isArchived, type Wallet, type WalletMode, type WalletRole } from '../wallets/wallet'
+import { combineMyForecast, type MyForecast } from './forecastShare'
+import { equalShare, shareMap } from './share'
 
 /** Server baseline of one wallet for Reports: its whole transaction history, categories and every budget. */
 export interface ReportInputs {
@@ -314,7 +316,8 @@ export interface RawSeries {
   color?: CategoryColor | null
 }
 
-export interface ReportWallet { id: string; name: string; currency: Currency }
+/** `mode` decides how *My share* of the Forecast is worked out (spec 13.1 report 18); absent = Shared Log. */
+export interface ReportWallet { id: string; name: string; currency: Currency; mode?: WalletMode }
 
 export interface WalletReport {
   wallet: ReportWallet
@@ -349,6 +352,20 @@ export interface WalletReport {
   splitToday: Minor | null
   /** Inputs of the Forecast (report 18); null together with netWorth (the wallet is then named and left out of the forecast). */
   forecast: WalletForecast | null
+  /**
+   * The user's own Forecast inputs (*My share*, report 18); null when `forecast` is null, or the saved data has no member list or split balance, or (Split mode) no payers
+   * or usable splits: the wallet is then named and left out of *My share* of the Forecast, never counted in full.
+   */
+  forecastMine: MyForecastWallet | null
+}
+
+/** One wallet's *My share* of the Forecast (spec 13.1 report 18): the wallet's mode and N, today's members (for recurring split templates) and the inputs over the user's share. */
+export interface MyForecastWallet {
+  mode: WalletMode
+  memberCount: number
+  /** The wallet's current members as split participants (id = user id, name = display name, else Member). */
+  people: Participant[]
+  forecast: WalletForecast
 }
 
 /** The user's share of a wallet over the window: monthly figures, category series and the same months a year earlier. */
@@ -479,6 +496,13 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
   const mine = mineBase ? { ...mineBase, budgeted: myBudgeted } : null
   const splitNet = userId && splits && settlements ? buildSplitNet(rows, splits, settlements, months, userId, now) : null
   const firstDate = rows.reduce<string | null>((min, r) => (min === null || r.date < min ? r.date : min), null)
+  const forecast = netWorth && accounts ? buildForecast(rows, categories, budgets, accounts, firstDate, now) : null
+  const splitToday = userId && splits && settlements ? (buildSplitNet(rows, splits, settlements, [currentMonth(now)], userId, now)[0] ?? 0) : null
+  const memberCount = Array.isArray(members) && members.length > 0 ? members.length : null
+  const mode = wallet.mode ?? 'shared_log'
+  const forecastMine = forecast && userId && members && splits && memberCount !== null && splitToday !== null && (mode === 'shared_log' || mine !== null)
+    ? buildMyForecast({ rows, categories, firstDate, now, mode, userId, splits, splitToday, whole: forecast, memberCount, people: members.map((m) => ({ id: m.userId, name: m.displayName?.trim() || 'Member' })) })
+    : null
   return {
     wallet,
     months: figures,
@@ -490,11 +514,12 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     firstMonth: firstDate === null ? null : `${firstDate.slice(0, 7)}-01`,
     members: memberData ? buildWalletMembers(rows, categories, months, members, splits) : null,
     accounts: netWorth ? buildAccountAnalysis(wallet, netWorth, rows, months) : null,
-    memberCount: Array.isArray(members) && members.length > 0 ? members.length : null,
+    memberCount,
     mine,
     splitNet,
-    splitToday: userId && splits && settlements ? (buildSplitNet(rows, splits, settlements, [currentMonth(now)], userId, now)[0] ?? 0) : null,
-    forecast: netWorth && accounts ? buildForecast(rows, categories, budgets, accounts, firstDate, now) : null,
+    splitToday,
+    forecast,
+    forecastMine,
   }
 }
 
@@ -504,35 +529,77 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
  */
 function buildForecast(rows: readonly ReportRow[], categories: readonly Category[], budgets: readonly Budget[], accounts: readonly ReportAccount[], firstDate: string | null, now: Date): WalletForecast {
   const current = buildWalletNetWorth(accounts, rows, [currentMonth(now)], now).months[0]
-  const today = current?.totals.netWorth ?? 0
   const todayMoney: WalletToday = {
     totalBalance: current?.totals.totalBalance ?? 0,
     cards: (current?.accounts ?? []).filter((a) => a.type === 'credit_card').map((a) => ({ id: a.id, name: a.name, owed: a.balanceMinor < 0 ? sub(0, a.balanceMinor) : 0 })),
     loanAccountIds: (current?.accounts ?? []).filter((a) => a.type === 'loan').map((a) => a.id),
     assets: (current?.accounts ?? []).filter((a) => a.type !== 'credit_card' && a.type !== 'loan').map((a) => ({ id: a.id, name: a.name, balance: a.balanceMinor })),
   }
+  return forecastOver({
+    rows, links: hasScheduleLinks(rows), firstMonth: monthOfDate(firstDate), categories, budgets: [...budgets], spentOf: spentLookup(rows, categories), netWorth: current?.totals.netWorth ?? 0, today: todayMoney, now,
+  })
+}
+
+const monthOfDate = (date: string | null): string | null => (date === null ? null : `${date.slice(0, 7)}-01`)
+
+/**
+ * The one path of the Forecast inputs, whole wallet and *My share* alike: `rows` are the rows the figures are worked out over (the wallet's, or the user's share rows) and
+ * `equal` (Shared Log My share) divides each month's income equally and each category's spending by largest remainder, the month's Total Spent being the sum of the shared
+ * categories so they add up exactly. No second formula.
+ */
+function forecastOver(o: { rows: readonly ReportRow[]; links: boolean; firstMonth: string | null; categories: readonly Category[]; budgets: Budget[]; spentOf: (month: string, categoryId: string) => Minor; netWorth: Minor; today: WalletToday; now: Date; equal?: number }): WalletForecast {
+  const { rows, categories, now, equal } = o
   const usual = rows.filter((r) => !isScheduledRow(r)) // what the schedules do not already cover
-  const firstMonth = firstDate === null ? null : `${firstDate.slice(0, 7)}-01`
-  const basis = basisMonths(firstMonth, now)
+  const basis = basisMonths(o.firstMonth, now)
   const cur = currentMonth(now)
+  const spendMap = (rs: readonly ReportRow[], m: string): Map<string, Minor> => {
+    const raw = spendingByBudgetCategory(rs, categories, m)
+    return equal === undefined ? raw : shareMap(raw, equal)
+  }
+  const spentOfMonth = (rs: readonly ReportRow[], m: string): Minor => [...spendMap(rs, m).values()].reduce((t, v) => add(t, v), 0)
+  const incomeOf = (rs: readonly ReportRow[], m: string): Minor => (equal === undefined ? monthlyIncome(rs, m) : equalShare(monthlyIncome(rs, m), equal).share)
   const byCategory = {
     categories: categories.map((c) => ({ id: c.id, name: c.name, parentId: c.parentId })),
-    usualByMonth: basis.map((m) => spendingByBudgetCategory(usual, categories, m)),
-    allByMonth: basis.map((m) => spendingByBudgetCategory(rows, categories, m)),
-    soFar: spendingByBudgetCategory(rows, categories, cur),
-    usualSoFar: spendingByBudgetCategory(usual, categories, cur),
-    budgets: [...budgets],
-    spentOf: spentLookup(rows, categories),
+    usualByMonth: basis.map((m) => spendMap(usual, m)),
+    allByMonth: basis.map((m) => spendMap(rows, m)),
+    soFar: spendMap(rows, cur),
+    usualSoFar: spendMap(usual, cur),
+    budgets: o.budgets,
+    spentOf: o.spentOf,
   }
   return walletForecast(
-    firstMonth,
-    (m) => ({ income: monthlyIncome(rows, m), spent: spentIn(rows, categories, m) }),
-    today,
+    o.firstMonth,
+    (m) => ({ income: incomeOf(rows, m), spent: spentOfMonth(rows, m) }),
+    o.netWorth,
     now,
-    { figures: (m) => ({ income: monthlyIncome(usual, m), spent: spentIn(usual, categories, m) }), links: hasScheduleLinks(rows) },
+    { figures: (m) => ({ income: incomeOf(usual, m), spent: spentOfMonth(usual, m) }), links: o.links },
     byCategory,
-    todayMoney,
+    o.today,
   )
+}
+
+/**
+ * The user's own Forecast inputs (spec 13.1 report 18, *My share*) through the same forecastOver as the whole wallet. Shared Log: each month's whole figure divided equally among
+ * the N current members (per-category by largest remainder). Split: the user's share rows of report 13 (`myRows`), the usual ones those not scheduled. In both: the basis months,
+ * first month and schedule links are the WALLET's; budgets never apply (no budgets, nothing spent); Net Worth today is the equal share plus the user's split balance; Total Balance
+ * and the card balances are the equal share (cards by largest remainder); loan accounts stay, asset accounts are not listed (One account is never My share).
+ */
+function buildMyForecast(o: { rows: readonly ReportRow[]; categories: readonly Category[]; firstDate: string | null; now: Date; mode: WalletMode; userId: string; splits: readonly Pick<SplitExpense, 'id' | 'shares'>[]; splitToday: Minor; whole: WalletForecast; memberCount: number; people: Participant[] }): MyForecastWallet {
+  const { whole, memberCount: n } = o
+  const cards = shareMap(new Map(whole.cards.map((c) => [c.id, c.owed])), n)
+  const forecast = forecastOver({
+    rows: o.mode === 'split' ? myRows(o.rows, o.splits, o.userId) : o.rows,
+    links: whole.links,
+    firstMonth: monthOfDate(o.firstDate),
+    categories: o.categories,
+    budgets: [],
+    spentOf: () => 0,
+    netWorth: add(equalShare(whole.netWorth, n).share, o.splitToday),
+    today: { totalBalance: equalShare(whole.totalBalance, n).share, cards: whole.cards.map((c) => ({ ...c, owed: cards.get(c.id) ?? 0 })), loanAccountIds: whole.loanAccountIds, assets: [] },
+    now: o.now,
+    equal: o.mode === 'split' ? undefined : n,
+  })
+  return { mode: o.mode, memberCount: n, people: o.people, forecast: { ...forecast, splitToday: o.splitToday } }
 }
 
 /** Total Spent of one month: the sum of spendingByBudgetCategory, exactly what summarizeBudgets reports as totalSpent. */
@@ -765,6 +832,8 @@ export interface CombinedReport {
   accounts: AccountAnalysis[]
   /** The Forecast (report 18): the current month and the following ones up to the horizon, from the included wallets' history. */
   forecast: ForecastReport
+  /** *My share* of the Forecast (report 18): the user's own forecast from each wallet's `forecastMine` inputs and `mySchedules`. */
+  forecastMine: MyForecast
   multiWallet: boolean
   hasTransactions: boolean
   hasBudgets: boolean
@@ -922,7 +991,7 @@ export const forecastInputs = (reports: readonly WalletReport[], schedules: Read
   reports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, forecast: r.forecast, schedule: schedules[r.wallet.id] ?? null, ...status[r.wallet.id] }))
 
 /** Sum of per-wallet figures (never a second formula). Different currencies are never added. `userId` is the signed-in user ("You" in the member reports); `now` sets the forecast's months; `forecast` its horizon and Use my budgets choice. */
-export function combineReports(reports: readonly WalletReport[], userId = '', now = new Date(), schedules: Readonly<Record<string, WalletScheduleResult | null>> = {}, status: Readonly<Record<string, ForecastStatus>> = {}, forecast: ForecastOptions = {}): Combined {
+export function combineReports(reports: readonly WalletReport[], userId = '', now = new Date(), schedules: Readonly<Record<string, WalletScheduleResult | null>> = {}, status: Readonly<Record<string, ForecastStatus>> = {}, forecast: ForecastOptions = {}, mySchedules: Readonly<Record<string, MyWalletSchedule | null>> = {}): Combined {
   const [first, ...rest] = reports
   if (!first) return { kind: 'none' }
   const currencies = [...new Set(reports.map((r) => r.wallet.currency))]
@@ -943,6 +1012,7 @@ export function combineReports(reports: readonly WalletReport[], userId = '', no
     mine: combineMine(reports, months.map((m) => m.month), multi),
     accounts: reports.flatMap((r) => r.accounts ?? []),
     forecast: combineForecast(forecastInputs(reports, schedules, status), now, forecast),
+    forecastMine: combineMyForecast(reports, mySchedules, status, now, { horizon: forecast.horizon }),
     multiWallet: multi,
     hasTransactions: months.some((m) => m.income !== 0 || m.spent !== 0),
     hasBudgets: budgets.some((b) => b.length > 0),

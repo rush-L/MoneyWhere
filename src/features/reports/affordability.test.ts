@@ -62,6 +62,7 @@ const fc = (o: Spec = {}): ForecastReport => {
     cardsAtMinimum: o.cards ?? 0,
     cardsInFullAtMinimum: [],
     loadingFunds: false,
+    splitToday: 0,
   }
 }
 const ask = (f: ForecastReport, amount: number, o: Partial<AffordInput> = {}): AffordAnswer & { breakdown: WalletsBreakdown } => {

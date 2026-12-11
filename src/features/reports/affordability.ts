@@ -1,8 +1,8 @@
 import { add, assertMinor, formatPeso, parseMinor, sub, type Minor } from '../../domain/finance'
 import { monthLabel } from '../budgets/budget'
 import type { ForecastReport } from './forecast'
+import type { MyForecast } from './forecastShare'
 import type { AffordBuffer } from './report'
-import { equalShare } from './share'
 
 /**
  * Can I afford this? (spec 13.1 report 20): whether an amount fits the selected wallets' money after what the Forecast already knows is coming. Pure and
@@ -40,8 +40,8 @@ export interface WalletsBreakdown {
   /** Free money by the end of the lowest point's month (My share: the user's free money). */
   free: Minor
   cardsMode: AffordCards
-  /** My share only: the whole wallets' free money, the user's equal share of it and the split balance, which add up to `free`. */
-  share?: { whole: Minor; equal: Minor; split: Minor }
+  /** My share only: the user's split balance today (positive = owed to them), already inside `free` and the lines above it (it is part of My share of Net Worth, not of Total Balance). */
+  share?: { split: Minor }
 }
 
 /** One asset account's money up to the lowest point's month. */
@@ -152,11 +152,14 @@ function answerFromSeries(s: { free: readonly Minor[]; months: readonly string[]
 
 type Delta = { income: Minor; spending: Minor; loanPayments: Minor; cardPayments: Minor; reserving: Minor; net: Minor }
 
-/** One forecast's free money at the end of each month: Spendable now - cards + each month's net (this month: what is still expected). */
+/**
+ * One forecast's free money at the end of each month: Spendable now - cards + each month's net (this month: what is still expected). In My share the start
+ * also adds the user's split balance today (`f.splitToday`, 0 for whole wallets).
+ */
 export function freeSeries(f: ForecastReport, cards: AffordCards) {
   const spendableNow = sub(f.todayTotalBalance, f.reservedNow)
   const cardsToPay = cards === 'minimum' ? f.cardsAtMinimum : f.cardsToPay
-  const base = sub(spendableNow, cardsToPay)
+  const base = add(sub(spendableNow, cardsToPay), f.splitToday)
   // Per month deltas (this month: what is still expected).
   const deltas = f.months.map((m, i): Delta => {
     const s = f.scheduled[i]
@@ -223,74 +226,17 @@ export function affordability(f: ForecastReport, input: AffordInput): AffordResu
   }
 }
 
-/** One wallet as My share needs it: its own forecast, the number of its current members and the user's split balance today (null = not saved on this device). */
-export interface ShareWalletInput {
-  name: string
-  forecast: ForecastReport
-  memberCount: number | null
-  splitToday: Minor | null
-}
-
 /**
- * The user's own answer (My share): per wallet the free money divided equally among its current members (toward zero) plus the user's split balance today,
- * summed over the wallets (the same equal + split rule as My share of Net Worth). A wallet without a member list or a split balance is named and left out, never counted
- * in full; none left = `noShare`. The buffer is the sum of each wallet's equal share of next month's Expected spending. `forecastOmitted` are wallets the Forecast leaves out.
+ * The user's own answer (My share, spec 13.1 report 20): the same computation as `affordability` over the user's own Forecast (report 18, *My share*), whose start already holds
+ * the user's share of Total Balance, Reserved and the cards, plus the user's split balance today. The buffer is the user's Expected spending of next month. A wallet left out of
+ * My share of the forecast is named (`shareOmitted`); none left = `noShare`.
  */
-export function affordabilityMine(wallets: readonly ShareWalletInput[], input: AffordInput, forecastOmitted: readonly string[] = []): AffordResult {
-  try {
-    const shareOmitted = wallets.filter((w) => w.memberCount === null || w.splitToday === null).map((w) => w.name)
-    const included = wallets.flatMap((w) => (w.memberCount !== null && w.splitToday !== null ? [{ w, n: w.memberCount, split: w.splitToday }] : []))
-    const first = included[0]
-    if (!first) return { kind: 'noShare', omitted: shareOmitted }
-    const cards = input.cards ?? 'full'
-    const months = first.w.forecast.months.map((m) => m.month)
-    if (months.length === 0) return { kind: 'error' }
-    const parts = included.map((x) => ({ ...x, fs: freeSeries(x.w.forecast, cards) }))
-    const mine = months.map((_, i) => parts.reduce((t, p) => add(t, add(equalShare(p.fs.free[i] ?? 0, p.n).share, p.split)), 0))
-    const buffer = input.buffer === 'month' ? parts.reduce((t, p) => add(t, equalShare(p.w.forecast.months[1]?.spent ?? 0, p.n).share), 0) : 0
-    const r = answerFromSeries({ free: mine, months, amount: input.amount, monthIndex: input.monthIndex, buffer, bufferChoice: input.buffer })
-    const at = r.lowestIndex
-    const sum = (pick: (p: (typeof parts)[number]) => Minor) => parts.reduce((t, p) => add(t, pick(p)), 0)
-    const lines = parts.map((p) => linesUpTo(p.fs.deltas, at))
-    const lineSum = (pick: (l: (typeof lines)[number]) => Minor) => lines.reduce((t, l) => add(t, pick(l)), 0)
-    const shareLeftovers = parts.flatMap((p) => {
-      const rem = equalShare(p.fs.free[at] ?? 0, p.n).remainder
-      return rem === 0 ? [] : [{ walletName: p.w.name, amount: Math.abs(rem) }]
-    })
-    const { lowest, ...rest } = r
-    return {
-      kind: 'answer',
-      mode: 'share',
-      ...rest,
-      breakdown: {
-        kind: 'wallets',
-        spendableNow: sum((p) => p.fs.spendableNow),
-        totalBalance: sum((p) => p.w.forecast.todayTotalBalance),
-        reserved: sum((p) => p.w.forecast.reservedNow),
-        cardsToPay: sum((p) => p.fs.cardsToPay),
-        income: lineSum((l) => l.income),
-        spending: lineSum((l) => l.spending),
-        loanPayments: lineSum((l) => l.loanPayments),
-        cardPayments: lineSum((l) => l.cardPayments),
-        reserving: lineSum((l) => l.reserving),
-        free: lowest,
-        cardsMode: cards,
-        share: { whole: sum((p) => p.fs.free[at] ?? 0), equal: sum((p) => equalShare(p.fs.free[at] ?? 0, p.n).share), split: sum((p) => p.split) },
-      },
-      noHistory: parts.every((p) => p.w.forecast.basis.length === 0),
-      omitted: unique([...forecastOmitted, ...parts.flatMap((p) => p.w.forecast.omitted)]),
-      historyOnly: unique(parts.flatMap((p) => p.w.forecast.historyOnly)),
-      fundsMissing: unique(parts.flatMap((p) => p.w.forecast.fundsMissing)),
-      loadingFunds: parts.some((p) => p.w.forecast.loadingFunds),
-      cardsInFull: cards === 'minimum' ? unique(parts.flatMap((p) => p.w.forecast.cardsInFullAtMinimum)) : [],
-      shareOmitted,
-      shareLeftovers,
-      accountHistoryOnly: false,
-    }
-  } catch (e) {
-    if (e instanceof RangeError) return { kind: 'error' }
-    throw e
-  }
+export function affordabilityMine(my: MyForecast, input: AffordInput): AffordResult {
+  if (my.none || my.included === 0) return { kind: 'noShare', omitted: my.omitted }
+  const r = affordability(my.forecast, input)
+  if (r.kind !== 'answer') return r
+  const breakdown: AffordBreakdown = r.breakdown.kind === 'wallets' ? { ...r.breakdown, share: { split: my.forecast.splitToday } } : r.breakdown
+  return { ...r, mode: 'share', shareOmitted: my.omitted, shareLeftovers: [], breakdown }
 }
 
 /** What one account's check needs: its money today and the scheduled money to and from it, one entry per forecast month (index 0 = what is still to come this month). */
@@ -412,7 +358,7 @@ export const VERDICT_TONE: Record<AffordVerdict, 'good' | 'caution' | 'info'> = 
 
 export const AFFORD_ESTIMATE_NOTE = 'An estimate from your balances and the Forecast below; nothing is recorded.'
 export const AFFORD_SHARED_NOTE = "In Whole wallets, shared wallets count in full (the whole wallet's money and commitments)."
-export const AFFORD_SHARE_NOTE = "My share: each wallet's free money is divided equally among its current members, plus what you're owed and minus what you owe in split wallets, as in My share of Net Worth."
+export const AFFORD_SHARE_NOTE = "My share: your share of each wallet's money and of its Forecast, plus what you're owed and minus what you owe in split wallets, as in My share of Net Worth and the Forecast."
 export const AFFORD_MINIMUM_NOTE = "Paying only the minimum leaves the rest of the card balance owed and interest will follow. Later statements' minimums aren't counted."
 export const AFFORD_ACCOUNT_NOTE = "For one account only what is scheduled to or from it counts. The wallet's usual income and spending and its card balances aren't split by account."
 export const AFFORD_ACCOUNT_SHARE_NOTE = "My share doesn't apply to one account: it is checked in full."
