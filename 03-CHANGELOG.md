@@ -12,7 +12,7 @@ Implements spec section 9.7.2, with the changed parts of 9.7.1, 14, 21 and 25 (s
   - Uploads run in the same sync run, after the outbox, only when it finished cleanly and the device is online. They only ever go for the run's user, re-checked before each file. A receipt waits while its transaction's queued create is in the outbox, in any status. The upload is the existing `receiptService.add` with the stable id. `add_receipt` is idempotent on that id, and an upload answered 409 *already exists* counts as success.
   - A lost connection or a temporary error stops the run, and the next sync trigger retries. After 5 attempts, or at once for a refusal (MWR01–05, MW002, 42501, 23505, Storage 403/413/415), the receipt becomes **Not uploaded**. The Transactions panel *Receipts not uploaded (N)* offers Retry and Discard, and Discard asks first. The sync badge counts these receipts.
   - Each row shows *N receipts on this device · upload after sync* (queued) or *· waiting to upload*. Dismissing a never-saved create turns its receipts Not uploaded. Deleting the transaction removes them, and the delete confirmation says so.
-  - Like outbox items, kept receipts stay across sign-out and are never shown or sent for another user. Account deletion is refused while any are kept.
+  - Like outbox items, kept receipts stay across sign-out and are never shown or sent for another user. The user chose this over purging at sign-out, because a purge would drop a picked receipt, silently on an expiry or a sign-out from another tab. Account deletion is refused while any are kept.
 - **Code:**
   - New: `offline/receipts/receiptQueue.ts`, `offline/sync/uploadQueuedReceipts.ts` and `receipts/QueuedReceiptsPanel.tsx`.
   - `receiptService.add` takes an optional id, and `ReceiptError` gains `kind` (network / transient / permanent).
@@ -31,7 +31,10 @@ Implements spec section 9.7.2, with the changed parts of 9.7.1, 14, 21 and 25 (s
   - On real Storage, re-adding with the same id returned the same path, and a second upload answered statusCode 409 *The resource already exists*.
   - At 320 px, and at 360–1440 px in same-origin iframes (the tab would not resize past 320): no page overflow, and the panel's buttons are 44 px.
   - Cleanup: receipts, the wallet and the user were deleted (`delete_my_account`, and sign-in was then refused). A DEV query found 0 mwb42 users and 0 wallets.
-- **Follow-up (pre-existing, batch/39):** Save stays enabled while a picked photo is still being prepared (*Working…*). Files that finish preparing after the save stay picked and attach to the next transaction. This was seen in the browser check.
+- **Fixed (pre-existing since batch/39, found in the browser check):** Save stayed enabled while a picked photo was still being prepared (*Working…*), so a photo that finished after the save stayed picked and attached to the next transaction.
+  - `PickReceipts` now reports preparing (`onPreparing`), and the form disables Save (*Preparing receipts…*) and refuses a submit meanwhile.
+  - Clearing the list (a save or a dismissed confirmation) bumps `resetKey`, and files that finish later are dropped.
+  - Two new `PickReceipts` tests failed before the fix and pass after it.
 
 ## Loans: shorten the term, undo-payoff safety (2026-12-11)
 
