@@ -1,5 +1,7 @@
 import { add, assertMinor, sub, type Minor } from '../../domain/finance'
-import { currentMonth, shiftMonth } from '../budgets/budget'
+import { currentMonth, shiftMonth, type Budget } from '../budgets/budget'
+import { walletCategoryPlan } from './forecastCategories'
+import type { FundsForecast } from './forecastFunds'
 import type { PlannedLine, WalletScheduleResult } from './forecastSchedule'
 
 /**
@@ -8,8 +10,35 @@ import type { PlannedLine, WalletScheduleResult } from './forecastSchedule'
  * second formula here: only averaging, the still-expected part of this month and the running Net Worth.
  */
 
-export const FORECAST_MONTHS = 3
+/** The horizons of the Forecast: how many months are forecast, counting the current month. */
+export const FORECAST_HORIZONS = [3, 6, 12] as const
+export type ForecastHorizon = (typeof FORECAST_HORIZONS)[number]
+export const DEFAULT_HORIZON: ForecastHorizon = 3
+export const FORECAST_MONTHS = DEFAULT_HORIZON
 export const BASIS_MONTHS = 3
+
+/** A category as the forecast needs it. */
+export interface ForecastCategory {
+  id: string
+  name: string
+  parentId: string | null
+}
+
+/** One wallet's per-category inputs (top-level category ids, subcategories rolled up as in Budgets). */
+export interface ForecastCategoryData {
+  categories: ForecastCategory[]
+  /** Spending per top-level category in each basis month (same order as `basis`): the unscheduled transactions only, and all of them. */
+  usualByMonth: ReadonlyMap<string, Minor>[]
+  allByMonth: ReadonlyMap<string, Minor>[]
+  /** This month's spending so far per top-level category: all transactions, and the unscheduled ones. */
+  soFar: ReadonlyMap<string, Minor>
+  usualSoFar: ReadonlyMap<string, Minor>
+  /** The wallet's budgets of every month, and the actual spending of a category in a month (for the carry-over of past months). */
+  budgets: Budget[]
+  spentOf: (month: string, categoryId: string) => Minor
+}
+
+export const NO_CATEGORY_DATA: ForecastCategoryData = { categories: [], usualByMonth: [], allByMonth: [], soFar: new Map(), usualSoFar: new Map(), budgets: [], spentOf: () => 0 }
 
 /** One wallet's inputs to the forecast. */
 export interface WalletForecast {
@@ -31,6 +60,8 @@ export interface WalletForecast {
   links: boolean
   /** Today's Net Worth (the Net Worth report's current month). */
   netWorth: Minor
+  /** The per-category inputs (Spending by category, Use my budgets). Without them (empty) only Other scheduled is listed per category. */
+  byCategory: ForecastCategoryData
 }
 
 type Figures = (month: string) => { income: Minor; spent: Minor }
@@ -49,15 +80,15 @@ export function basisMonths(firstMonth: string | null, now = new Date()): string
   return Array.from({ length: BASIS_MONTHS }, (_, i) => shiftMonth(cur, i - BASIS_MONTHS)).filter((m) => m >= firstMonth)
 }
 
-/** The forecast months: the current month and the next two. */
-export const forecastMonths = (now = new Date()): string[] => Array.from({ length: FORECAST_MONTHS }, (_, i) => shiftMonth(currentMonth(now), i))
+/** The forecast months: the current month and the following ones up to the horizon (default 3). */
+export const forecastMonths = (now = new Date(), horizon: ForecastHorizon = DEFAULT_HORIZON): string[] => Array.from({ length: horizon }, (_, i) => shiftMonth(currentMonth(now), i))
 
 /**
  * One wallet's forecast from its per-month figures (`figures(month)` = that month's Monthly Income and Total Spent). `usual` = the same figures
  * over the unscheduled transactions only, and whether the saved data has the links to tell them apart; without it the usual figures equal the
  * whole-history ones and `links` is false.
  */
-export function walletForecast(firstMonth: string | null, figures: Figures, netWorth: Minor, now = new Date(), usual?: { figures: Figures; links: boolean }): WalletForecast {
+export function walletForecast(firstMonth: string | null, figures: Figures, netWorth: Minor, now = new Date(), usual?: { figures: Figures; links: boolean }, byCategory: ForecastCategoryData = NO_CATEGORY_DATA): WalletForecast {
   const basis = basisMonths(firstMonth, now)
   const cur = currentMonth(now)
   const u = usual?.figures ?? figures
@@ -81,6 +112,7 @@ export function walletForecast(firstMonth: string | null, figures: Figures, netW
     usualSoFarSpent: usual0.spent,
     links: usual?.links ?? false,
     netWorth,
+    byCategory,
   }
 }
 
@@ -112,9 +144,34 @@ export interface WalletPlanned {
   occurrences: number
 }
 
+/** One line of the Spending by category table. */
+export interface ForecastCategoryRow {
+  key: string
+  walletId: string
+  walletName: string
+  /** null = Other scheduled. */
+  categoryId: string | null
+  name: string
+  /** Forecast from a budget in at least one month (Use my budgets). */
+  budget: boolean
+  /** Expected spending per forecast month; this month = So far + Still expected. */
+  months: Minor[]
+  total: Minor
+}
+
+/** The reserved-funds lines of one forecast month, summed over the wallets with funds data (advisory: never in income, spending, net or Net Worth). */
+export interface ForecastFundsMonth {
+  month: string
+  reserving: Minor
+  planned: Minor
+}
+
 export interface ForecastReport {
-  /** The current month and the next two. */
+  /** The forecast months: the current month and the following ones up to the horizon. */
   months: ForecastMonth[]
+  horizon: ForecastHorizon
+  /** Whether categories with a budget were forecast from it. */
+  useBudgets: boolean
   /** Every basis month used by any included wallet, oldest first; empty = not enough history (the empty state). */
   basis: string[]
   /** The current month: recorded so far, and what is still expected. */
@@ -134,12 +191,25 @@ export interface ForecastReport {
   planned: WalletPlanned[]
   /** Wallets in scheduled mode whose plans couldn't be loaded (named; not those still loading). */
   plansMissing: string[]
+  /** Expected spending per top-level category (and Other scheduled) and wallet; rows with nothing expected are left out. */
+  categories: ForecastCategoryRow[]
+  /** Per forecast month the sum of `categories`: always equal to `months[i].spent`. */
+  categoryTotals: Minor[]
+  /** Reserved funds lines per forecast month (advisory), summed over the included wallets with funds data. */
+  funds: ForecastFundsMonth[]
+  /** Some included wallet has a fund with a schedule or a target date in the horizon. */
+  hasFunds: boolean
+  /** Included wallets whose funds can't be loaded and have no snapshot (named; not those still loading). */
+  fundsMissing: string[]
 }
 
-/** Loading flags of a wallet's schedule data: a wallet still loading is forecast from history but not named. */
+/** Loading flags and funds of a wallet's data: a wallet still loading is forecast from history but not named. */
 export interface ForecastStatus {
   scheduleLoading?: boolean
   plansLoading?: boolean
+  /** The wallet's reserved-funds lines (see fundsForecast); null = its funds are not known (named unless still loading). */
+  funds?: FundsForecast | null
+  fundsLoading?: boolean
 }
 
 export interface ForecastWalletInput extends ForecastStatus {
@@ -149,6 +219,13 @@ export interface ForecastWalletInput extends ForecastStatus {
   schedule?: WalletScheduleResult | null
 }
 
+export interface ForecastOptions {
+  /** How many months are forecast, the current one included (default 3). */
+  horizon?: ForecastHorizon
+  /** Forecast a category with a budget from its budget (default false: usual spending). */
+  useBudgets?: boolean
+}
+
 const clampZero = (n: Minor): Minor => (n < 0 ? 0 : n)
 
 /**
@@ -156,26 +233,27 @@ const clampZero = (n: Minor): Minor => (n < 0 ? 0 : n)
  *
  * A wallet in scheduled mode (its schedule and links are known) per forecast month: expected = usual + scheduled (income; spending + loan interest).
  * Otherwise (history only) expected = the whole-history average. This month's Still expected = max(0, usual − the usual part of So far) + this month's
- * unhandled scheduled items (history only: max(0, average − So far)), and its Expected = So far + Still expected. Projected Net Worth = today's Net Worth
- * + this month's still-expected net, then each later month's expected net. Installment and loan payments are shown only.
+ * unhandled scheduled items (history only: max(0, average − So far)), and its Expected = So far + Still expected. Spending is worked out per top-level
+ * category (see walletCategoryPlan: the never-below-zero is applied per category) and added up; with `useBudgets` a category with a budget is forecast
+ * from it. Projected Net Worth = today's Net Worth + this month's still-expected net, then each later month's expected net. Installment and loan
+ * payments and the reserved-funds lines are shown only.
  */
-export function combineForecast(wallets: readonly ForecastWalletInput[], now = new Date()): ForecastReport {
-  const months = forecastMonths(now)
+export function combineForecast(wallets: readonly ForecastWalletInput[], now = new Date(), options: ForecastOptions = {}): ForecastReport {
+  const horizon = options.horizon ?? DEFAULT_HORIZON
+  const useBudgets = options.useBudgets === true
+  const months = forecastMonths(now, horizon)
   const included = wallets.flatMap((w) => (w.forecast ? [{ w, f: w.forecast }] : []))
   const sumOf = (pick: (x: (typeof included)[number]) => Minor) => included.reduce((t, x) => add(t, pick(x)), 0)
   const scheduledMode = (x: (typeof included)[number]) => (x.w.schedule && x.f.links ? x.w.schedule : null)
   const at = (x: (typeof included)[number], i: number) => scheduledMode(x)?.months[i] ?? null
+  const plans = included.map((x) => ({ x, plan: walletCategoryPlan(x.f, scheduledMode(x), months, useBudgets) }))
 
   const remaining = {
     income: sumOf((x) => {
       const s = scheduledMode(x)
       return s ? add(clampZero(sub(x.f.usualIncome, x.f.usualSoFarIncome)), at(x, 0)?.income ?? 0) : clampZero(sub(x.f.income, x.f.soFarIncome))
     }),
-    spent: sumOf((x) => {
-      const s = scheduledMode(x)
-      const m = at(x, 0)
-      return s ? add(clampZero(sub(x.f.usualSpent, x.f.usualSoFarSpent)), add(m?.spent ?? 0, m?.interest ?? 0)) : clampZero(sub(x.f.spent, x.f.soFarSpent))
-    }),
+    spent: plans.reduce((t, p) => add(t, p.plan.still), 0),
   }
   const soFar = { income: sumOf((x) => x.f.soFarIncome), spent: sumOf((x) => x.f.soFarSpent) }
   const todayNetWorth = sumOf((x) => x.f.netWorth)
@@ -188,23 +266,31 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
       spent = add(soFar.spent, remaining.spent)
     } else {
       income = sumOf((x) => (scheduledMode(x) ? add(x.f.usualIncome, at(x, i)?.income ?? 0) : x.f.income))
-      spent = sumOf((x) => {
-        const m = at(x, i)
-        return scheduledMode(x) ? add(x.f.usualSpent, add(m?.spent ?? 0, m?.interest ?? 0)) : x.f.spent
-      })
+      spent = plans.reduce((t, p) => p.plan.rows.reduce((u, r) => add(u, r.months[i] ?? 0), t), 0)
     }
     const net = sub(income, spent)
     if (i > 0) running = add(running, net)
     return { month, income, spent, net, netWorth: running }
   })
 
+  const categories = plans
+    .flatMap(({ x, plan }) => plan.rows.map((r): ForecastCategoryRow => {
+      const walletId = x.w.id ?? x.w.name
+      return { key: `${walletId}|${r.categoryId ?? ''}`, walletId, walletName: x.w.name, categoryId: r.categoryId, name: r.name, budget: r.budget, months: months.map((_, i) => r.months[i] ?? 0), total: r.months.reduce((t, v) => add(t, v), 0) }
+    }))
+    .filter((r) => r.total !== 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name) || a.walletName.localeCompare(b.walletName) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+
   const scheduledWallets = included.filter((x) => scheduledMode(x))
   const planned = scheduledWallets.flatMap((x): WalletPlanned[] => {
     const p = x.w.schedule?.planned
     return p ? [{ walletId: x.w.id ?? x.w.name, walletName: x.w.name, lines: p.lines, notPlanned: p.notPlanned, occurrences: p.occurrences }] : []
   })
+  const withFunds = included.flatMap((x) => (x.w.funds ? [x.w.funds] : []))
   return {
     months: out,
+    horizon,
+    useBudgets,
     basis: [...new Set(included.flatMap((x) => x.f.basis))].sort(),
     soFar,
     remaining,
@@ -222,5 +308,14 @@ export function combineForecast(wallets: readonly ForecastWalletInput[], now = n
     hasScheduled: scheduledWallets.length > 0,
     planned,
     plansMissing: scheduledWallets.filter((x) => !x.w.schedule?.planned && !x.w.plansLoading).map((x) => x.w.name),
+    categories,
+    categoryTotals: out.map((m) => m.spent),
+    funds: months.map((month): ForecastFundsMonth => ({
+      month,
+      reserving: withFunds.reduce((t, f) => add(t, f.months.find((m) => m.month === month)?.reserving ?? 0), 0),
+      planned: withFunds.reduce((t, f) => add(t, f.months.find((m) => m.month === month)?.planned ?? 0), 0),
+    })),
+    hasFunds: withFunds.some((f) => f.any),
+    fundsMissing: included.filter((x) => x.w.funds === null && !x.w.fundsLoading).map((x) => x.w.name),
   }
 }

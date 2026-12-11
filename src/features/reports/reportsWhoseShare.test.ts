@@ -132,10 +132,10 @@ describe('Reports: Whose share (spec 13.1 report 12)', () => {
     expect(DEFAULT_VIEW.whoseShare).toBe(false)
     expect(parseReportView(null, now).whoseShare).toBe(false)
     expect(parseReportView('12m', now).whoseShare).toBe(false)
-    expect(parseReportView(JSON.stringify({ period: '6m', share: true }), now)).toEqual({ period: '6m', range: null, share: true, whoseShare: false })
-    const v = { period: '12m' as const, range: null, share: false, whoseShare: true }
+    expect(parseReportView(JSON.stringify({ period: '6m', share: true }), now)).toEqual({ period: '6m', range: null, share: true, whoseShare: false, forecastHorizon: 3 as const, forecastBudgets: false })
+    const v = { period: '12m' as const, range: null, share: false, whoseShare: true, forecastHorizon: 3 as const, forecastBudgets: false }
     expect(parseReportView(serializeReportView(v), now)).toEqual(v)
-    expect(serializeReportView({ ...v, whoseShare: false })).toBe('12m')
+    expect(serializeReportView({ ...v, whoseShare: false, forecastHorizon: 3 as const, forecastBudgets: false })).toBe('12m')
   })
 })
 
