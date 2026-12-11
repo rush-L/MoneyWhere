@@ -2,6 +2,29 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Can I afford this? follow-ups (2026-12-11)
+
+Implements the follow-ups of spec 13.1 report 20 and section 13, plus the matching parts of 24 and 25 (spec commit 2715094). The roadmap's affordability entry is trimmed. **State: committed on branch `batch/45`, not pushed. No migration, no policy change.**
+
+- **Rules (auto-picked):**
+  - **Dashboard entry:** a small *Can I afford this?* button in the note of *Available to spend* (or *Total Balance* when the wallet has no fund; hidden with no accounts). It opens Reports with Amount empty and focused, this month, and the Dashboard's wallet when it is selected in Reports (otherwise all selected wallets, with a note). The Reports selection is never changed.
+  - **One account:** *Check against* also lists each asset account under its wallet. Free money = the account's balance − funds earmarked on it + only what is scheduled to or from it (recurring income, expenses and transfers in and out, plan payments by *pay from* account, reserving of its funds). The wallet's usual income and spending, budgets and card balances are not split by account, and the card says so. Buffer = next month's scheduled money out.
+  - **Card minimums:** *Cards: Pay in full* (default) or *Minimum payment*, not remembered. Each card counts at its latest statement's minimum minus what was paid toward it, never above the in-full amount. Cards without a known minimum count in full and are named. A note says the rest stays owed and interest will follow.
+  - **My share:** with the Reports My share toggle on, each wallet's free money is divided equally among its current members and the user's split balance today is added (the Net Worth *equal + split net* rule). Wallets without member or split data are named and left out; leftover centavos are named. The Forecast itself stays whole-wallet (its My share is still deferred).
+- **Code:**
+  - `affordability.ts`: one answer engine (`answerFromSeries`, `freeSeries`) behind `affordability`, `affordabilityMine` and `accountAffordability`; `affordStart` and `dashboardAffordPrefill`.
+  - `forecastSchedule.ts` adds `accountSchedule`. `forecast.ts` adds `cardsAtMinimum`, `cardsInFullAtMinimum`, card names and asset balances. `report.ts` adds `splitToday`. `cards.ts` adds `cardMinimumsLeft`.
+  - `AffordabilitySection.tsx` and `ReportsPage.tsx` handle scopes, the Cards choice and My share. `DashboardPage.tsx` and `App.tsx` add the entry point. No CSS change.
+- **Tests:** new `affordFollowups.test.ts` (39) and more cases in `affordabilityUi.test.tsx`. Full suite: 196 files, 3743 tests passed. Typecheck, lint and build are clean.
+- **DEV check (2026-12-11):** local app on port 5571 against DEV, two throwaway mwb45 users (@example.com), made-up amounts. Every figure matched a hand calculation.
+  - **Data:** a Home wallet with Bank ₱50,000 and Cash ₱5,000 openings, Sep–Nov income ₱30,000 and Food ₱12,000 a month, a ₱10,000 Visa expense in November (terms: 3%, minimum ₱500), ₱8,000 reserved on Bank, Internet ₱1,500 and a Bank → Cash transfer of ₱2,000 monthly from December. A Shared split wallet (two members) with Joint ₱20,000 and two ₱6,000 equal splits paid by the first user, with a ₱2,000 settlement.
+  - **Dashboard → Reports:** opened on Home with an empty focused Amount.
+  - **Home, ₱100,000:** free money ₱104,166.67, Tight with ₱4,166.67 left (buffer ₱16,833.33), would fit in January 2027. At the minimum payment: cards ₱500, free ₱113,666.67.
+  - **Bank, ₱85,000:** ₱104,000 − ₱8,000 − ₱4,500 − ₱6,000 = ₱85,500 in February, Tight with ₱500 left (buffer ₱3,500). Cards choice hidden. **Cash, ₱6,000:** Fits with ₱1,000 left.
+  - **My share, Shared, ₱1,000:** whole −₱10,000 by February, equal share −₱5,000, split balance +₱4,000, my free money −₱1,000, ₱2,000 short (buffer ₱3,000). One account under My share shows the in-full note.
+  - **Layout:** 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no page overflow on the Dashboard or Reports, nothing in the card past the edge, buttons 44 px.
+  - **Cleanup:** wallets and both users deleted (sign-in refused). A read-only DEV query found 0 mwb45 users and 0 wallets.
+
 ## Can I afford this? (2026-12-11)
 
 Implements spec 13.1 report 20, plus the matching parts of 9.4, 21, 24 and 25 (spec commit c42e7b6). The roadmap's Advanced Financial Insights and Debt / Loan Management entries are trimmed. **State: committed on branch `batch/44`, not pushed. No migration, no policy change.**
