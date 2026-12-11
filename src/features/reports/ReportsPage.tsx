@@ -25,7 +25,7 @@ import { add } from '../../domain/finance'
 import { csvFilename } from './csv'
 import { ForecastSection } from './ForecastSection'
 import { AffordabilitySection, type AffordContext, type AffordWalletOption } from './AffordabilitySection'
-import { ALL_WALLETS, accountOfScope, accountAffordability, affordStart, affordability, affordabilityMine, type AccountAffordInput, type AffordInput, type AffordPrefill, type AffordResult } from './affordability'
+import { ALL_WALLETS, accountOfScope, accountAffordability, affordStart, dashboardAffordSelection, affordability, affordabilityMine, type AccountAffordInput, type AffordInput, type AffordPrefill, type AffordResult } from './affordability'
 import { cardMinimumsLeft, cardViews } from '../cards/cards'
 import { IncomePlansReport } from './IncomePlansSection'
 import { PeriodSelector } from './PeriodSelector'
@@ -172,6 +172,18 @@ export function ReportsPage({ userId, afford }: { userId: string; afford?: Affor
   )
 
   const selectedIds = useMemo(() => (wallets ? resolveSelection(saved, wallets) : []), [wallets, saved])
+  // The Dashboard's Can I afford this? with no wallet selected here: select the Dashboard's wallet (remembered like a tick) so the card shows. Once per request;
+  // a non-empty selection is never replaced (spec 13.1 report 20).
+  // Adjusted while rendering (not in an effect), so the card's first render already has the wallet selected.
+  const [filledFor, setFilledFor] = useState<number | null>(null)
+  if (afford && wallets && filledFor !== afford.n) {
+    setFilledFor(afford.n)
+    const next = dashboardAffordSelection(afford, selectedIds, wallets.map((w) => w.id))
+    if (next) {
+      setSaved(next)
+      remember(userId, next)
+    }
+  }
   const idsRef = useRef(selectedIds)
   useEffect(() => {
     idsRef.current = selectedIds

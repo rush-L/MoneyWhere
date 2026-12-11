@@ -8,7 +8,7 @@ import type { OutboxItem } from '../offline/outbox/outbox'
 import type { RecurringRule } from '../recurring/recurring'
 import {
   AFFORD_ACCOUNT_NOTE, AFFORD_ACCOUNT_SHARE_NOTE, AFFORD_ESTIMATE_NOTE, AFFORD_MINIMUM_NOTE, AFFORD_SHARED_NOTE, AFFORD_SHARE_NOTE,
-  accountAffordability, accountOfScope, accountScope, affordNotes, affordStart, affordability, affordabilityMine, dashboardAffordPrefill, noShareMessage,
+  accountAffordability, accountOfScope, accountScope, affordNotes, affordStart, affordability, affordabilityMine, dashboardAffordPrefill, dashboardAffordSelection, noShareMessage,
   type AccountAffordInput, type AffordAnswer, type AffordInput, type AffordResult,
 } from './affordability'
 import { combineForecast, forecastMonths, type ForecastReport } from './forecast'
@@ -399,6 +399,14 @@ describe('Dashboard entry', () => {
     expect(affordStart({ walletId: 'w9', source: 'wishlist' }, ids)).toEqual({ scope: 'all', scopeNote: "This item's wallet isn't selected in Reports, so all the selected wallets are checked." })
     expect(affordStart({ walletId: 'w1', source: 'dashboard' }, ids)).toEqual({ scope: 'w1', scopeNote: null })
     expect(affordStart({ walletId: 'w9', source: 'dashboard' }, ids)).toEqual({ scope: 'all', scopeNote: "This wallet isn't selected in Reports, so all the selected wallets are checked." })
+  })
+  it('dashboardAffordSelection: fills an empty selection with the Dashboard wallet only', () => {
+    const all = ['w1', 'w2']
+    expect(dashboardAffordSelection({ walletId: 'w2', source: 'dashboard' }, [], all)).toEqual(['w2'])
+    expect(dashboardAffordSelection({ walletId: 'w2', source: 'dashboard' }, ['w1'], all)).toBeNull() // never replaces a selection
+    expect(dashboardAffordSelection({ walletId: 'w9', source: 'dashboard' }, [], all)).toBeNull() // not listed any more
+    expect(dashboardAffordSelection({ walletId: 'w2', source: 'wishlist' }, [], all)).toBeNull() // Wishlist entry unchanged
+    expect(dashboardAffordSelection({ walletId: null, source: 'dashboard' }, [], all)).toBeNull()
   })
 })
 

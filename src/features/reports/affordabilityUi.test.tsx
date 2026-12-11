@@ -277,4 +277,31 @@ describe('Can I afford this? from the Dashboard', () => {
     expect((screen.getByLabelText('Check against') as HTMLSelectElement).value).toBe('all')
     expect(screen.getByText("This wallet isn't selected in Reports, so all the selected wallets are checked.")).toBeTruthy()
   })
+  it('with no wallet selected in Reports, selects the Dashboard wallet and shows the card with Amount focused', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
+    localStorage.setItem('moneywhere.reportWallets:me', '[]')
+    await open(target({ walletId: 'w2' }))
+    expect(screen.queryByText('Choose at least one wallet above to see reports.')).toBeNull()
+    expect((screen.getByRole('checkbox', { name: /Trip/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /Personal/ }) as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportWallets:me') ?? 'null')).toEqual(['w2']) // remembered like a tick
+    expect(document.activeElement).toBe(amount())
+    expect((screen.getByLabelText('Check against') as HTMLSelectElement).value).toBe('w2')
+    expect(screen.queryByText(/so all the selected wallets are checked/)).toBeNull()
+  })
+  it('never replaces a non-empty selection', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
+    localStorage.setItem('moneywhere.reportWallets:me', JSON.stringify(['w1']))
+    await open(target({ walletId: 'w2' }))
+    expect((screen.getByRole('checkbox', { name: /Trip/ }) as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportWallets:me') ?? 'null')).toEqual(['w1'])
+    expect(screen.getByText("This wallet isn't selected in Reports, so all the selected wallets are checked.")).toBeTruthy()
+  })
+  it('a Wishlist request with no wallet selected leaves the selection empty', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
+    localStorage.setItem('moneywhere.reportWallets:me', '[]')
+    render(<ReportsPage userId="me" afford={target({ source: 'wishlist', walletId: 'w2', name: 'Bag', amountMinor: 1000 })} />)
+    await screen.findByText('Choose at least one wallet above to see reports.')
+    expect(JSON.parse(localStorage.getItem('moneywhere.reportWallets:me') ?? 'null')).toEqual([])
+  })
 })
