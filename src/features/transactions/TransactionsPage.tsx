@@ -204,6 +204,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [receiptsFor, setReceiptsFor] = useState<TransactionRow | null>(null)
   // Receipts picked in the add form (spec 9.7.1): in memory only, uploaded after an online save, cleared after a save or a dismissed confirmation.
   const [picked, setPicked] = useState<PickedReceipt[]>([])
+  // Files still being prepared: Save waits (disabled). A clear bumps the key, so late files are dropped instead of joining the next transaction.
+  const [preparingReceipts, setPreparingReceipts] = useState(false)
+  const [receiptReset, setReceiptReset] = useState(0)
+  const clearPicked = () => {
+    setPicked([])
+    setReceiptReset((n) => n + 1)
+  }
   const [uploadingReceipts, setUploadingReceipts] = useState(false)
   const labels = fromSnapshot ? null : memberLabelMap
   const settlementWalletIds = useMemo(() => (settlementLinks ?? []).flatMap((l) => (l.other_wallet && l.settlement_wallet_id ? [l.settlement_wallet_id] : [])), [settlementLinks])
@@ -366,6 +373,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   async function save(ev: FormEvent) {
     ev.preventDefault()
+    if (!editing && preparingReceipts) return setFormError('Wait until the receipts are ready, then save.') // Save is disabled meanwhile; Enter in a field still submits
     const parsed = parseTransaction({ ...form, paidByUserId: payerId })
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
@@ -396,7 +404,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setPayInst(false)
         setInstRaw(emptyPlanForm())
         setInstIds({ plan: crypto.randomUUID(), purchase: crypto.randomUUID(), fee: crypto.randomUUID() })
-        setPicked([])
+        clearPicked()
         const planNotice = 'Installment plan created. The purchase is on the card now and the payments are scheduled.'
         // Receipts go to the purchase, after the plan exists; a failed one never undoes the plan (spec 9.7.1).
         setNotice(toUpload.length ? await uploadAndNotice(planNotice, 'synced', purchaseId, toUpload) : planNotice)
@@ -452,7 +460,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         const toUpload = picked
         const result = await saveTransaction(wallet.id, wishlistLink ? (itemFundId ? withFundLink(withWishlistLink(value, wishlistLink), itemFundId) : withWishlistLink(value, wishlistLink)) : fundLink ? withFundLink(value, fundLink.reservedFundId) : installmentLink ? withInstallmentLink(parsed.value, installmentLink) : interestLink ? withInterestLink(value, interestLink) : link && isRecurringPrefill(link) ? withLink(value, link) : value, newId)
         const savedNotice = await afterSave(result, newId)
-        setPicked([])
+        clearPicked()
         // Receipts: uploaded when the server has the transaction, otherwise kept on this device until it syncs (spec 9.7.1, 9.7.2).
         setNotice(toUpload.length ? await uploadAndNotice(savedNotice, result, newId, toUpload) : savedNotice)
         writeLastAccount(defaultStorage(), userId, wallet.id, parsed.value.account_id)
@@ -534,7 +542,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     else if (link) {
       setLink(null) // a confirmation that was not saved leaves nothing behind: the next new transaction must not carry its link
       setSplitState(null)
-      setPicked([])
+      clearPicked()
       setForm(blank(lastType.current))
       setFormOpen(false)
     } else setFormOpen(false)
@@ -795,10 +803,10 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 onChanged={receipts.reload}
               />
             )}
-            {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} />}
+            {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} onPreparing={setPreparingReceipts} resetKey={receiptReset} />}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
-              <Button type="submit" disabled={busy}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+              <Button type="submit" disabled={busy || (!editing && preparingReceipts)}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : !editing && preparingReceipts ? 'Preparing receipts…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
             </div>
           </form>
         </Dialog>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../ui/Button'
 import { canPickMore, PICK_CAP_NOTE, PICK_KEPT_NOTE, PICK_OFFLINE_NOTE, type PickedReceipt } from './pendingReceipts'
 import { prepareFile, ReceiptFileError } from './prepareFile'
@@ -11,16 +11,28 @@ const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf'
  * file shows its message before Save. Nothing is stored here: the files are uploaded after the transaction is saved online, or
  * (offline, when the device can keep them) kept on this device until the queued transaction syncs (spec 9.7.2).
  */
-export function PickReceipts({ picked, onChange, online, busy, canKeep = false }: {
+export function PickReceipts({ picked, onChange, online, busy, canKeep = false, onPreparing, resetKey = 0 }: {
   picked: PickedReceipt[]
   onChange: (update: (prev: PickedReceipt[]) => PickedReceipt[]) => void
   online: boolean
   busy: boolean
   /** The device can keep receipts for a queued transaction (IndexedDB available). Offline without it: no picker. */
   canKeep?: boolean
+  /** Told when files start and finish being prepared: the form disables Save meanwhile, so a photo is never left out of its save. */
+  onPreparing?: (preparing: boolean) => void
+  /** Bumped by the form when it clears the picked list (a save, a dismissed confirmation): files still being prepared are dropped, never carried to the next transaction. */
+  resetKey?: number
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [preparing, setPreparing] = useState(false)
+  const latestReset = useRef(resetKey)
+  useEffect(() => {
+    latestReset.current = resetKey
+  }, [resetKey])
+  const reportPreparing = useRef(onPreparing)
+  useEffect(() => {
+    reportPreparing.current = onPreparing
+  }, [onPreparing])
   const [error, setError] = useState<string | null>(null)
   const room = RECEIPTS_PER_TRANSACTION - picked.length
   // A save (or a dismissed confirmation) clears the picked list; an earlier refusal message goes with it.
@@ -32,6 +44,8 @@ export function PickReceipts({ picked, onChange, online, busy, canKeep = false }
     if (files.length === 0) return
     setError(null)
     setPreparing(true)
+    reportPreparing.current?.(true)
+    const startedAt = latestReset.current
     const ready: PickedReceipt[] = []
     let message: string | null = null
     for (const f of files) {
@@ -46,9 +60,11 @@ export function PickReceipts({ picked, onChange, online, busy, canKeep = false }
         message = e instanceof ReceiptFileError || e instanceof Error ? e.message : 'Could not read this file.'
       }
     }
-    if (ready.length) onChange((prev) => [...prev, ...ready].slice(0, RECEIPTS_PER_TRANSACTION))
-    setError(message)
+    const stale = latestReset.current !== startedAt // the list was cleared while these were prepared: they belong to no transaction now
+    if (ready.length && !stale) onChange((prev) => [...prev, ...ready].slice(0, RECEIPTS_PER_TRANSACTION))
+    setError(stale ? null : message)
     setPreparing(false)
+    reportPreparing.current?.(false)
   }
 
   return (

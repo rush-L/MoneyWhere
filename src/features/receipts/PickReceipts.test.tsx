@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PickReceipts } from './PickReceipts'
+import { prepareFile } from './prepareFile'
 import type { PickedReceipt } from './pendingReceipts'
 
 vi.mock('./prepareFile', async (orig) => {
@@ -71,5 +72,56 @@ describe('PickReceipts', () => {
     expect(screen.queryByRole('button', { name: 'Add receipt' })).toBeNull()
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Remove receipt 1' })).toBeTruthy()
+  })
+
+  // "Working…" race (batch/42 fix): a photo still being prepared must never be left out of its save or carried to the next transaction.
+  function FormHost({ saved }: { saved: PickedReceipt[][] }) {
+    const [picked, setPicked] = useState<PickedReceipt[]>([])
+    const [preparing, setPreparing] = useState(false)
+    const [reset, setReset] = useState(0)
+    const clear = () => { setPicked([]); setReset((n) => n + 1) }
+    return (
+      <>
+        <PickReceipts picked={picked} onChange={setPicked} online busy={false} onPreparing={setPreparing} resetKey={reset} />
+        <button type="button" disabled={preparing} onClick={() => { saved.push(picked); clear() }}>Save</button>
+        <button type="button" onClick={clear}>Reset</button>
+      </>
+    )
+  }
+  const deferredPrepare = () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    vi.mocked(prepareFile).mockImplementationOnce(async () => {
+      await gate
+      return { blob: new Blob(['late']), mime: 'image/jpeg' }
+    })
+    return () => release()
+  }
+  it('disables Save while a photo is being prepared, then saves it with its transaction', async () => {
+    const saved: PickedReceipt[][] = []
+    render(<FormHost saved={saved} />)
+    const release = deferredPrepare()
+    pick([file('slow.jpg', 'image/jpeg')])
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true))
+    release()
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toHaveLength(1)
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+  })
+  it('drops a photo that finishes after the list was reset: it never joins the next transaction', async () => {
+    const saved: PickedReceipt[][] = []
+    render(<FormHost saved={saved} />)
+    const release = deferredPrepare()
+    pick([file('slow.jpg', 'image/jpeg')])
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Working…' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' })) // a dismissed confirmation clears the list mid-prepare
+    release()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add receipt' })).toBeTruthy())
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(saved).toEqual([[]])
   })
 })
