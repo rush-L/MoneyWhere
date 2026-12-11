@@ -2,21 +2,40 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { classifyFailure } from '../offline/sync/errors'
 import { chunk, MSG, parseExportReceipt, parseReceipt, SIGNED_LINK_SECONDS, type ExportReceipt, type Receipt, type ReceiptMime } from './receipts'
 
+/**
+ * network: the server could not be reached; transient: a temporary server problem, retrying may help; permanent: a refusal that
+ * retrying cannot change (limits, type, size, rights, archived wallet, transaction gone). Used by the queued-receipt uploader (spec 9.7.2).
+ */
+export type ReceiptErrorKind = 'network' | 'transient' | 'permanent'
+
 /** Message is always safe to show. */
-export class ReceiptError extends Error {}
+export class ReceiptError extends Error {
+  readonly kind: ReceiptErrorKind
+  constructor(message: string, kind: ReceiptErrorKind = 'permanent') {
+    super(message)
+    this.kind = kind
+  }
+}
 
 const BUCKET = 'receipts'
 const COLUMNS = 'id, transaction_id, path, mime_type, size_bytes, created_at'
 const EXPORT_COLUMNS = 'id, transaction_id, path, mime_type, size_bytes, created_at, uploaded_by'
 const NETWORK = 'Could not reach the server. Check your connection and try again.'
 
+const UPLOAD_FAILED = 'Could not upload the receipt. Nothing was added. Please try again.'
+
 type Err = { code?: string; message?: string; status?: number; statusCode?: string | number }
 
-function fail(message: string, err: unknown): never {
+function fail(message: string, err: unknown, kind: ReceiptErrorKind = 'permanent'): never {
   const e = (err ?? {}) as Err
   console.error('[receipts]', e.code ?? e.statusCode, e.message ?? err) // code and message only, never the file or the request
-  throw new ReceiptError(classifyFailure(err) === 'network' ? NETWORK : message)
+  const network = classifyFailure(err) === 'network'
+  throw new ReceiptError(network ? NETWORK : message, network ? 'network' : kind)
 }
+
+/** The server's refusals of add_receipt: retrying cannot change them. Anything else (5xx, expired token, unknown) is worth another try. */
+const ADD_REFUSALS = new Set(['MWR01', 'MWR02', 'MWR03', 'MWR04', 'MWR05', 'MW002', '42501', '23505'])
+const addKind = (code: string | undefined): ReceiptErrorKind => (code && ADD_REFUSALS.has(code) ? 'permanent' : 'transient')
 
 function addMessage(code: string | undefined): string {
   switch (code) {
@@ -36,10 +55,13 @@ function uploadMessage(e: Err): string {
   const status = String(e.statusCode ?? e.status ?? '')
   if (status === '413' || /too large|maximum allowed size/i.test(e.message ?? '')) return MSG.size
   if (status === '415' || /mime type/i.test(e.message ?? '')) return MSG.type
-  return 'Could not upload the receipt. Nothing was added. Please try again.'
+  return UPLOAD_FAILED
 }
+const uploadKind = (e: Err): ReceiptErrorKind => (['413', '415', '403'].includes(String(e.statusCode ?? e.status ?? '')) || uploadMessage(e) !== UPLOAD_FAILED ? 'permanent' : 'transient')
+/** The file is already there (an earlier attempt of the same receipt got through): that is success. */
+const isDuplicate = (e: Err) => String(e.statusCode ?? e.status ?? '') === '409' || /already exists|duplicate/i.test(e.message ?? '')
 
-/** Online only: receipts are never queued. Every permission is decided by RLS and the Storage policies. */
+/** Online only: the service itself never queues (queued receipts wait in offline/receipts and call add later). Every permission is decided by RLS and the Storage policies. */
 export function createReceiptService(client: SupabaseClient) {
   const bucket = () => client.storage.from(BUCKET)
 
@@ -80,17 +102,18 @@ export function createReceiptService(client: SupabaseClient) {
     },
 
     /** Creates the record (server checks rights, type, size and limits), then uploads to its path. A failed upload removes the record again. */
-    async add(transactionId: string, file: Blob, mime: ReceiptMime): Promise<void> {
-      const id = crypto.randomUUID()
+    async add(transactionId: string, file: Blob, mime: ReceiptMime, id: string = crypto.randomUUID()): Promise<void> {
+      // `id` is the receipt id: a retry with the same id (queued receipts, spec 9.7.2) finds the record again instead of adding a second one.
       const { data, error } = await client.rpc('add_receipt', { p_id: id, p_transaction_id: transactionId, p_mime_type: mime, p_size_bytes: file.size })
-      if (error) fail(addMessage(error.code), error)
+      if (error) fail(addMessage(error.code), error, addKind(error.code))
       const path = (data as { path?: unknown } | null)?.path
-      if (typeof path !== 'string') fail('Could not add the receipt. Please try again.', 'unexpected add_receipt answer')
+      if (typeof path !== 'string') fail('Could not add the receipt. Please try again.', 'unexpected add_receipt answer', 'transient')
       const { error: upError } = await bucket().upload(path, file, { contentType: mime, upsert: false, cacheControl: '3600' })
+      if (upError && isDuplicate(upError as Err)) return // stored by an earlier attempt: the record exists too
       if (upError) {
         // No file was stored: the empty record goes too (best effort; one left behind shows as "File missing" with Remove).
         await client.from('receipts').delete().eq('id', id).then(({ error: e }) => { if (e) console.error('[receipts] undo record', e.code) }, () => {})
-        fail(uploadMessage(upError as Err), upError)
+        fail(uploadMessage(upError as Err), upError, uploadKind(upError as Err))
       }
     },
 

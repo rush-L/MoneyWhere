@@ -77,6 +77,39 @@ describe('add', () => {
   })
 })
 
+describe('add with a stable id (queued receipts, spec 9.7.2)', () => {
+  it('passes the given id as p_id and a default one otherwise', async () => {
+    const { client, calls } = fake({})
+    await createReceiptService(client).add('t1', new Blob(['abc']), 'image/jpeg', '11111111-1111-4111-8111-111111111111')
+    expect(calls.find((c) => c[0] === 'rpc')![2]).toMatchObject({ p_id: '11111111-1111-4111-8111-111111111111' })
+    const other = fake({})
+    await createReceiptService(other.client).add('t1', new Blob(['abc']), 'image/jpeg')
+    expect((other.calls.find((c) => c[0] === 'rpc')![2] as { p_id: string }).p_id).toMatch(/^[0-9a-f-]{36}$/)
+  })
+  it('a 409 / already exists answer from Storage means an earlier attempt stored the file: success, record kept', async () => {
+    for (const upload of [{ statusCode: '409', message: 'The resource already exists', error: 'Duplicate' }, { message: 'Duplicate' }]) {
+      const { client, calls } = fake({ upload: { data: null, error: upload } })
+      await expect(createReceiptService(client).add('t', new Blob(['a']), 'application/pdf', 'rid')).resolves.toBeUndefined()
+      expect(calls).not.toContainEqual(['row.delete'])
+    }
+  })
+  it('classifies errors: network, transient and permanent', async () => {
+    const kind = async (s: Script) => ((await createReceiptService(fake(s).client).add('t', new Blob(['a']), 'image/jpeg').catch((e) => e)) as ReceiptError).kind
+    for (const code of ['MWR01', 'MWR02', 'MWR03', 'MWR04', 'MWR05', 'MW002', '42501', '23505']) expect(await kind({ rpc: { data: null, error: { code, message: 'x' } } })).toBe('permanent')
+    expect(await kind({ rpc: { data: null, error: { message: 'TypeError: Failed to fetch', status: 0 } } })).toBe('network')
+    expect(await kind({ rpc: { data: null, error: { code: '57014', message: 'timeout', status: 500 } } })).toBe('transient')
+    expect(await kind({ rpc: { data: null, error: { code: 'PGRST301', message: 'jwt expired', status: 401 } } })).toBe('transient')
+    expect(await kind({ rpc: { data: null, error: { code: 'ZZ999', message: 'who knows' } } })).toBe('transient')
+    expect(await kind({ upload: { data: null, error: { statusCode: '413', message: 'too large' } } })).toBe('permanent')
+    expect(await kind({ upload: { data: null, error: { statusCode: '415', message: 'mime type' } } })).toBe('permanent')
+    expect(await kind({ upload: { data: null, error: { statusCode: '500', message: 'boom' } } })).toBe('transient')
+    expect(await kind({ upload: { data: null, error: { message: 'TypeError: Failed to fetch', status: 0 } } })).toBe('network')
+  })
+  it('an error made without a kind is permanent (existing behaviour)', () => {
+    expect(new ReceiptError('x').kind).toBe('permanent')
+  })
+})
+
 describe('remove', () => {
   it('deletes the file before the record', async () => {
     const { client, calls } = fake({})
