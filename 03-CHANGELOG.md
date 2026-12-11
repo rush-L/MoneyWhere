@@ -2,6 +2,14 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Can I afford this? with no wallet selected in Reports (2026-12-12)
+
+Fixes a dead end found in the production smoke test of batch/45: with no wallet selected in Reports, the Dashboard's *Can I afford this?* button opened Reports on *Choose at least one wallet above to see reports.* with no card and no Amount to focus. Spec 13.1 report 20 (*From the Dashboard*) and section 24 updated. **State: committed on branch `batch/47`, not pushed. No migration, no policy change.**
+
+- **Rule (auto-picked):** when the Dashboard entry arrives and the Reports selection is empty, the Dashboard's wallet is selected and remembered like a tick, so the card shows with *Amount* focused and *Check against* = that wallet. It only fills an empty selection and never replaces one: with other wallets selected the old behaviour stays (all selected wallets with the note). Applied once per request. The Wishlist entry is unchanged and never changes the selection.
+- **Code:** `affordability.ts` `dashboardAffordSelection` (pure); `ReportsPage.tsx` applies it while rendering (once per request). No UI or CSS change.
+- **Tests:** `affordFollowups.test.ts` (helper cases) and `affordabilityUi.test.tsx` (empty selection → wallet selected, remembered, card shown, Amount focused; non-empty selection unchanged; Wishlist with empty selection unchanged). Full suite: 198 files, 3813 tests passed (no flaky rerun needed). Typecheck, lint and build are clean.
+
 ## My share of the Forecast (2026-12-11)
 
 Implements spec 13.1 report 18 *My share* and the matching report 20, 9.6, 21 and 25 changes (spec commit 84c168d). The roadmap's report entry is trimmed. **State: committed on branch `batch/46`, not pushed. No migration, no policy change.**
