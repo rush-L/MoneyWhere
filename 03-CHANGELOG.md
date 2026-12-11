@@ -2,6 +2,29 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## My share of the Forecast (2026-12-11)
+
+Implements spec 13.1 report 18 *My share* and the matching report 20, 9.6, 21 and 25 changes (spec commit 84c168d). The roadmap's report entry is trimmed. **State: committed on branch `batch/46`, not pushed. No migration, no policy change.**
+
+- **Rules (auto-picked):**
+  - **One toggle:** the Reports *Whole wallets / My share* setting now also drives the Forecast. *Whole wallets* is unchanged.
+  - **Per person:** Split wallets use the user's report 13 rows (stored shares; an unsplit item counts fully for whoever paid or received it). Shared Log and personal wallets use the equal share among current members, rounded toward zero; per category and per account the centavos are divided by largest remainder, so the parts add up exactly. The wallet's mode today decides.
+  - **Scheduled items:** recurring rules in Split wallets use their split template as confirm would. Former members are dropped and Equal is recomputed. A template that no longer adds up uses the saved share and is named. A rule without a template counts fully for its payer and as an equal share when left to whoever confirms. A template not saved on this device counts as an equal share and is named. Loan interest, installment and loan payments, cards, Total Balance, Reserved and the reserved-funds lines are equal shares. *Planned from scheduled income* stays whole-wallet.
+  - **Budgets:** *Use my budgets* applies to Whole wallets only. In My share the choice is hidden and a note explains it.
+  - **Projected Net Worth** starts from My share of Net Worth today (equal share + split balance) and adds the user's expected net.
+  - **CSVs:** `forecast-my-share` and `forecast-by-category-my-share`, with the same columns.
+  - **Left out:** wallets without a member list or split balance (or, in Split mode, payers or usable splits) are named and left out. When none are left, a message replaces the tables.
+  - **Can I afford this?** In My share it now uses My share of the Forecast plus the split balance today, replacing the equal share of the whole free money. The breakdown lists "Your share of …" lines and the split balance.
+- **Code:** `share.ts` `shareMap`; `forecastSchedule.ts` `myWalletSchedule` (one `buildSchedule` path with `walletSchedule`); new `forecastShare.ts` (`combineMyForecast`, `shareStatus`); `report.ts` `ReportWallet.mode`, `forecastMine` through one `forecastOver` path; `forecast.ts` `splitToday`; `reportCsv.ts`, `affordability.ts`, `ForecastSection.tsx`, `AffordabilitySection.tsx`, `ReportsPage.tsx`. No CSS change.
+- **Tests:** new `forecastMyShare.test.ts` (60) and `forecastShareUi.test.tsx` (6), with the affordability My share tests rewritten. Full suite: 198 files, 3809 tests passed. One earlier run had a single failure that two reruns did not reproduce. Typecheck, lint and build are clean.
+- **DEV check (2026-12-11):** local app on port 5581 against DEV, two throwaway mwb46 users (@example.com), made-up amounts. Every figure matched a hand calculation.
+  - **Data:** a Split wallet *Shared46* (Joint opening ₱20,000) with three months of: ₱10,000 income received by the first user, a ₱3,000 expense split equally (paid by the first user), a ₱100.01 expense split equally (paid by the second), and an unsplit ₱2,000 expense paid by the second. It also has a ₱1,500 monthly expense rule from 20 December with an equal template, and a ₱500 settlement to the first user. A Shared Log wallet *Log46* (Bank opening ₱10,000.01) with three months of ₱3,000 income and ₱1,000.01 spending.
+  - **Whole wallets:** income ₱13,000, spending ₱7,600.02 a month, Net Worth today ₱50,699.95.
+  - **My share:** Net Worth today ₱29,199.97 (₱17,349.98 + split balance ₱3,850 + ₱7,999.99), equal to My share of Net Worth. Income ₱11,500, spending ₱2,800 (₱1,550 usual + ₱750 recurring + ₱500), and recurring spending ₱750. Projected Net Worth ₱37,899.97, ₱46,599.97 and ₱55,299.97. The rounding note names Log46.
+  - **Can I afford this? ₱30,000:** for all wallets it Fits with ₱7,899.97 left (buffer ₱2,800). For Shared46 alone it doesn't fit yet: ₱1,100.02 short, would fit in January 2027.
+  - **Layout:** 320, 360, 390, 430, 768, 1024, 1280 and 1440 px: no page overflow, nothing past the Forecast or affordability card edge, Forecast buttons ≥ 44 px.
+  - **Cleanup:** 4 mwb46 users (2 from a seed attempt that failed partway) and their 4 test-only wallets were deleted through `delete_my_account`. A DEV query found 0 left.
+
 ## Can I afford this? follow-ups (2026-12-11)
 
 Implements the follow-ups of spec 13.1 report 20 and section 13, plus the matching parts of 24 and 25 (spec commit 2715094). The roadmap's affordability entry is trimmed. **State: committed on branch `batch/45`, not pushed. No migration, no policy change.**
