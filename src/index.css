@@ -424,6 +424,30 @@ button:disabled { opacity: 0.6; cursor: default; }
   .forecast-actions .btn { flex: 0 0 auto; }
 }
 
+/* Can I afford this? (report 20): inputs stacked on a phone, two columns from tablet; the working-out list keeps each amount right-aligned and wraps long labels */
+.afford-form { display: grid; gap: var(--s-3); min-width: 0; }
+.afford-form input, .afford-form select { min-height: var(--tap); }
+.afford-buffer { display: grid; gap: var(--s-1); min-width: 0; font-size: var(--t-sm); }
+.afford-buffer .segmented { grid-template-columns: 1fr 1fr; }
+.afford-context { margin: 0; overflow-wrap: anywhere; }
+.afford-result { display: grid; gap: var(--s-2); min-width: 0; }
+.afford-result:empty { display: none; }
+.afford-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.afford-verdict p, .afford-result p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.afford-list { margin: 0; display: grid; gap: 0; min-width: 0; border: 1px solid var(--c-border); border-radius: var(--r-1); }
+.afford-line { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--c-border); min-width: 0; }
+.afford-line:last-child { border-bottom: 0; }
+.afford-line dt { min-width: 0; overflow-wrap: anywhere; }
+.afford-line dt small { display: block; color: var(--c-muted); }
+.afford-line dd { margin: 0; flex: 0 0 auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.afford-line dd.neg { color: var(--c-over); }
+.afford-line.is-strong { font-weight: 600; background: var(--c-surface-2); }
+.afford-notes { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-1); }
+@media (min-width: 640px) {
+  .afford-form { grid-template-columns: 1fr 1fr; gap: var(--s-3) var(--s-4); align-items: start; }
+  .afford-buffer { grid-column: 1 / -1; }
+}
+
 /* Recurring transactions (spec 9.3): Dashboard "Upcoming & due" card and the wallet's Recurring page. Phone layout first. */
 .tx-badges, .rec-badges { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .due-heading { font-size: var(--t-sm); color: var(--c-muted); }
