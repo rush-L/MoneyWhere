@@ -103,7 +103,7 @@ export function classifyFailure(e: unknown): FailureKind {
   if (f.status === 0 || (!f.code && /failed to fetch|networkerror|network request failed|load failed/.test(msg))) return 'network'
   if (f.status === 401 || f.code === 'PGRST301' || f.code === 'PGRST303') return 'transient' // token expired; refresh then retry
   if ((f.status ?? 0) >= 500 || f.code?.startsWith('08')) return 'transient'
-  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || f.code === CARD_TERMS_CODE || f.code === INTEREST_LOCKED_CODE || f.code === LOAN_EXTRA_LOCKED_CODE || f.code === LOAN_EXTRA_DELETE_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
+  if (f.code === '42501' || f.code === CATEGORY_KIND_CODE || f.code === WALLET_ARCHIVED_CODE || f.code === SPLIT_MEMBER_CODE || f.code === SPLIT_SHARES_CODE || f.code === SPLIT_TYPE_CODE || f.code === SETTLEMENT_TRANSFER_CODE || f.code === CARD_TERMS_CODE || f.code === INTEREST_LOCKED_CODE || f.code === LOAN_EXTRA_LOCKED_CODE || f.code === LOAN_EXTRA_DELETE_CODE || f.code === LOAN_EXTRA_PAID_OFF_CODE || /^(22|23)/.test(f.code ?? '') || f.code?.startsWith('PGRST') || (f.status ?? 0) >= 400) return 'permanent'
   return 'transient'
 }
 
@@ -147,5 +147,13 @@ export const LOAN_EXTRA_DELETE_CODE = 'MWL02'
 export class LoanExtraDeleteError extends IntegrityError {
   constructor() {
     super(LOAN_EXTRA_DELETE_MESSAGE)
+  }
+}
+/** Shown for a delete of an earlier extra payment's transfer while the loan is paid off (spec 9.5, Loan safety): delete the payoff payment first. */
+export const LOAN_EXTRA_PAID_OFF_MESSAGE = 'This loan is paid off. Delete the payoff payment first.'
+export const LOAN_EXTRA_PAID_OFF_CODE = 'MWL03'
+export class LoanExtraPaidOffError extends IntegrityError {
+  constructor() {
+    super(LOAN_EXTRA_PAID_OFF_MESSAGE)
   }
 }

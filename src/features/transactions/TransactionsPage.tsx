@@ -17,7 +17,7 @@ import { ConvertToPlanDialog } from '../installments/ConvertToPlanDialog'
 import { InstallmentFields } from '../installments/InstallmentFields'
 import { feeSplitPreview, feeSplitState } from '../installments/installmentSplit'
 import { createInstallmentService } from '../installments/installmentService'
-import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, installmentPrefillNote, isInstallmentPrefill, planOfExtra, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
+import { canConvertToPlan, defaultFirstPayment, emptyPlanForm, installmentLinkError, installmentMarker, extraDeleteEffect, installmentPrefillNote, isInstallmentPrefill, planOfExtra, NEEDS_CONNECTION as INSTALLMENTS_NEED_CONNECTION, parsePlanForm, previewText, withInstallmentLink, type InstallmentPlan, type PlanFormInput } from '../installments/installments'
 import { isRecurringPrefill, isWishlistPrefill, linkedTransferError, prefillNote, prefillTitle, wishlistMarker, withWishlistLink, type QuickPrefill } from '../wishlist/wishlist'
 import { createWishlistService } from '../wishlist/wishlistService'
 import { interestLinkError, interestMarker, interestPrefillNote, isInterestLocked, isInterestPrefill, withInterestLink } from '../cards/cards'
@@ -539,6 +539,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   // The interest expense the server recorded with a loan payment (spec 9.5), by payment id: deleting the payment deletes it too.
   const interestByPayment = useMemo(() => new Map((shown ?? []).filter((t) => t.interest_for_transaction_id).map((t) => [t.interest_for_transaction_id!, t])), [shown])
   const interestOf = (paymentId: string) => interestByPayment.get(paymentId)
+  /** The effect of deleting an extra payment's transfer (spec 9.5, Loan safety), or null for any other transaction. UX only; the server decides. */
+  const extraDelete = (txId: string) => {
+    const plan = planOfExtra(plans, txId)
+    return plan ? extraDeleteEffect(plan, txId, formatPeso) : null
+  }
   const linkOf = (t: TransactionRow) => (t.type === 'transfer' ? settleLinks.get(t.id) : undefined)
   const typeLabel = (t: TransactionRow) => (linkOf(t) ? 'Settlement' : isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
   const typeSign = (t: TransactionRow) => (t.type === 'transfer' ? '↔' : t.type === 'income' ? '+' : '−')
@@ -641,7 +646,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
                     {confirmDelete === t.id ? (
                       <>
-                        <Button variant="danger" onClick={() => void remove(t)}>Confirm delete</Button>
+                        {!extraDelete(t.id)?.blocked && <Button variant="danger" onClick={() => void remove(t)}>Confirm delete</Button>}
                         <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
                         {receiptDeleteNote(receipts.counts?.get(t.id)) && <small role="status" className="field-hint">{receiptDeleteNote(receipts.counts?.get(t.id))}</small>}
                       </>
@@ -651,7 +656,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   </div>
                 )}
                 {confirmDelete === t.id && interestOf(t.id) && <small className="note" role="status">Its interest expense of {formatPeso(interestOf(t.id)!.amount_minor)} is deleted with it.</small>}
-                {confirmDelete === t.id && planOfExtra(plans, t.id) && <small className="note" role="status">Deleting it undoes the extra payment and recalculates the schedule.</small>}
+                {confirmDelete === t.id && extraDelete(t.id) && (extraDelete(t.id)!.blocked ? <small className="error" role="alert">{extraDelete(t.id)!.blocked}</small> : <small className="note" role="status">{extraDelete(t.id)!.text}</small>)}
                 {planUi.actions(t) && <div className="actions">{planUi.actions(t)}</div>}
                 {!archived && online && canConvertToPlan(t, plans, accounts) && (
                   <div className="actions">

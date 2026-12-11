@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CATEGORY_KIND_CODE, splitRefusal, WALLET_ARCHIVED_CODE } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
-import { EXTRA_REST_TOO_SMALL, EXTRA_TOO_LARGE, TOO_LARGE, TOO_SMALL, type Minor } from '../../domain/finance'
+import { EXTRA_REST_TOO_SMALL, EXTRA_TOO_LARGE, TOO_LARGE, TOO_SMALL, type Minor, type TermMode } from '../../domain/finance'
 import { EXTRA_COLUMNS, inUseMessage, PLAN_COLUMNS, type InstallmentPlan, type LoanExtraRow, type InstallmentSnapshot, type NewPlan, type PaymentLink } from './installments'
 
 /** Message is always safe to show to the user. */
@@ -55,12 +55,14 @@ export function extraMessage(e: unknown): string {
   const m = text(e).toLowerCase()
   if (c === WALLET_ARCHIVED_CODE) return ARCHIVED_MESSAGE
   if (c === '42501') return 'Only current members of the wallet can record an extra payment.'
+  if (c === '22023' && m.includes('term choice')) return 'Choose Lower the payment or Shorten the term.'
   if (c === '22023') return m.includes('account') ? 'Pay from must be a cash, e-wallet or bank account of this wallet.' : 'Check the amount, date and note, then try again.'
   if (c === 'MW006') {
     const first = /record payment (\d+) first/.exec(m)
     if (first) return `Record payment ${first[1]} first.`
     if (m.includes('more than the amount still owed')) return EXTRA_TOO_LARGE
     if (m.includes('rest cannot be spread')) return EXTRA_REST_TOO_SMALL
+    if (m.includes('plan is completed')) return 'Every payment of this plan is already recorded.'
     if (m.includes('paid off')) return 'This loan is already paid off.'
     if (m.includes('ended')) return 'This plan has ended.'
     if (m.includes('completed')) return 'Every payment of this plan is already recorded.'
@@ -80,6 +82,8 @@ export interface NewExtraCall {
   amount: Minor
   date: string
   note: string | null
+  /** After this payment: 'lower' the payment or 'shorten' the term. A payoff is always sent as 'lower'. */
+  termMode: TermMode
 }
 
 type ExtraRowWithPlan = LoanExtraRow & { plan_id: string }
@@ -108,7 +112,7 @@ export function createInstallmentService(client: SupabaseClient) {
           'Could not load extra payments. Please try again.',
         ),
       ])
-      return plans.map((p) => ({ ...p, extras: extras.filter((x) => x.plan_id === p.id).map((x) => ({ id: x.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: x.created_by })) }))
+      return plans.map((p) => ({ ...p, extras: extras.filter((x) => x.plan_id === p.id).map((x) => ({ id: x.id, transaction_id: x.transaction_id, after_payment: x.after_payment, amount_minor: x.amount_minor, created_at: x.created_at, created_by: x.created_by, term_mode: x.term_mode === 'shorten' ? 'shorten' as const : 'lower' as const })) }))
     },
     /** The (plan, payment) pairs that already have a server transaction. Pairs only, never the history itself. */
     listLinks(walletId: string): Promise<PaymentLink[]> {
@@ -170,7 +174,7 @@ export function createInstallmentService(client: SupabaseClient) {
      */
     async recordExtra(x: NewExtraCall): Promise<LoanExtraRow> {
       const { data, error } = await client.rpc('record_loan_extra_payment', {
-        p_extra_id: x.extraId, p_transaction_id: x.transactionId, p_plan_id: x.planId, p_from_account_id: x.fromAccountId, p_amount_minor: x.amount, p_date: x.date, p_note: x.note,
+        p_extra_id: x.extraId, p_transaction_id: x.transactionId, p_plan_id: x.planId, p_from_account_id: x.fromAccountId, p_amount_minor: x.amount, p_date: x.date, p_note: x.note, p_term_mode: x.termMode,
       })
       if (error) fail(error.code === undefined || /fetch|network/i.test(error.message) ? EXTRA_CONNECTION : extraMessage(error), error)
       return data as LoanExtraRow

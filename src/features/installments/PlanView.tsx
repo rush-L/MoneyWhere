@@ -21,7 +21,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
   extra?: { onOpen: () => void; reason: string | null; enabled: boolean }
 }) {
   const [showAll, setShowAll] = useState(false)
-  const { amounts, rows: amort, paidOffRows } = planSchedule(plan)
+  const { amounts, rows: amort, notNeededRows, paidOff } = planSchedule(plan)
   const dates = planDates(plan)
   const g = planProgress(plan, handled)
   const win = planViewWindow(plan.payment_count, g.next?.number ?? null, showAll)
@@ -32,6 +32,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
       <div className="due-top">
         <div className="due-body">
           <strong className="due-title">Extra payment</strong>
+          <small className="tx-meta">{x.term_mode === 'shorten' ? 'Shortens the term' : 'Lowers the payment'}</small>
           <small className="tx-meta">Recorded <time dateTime={todayLocal(new Date(x.created_at))}>{formatDay(todayLocal(new Date(x.created_at)))}</time></small>
         </div>
         <strong className="due-amount"><Money minor={x.amount_minor} /></strong>
@@ -45,7 +46,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
   for (let i = win.start; i < win.end; i++) {
     const amount = amounts[i]!
     const row = amort?.[i]
-    const status = paymentStatus(plan, dates[i]!, handled.has(`${plan.id}|${i + 1}`), today, paidOffRows[i])
+    const status = paymentStatus(plan, dates[i]!, handled.has(`${plan.id}|${i + 1}`), today, notNeededRows[i], paidOff)
     items.push(
       <li key={i} className="due-item">
         <div className="due-top">
@@ -56,7 +57,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
           </div>
           <strong className="due-amount"><Money minor={amount} /></strong>
         </div>
-        {row && !paidOffRows[i] && (
+        {row && !notNeededRows[i] && (
           <dl className="amort-split">
             <div><dt>Interest</dt><dd><Money minor={row.interest} /></dd></div>
             <div><dt>Principal</dt><dd><Money minor={row.principal} /></dd></div>
@@ -71,6 +72,7 @@ export function PlanView({ plan, isCard, accountName, categoryName, handled, tod
     <div className="inst-view">
       <p className="note">{accountName(plan.account_id)} · {progressText(g, formatPeso)}{plan.pay_from_account_id ? ` · Pay from ${accountName(plan.pay_from_account_id)}` : ''}</p>
       {plan.note?.trim() && <p>{plan.note}</p>}
+      {g.shortenedTo !== null && <p className="note" data-testid="term-shortened">Term shortened: the last payment is payment {g.shortenedTo} on <time dateTime={dates[g.shortenedTo - 1]}>{formatDay(dates[g.shortenedTo - 1]!)}</time>.</p>}
       {amort && (
         <p className="note">
           {formatRate(planRate(plan))} a year{planMethod(plan) === 'add_on' ? ' (add-on)' : ''} on <Money minor={plan.principal_minor} /> · interest recorded as {categoryName(plan.interest_category_id)} when each payment is confirmed · total interest{' '}
