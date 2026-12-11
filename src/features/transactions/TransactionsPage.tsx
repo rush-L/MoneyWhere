@@ -336,6 +336,11 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     for (const r of queuedReceipts) if (r.wallet_id === wallet.id) m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + 1)
     return m
   }, [queuedReceipts, wallet.id])
+  const waitingCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of queuedReceipts) if (r.wallet_id === wallet.id && r.status === 'WAITING') m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + 1)
+    return m
+  }, [queuedReceipts, wallet.id])
   const failedReceipts = useMemo(() => queuedReceipts.filter((r) => r.wallet_id === wallet.id && r.status === 'FAILED'), [queuedReceipts, wallet.id])
   const createQueued = (txId: string) => items.some((i) => i.id === txId && i.op === 'CREATE')
 
@@ -634,7 +639,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                     <strong className="tx-title with-swatch">{!t.note?.trim() && catSwatch(t)}{rowTitle(t)}</strong>
                     {rowMeta(t) && <small className="tx-meta">{rowMeta(t)}</small>}
                     {splitById.get(t.id) && <SplitDetails split={splitById.get(t.id)!} labeler={partyLabeler([...splitById.get(t.id)!.shares.map((x) => x.user_id), splitById.get(t.id)!.payer], memberLabelMap && !fromSnapshot ? memberLabelMap : null)} />}
-                    {deviceCounts.get(t.id) && <small className="tx-meta">{deviceReceiptsLine(deviceCounts.get(t.id)!, createQueued(t.id))}</small>}
+                    {waitingCounts.get(t.id) && <small className="tx-meta">{deviceReceiptsLine(waitingCounts.get(t.id)!, createQueued(t.id))}</small>}
                     {eventTagById.get(t.id) && <small className="tx-meta tx-event">Event: {eventTagById.get(t.id)!.name}{eventTagById.get(t.id)!.added ? ' (added)' : ''}</small>}
                     <span className="tx-badges"><Badge tone={typeTone(t)}>{typeLabel(t)}</Badge>{recurringMarker(t) && <Badge tone="pending">{recurringMarker(t)}</Badge>}{installmentMarker(t, plans, accounts) && <Badge tone="info">{installmentMarker(t, plans, accounts)}</Badge>}{marker(t) && <Badge tone="info">{marker(t)}</Badge>}{fundMark(t) && <Badge tone="info">{fundMark(t)}</Badge>}{interestMarker(t) && <Badge tone="info">{interestMarker(t)}</Badge>}{planUi.badge(t) && <Badge tone="info">{planUi.badge(t)}</Badge>}</span>
                   </div>
