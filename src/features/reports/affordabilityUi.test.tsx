@@ -21,7 +21,8 @@ let wallets: Wallet[] = []
 vi.mock('../wallets/walletService', () => ({ createWalletService: () => ({ list: async () => wallets }) }))
 const load = vi.fn<(id: string) => Promise<ReportInputs>>()
 vi.mock('./reportsService', () => ({ createReportsServiceFor: () => ({ load: (id: string) => load(id) }) }))
-vi.mock('../recurring/recurringData', () => ({ loadRecurringData: async () => ({ data: { rules: [], skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] }, stale: false }) }))
+let recurringData: Record<string, unknown> = { rules: [], skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] }
+vi.mock('../recurring/recurringData', () => ({ loadRecurringData: async () => ({ data: recurringData, stale: false }) }))
 vi.mock('../incomePlans/incomePlansData', () => ({ loadIncomePlans: async () => ({ data: { plans: [], allocations: [] }, stale: false }) }))
 vi.mock('../reserved/reservedData', () => ({ loadFundsBaseline: async () => ({ data: { funds: [], entries: [], linked: [], skips: [] } as unknown as FundsBaseline, stale: false }) }))
 
@@ -46,6 +47,7 @@ const inputs = (opening = 100001): ReportInputs => ({
 beforeEach(() => {
   localStorage.clear()
   wallets = [wallet('w1', 'Personal')]
+  recurringData = { rules: [], skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] }
   load.mockReset()
   load.mockImplementation(async (id) => inputs(id === 'w2' ? 105001 : 100001)) // Trip has 50.00 more
 })
@@ -77,7 +79,7 @@ describe('Can I afford this? card', () => {
     expect(headings.indexOf('Can I afford this?')).toBe(headings.indexOf('Forecast') - 1)
     expect(amount().value).toBe('')
     expect(within(screen.getByRole('group', { name: 'Safety buffer' })).getByRole('button', { name: 'One month of spending' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.queryByText('Check against')).toBeNull() // one wallet only
+    expect(within(screen.getByLabelText('Check against')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Personal', 'Cash']) // one wallet: no "All selected wallets", but its account is offered
     expect(answer().queryByText('Fits')).toBeNull()
     expect(within(screen.getByLabelText(/When/)).getAllByRole('option')[0]!.textContent).toBe(`This month (${monthLabel(THIS)})`)
   })
@@ -141,7 +143,7 @@ describe('Can I afford this? card', () => {
     wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
     await open()
     const scope = screen.getByLabelText('Check against')
-    expect(within(scope).getAllByRole('option').map((o) => o.textContent)).toEqual(['All selected wallets', 'Personal', 'Trip'])
+    expect(within(scope).getAllByRole('option').map((o) => o.textContent)).toEqual(['All selected wallets', 'Personal', 'Trip', 'Cash', 'Cash']) // then each wallet's asset accounts, grouped under it
     await type('1400')
     expect(answer().getByText('Fits')).toBeTruthy() // 1,390.01 + 1,440.01 together
     await userEvent.selectOptions(scope, 'w1')
@@ -154,7 +156,7 @@ describe('Can I afford this? card', () => {
 })
 
 describe('Can I afford this? from the Wishlist', () => {
-  const target = (o: Partial<AffordTarget> = {}): AffordTarget => ({ amountMinor: 100000, walletId: 'w1', name: 'Laptop', reservedMinor: 0, n: 1, ...o })
+  const target = (o: Partial<AffordTarget> = {}): AffordTarget => ({ source: 'wishlist', amountMinor: 100000, walletId: 'w1', name: 'Laptop', reservedMinor: 0, n: 1, ...o })
   it('starts with the item\'s amount, names it and says reserved money isn\'t counted again', async () => {
     await open(target({ reservedMinor: 30000, amountMinor: 70000 }))
     expect(amount().value).toBe('700.00')
@@ -178,5 +180,100 @@ describe('Can I afford this? from the Wishlist', () => {
   it('no reserved note when nothing is reserved', async () => {
     await open(target())
     expect(screen.queryByText(/already reserved/)).toBeNull()
+  })
+})
+
+describe('Can I afford this? follow-ups', () => {
+  const twoMembers = [{ userId: 'me', displayName: 'Me', role: 'owner', joinedAt: '2026-01-01T00:00:00Z' }, { userId: 'you', displayName: 'You', role: 'member', joinedAt: '2026-01-02T00:00:00Z' }]
+  const scope = () => screen.getByLabelText('Check against') as HTMLSelectElement
+  const dl = () => within(screen.getByLabelText('How this is worked out'))
+
+  it('lists each asset account under its wallet and checks the account\'s own money', async () => {
+    await open()
+    expect(within(scope()).getByRole('group', { name: 'Personal accounts' }).textContent).toBe('Cash')
+    await type('1000')
+    expect(answer().getByText('Fits: about ₱390.01 left after upcoming commitments.')).toBeTruthy() // the whole wallet, with its usual income
+    await userEvent.selectOptions(scope(), 'account:cash')
+    expect(answer().getByText('Fits: about ₱90.01 left after upcoming commitments.')).toBeTruthy() // the balance only: nothing is scheduled to or from it
+    expect(dl().getByText('Account balance')).toBeTruthy()
+    expect(dl().getByText('Cash')).toBeTruthy()
+    expect(dl().queryByText('Spendable now')).toBeNull()
+    expect(screen.getByText(/For one account only what is scheduled to or from it counts/)).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Cards' })).toBeNull()
+    await type('1100')
+    expect(answer().getByText("Doesn't fit yet: about ₱9.99 short.")).toBeTruthy()
+  })
+  it('with My share on, an account is checked in full and the card says so', async () => {
+    load.mockImplementation(async () => ({ ...inputs(), members: twoMembers }) as ReportInputs)
+    await open()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Income vs spending view' })).getByRole('button', { name: 'My share' }))
+    await userEvent.selectOptions(scope(), 'account:cash')
+    await type('1000')
+    expect(screen.getByText("My share doesn't apply to one account: it is checked in full.")).toBeTruthy()
+    expect(answer().getByText('Fits: about ₱90.01 left after upcoming commitments.')).toBeTruthy()
+  })
+  it('My share shows the equal share and the split balance, and names the centavos that did not divide', async () => {
+    load.mockImplementation(async () => ({ ...inputs(), members: twoMembers }) as ReportInputs)
+    await open()
+    await type('600')
+    expect(answer().getByText('Fits: about ₱790.01 left after upcoming commitments.')).toBeTruthy()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Income vs spending view' })).getByRole('button', { name: 'My share' }))
+    expect(answer().getByText('Fits: about ₱95.00 left after upcoming commitments.')).toBeTruthy() // 1,390.01 / 2 = 695.00, minus 600.00
+    expect(dl().getByText(`Free money of the whole wallets by the end of ${monthLabel(THIS)}`)).toBeTruthy()
+    expect(dl().getByText('Your equal share')).toBeTruthy()
+    expect(dl().getByText('Split balance')).toBeTruthy()
+    expect(dl().getByText(`Your free money by the end of ${monthLabel(THIS)}`)).toBeTruthy()
+    expect(screen.getByText(/^My share: each wallet's free money is divided equally/)).toBeTruthy()
+    expect(screen.getByText("₱0.01 of Personal's free money couldn't be split evenly.")).toBeTruthy()
+  })
+  it('My share without a saved member list says so instead of counting the wallet in full', async () => {
+    load.mockImplementation(async () => ({ ...inputs(), members: [] }) as ReportInputs)
+    await open()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Income vs spending view' })).getByRole('button', { name: 'My share' }))
+    await type('600')
+    expect(screen.getByText("My share can't be worked out: Personal has no member list or split balances saved on this device. Connect to the internet to refresh it, or switch to Whole wallets.")).toBeTruthy()
+    expect(answer().queryByText('Fits')).toBeNull()
+  })
+  it('Cards appears when a card is owed and switches the working out to the minimum payments', async () => {
+    load.mockImplementation(async () => ({
+      ...inputs(),
+      accounts: [{ id: 'cash', name: 'Cash', type: 'cash', openingBalanceMinor: 100001 }, { id: 'card', name: 'Visa', type: 'credit_card', openingBalanceMinor: 0 }],
+      transactions: [...inputs().transactions, { ...tx('t4', 'expense', 30000, at(THIS, 2)), account_id: 'card' }],
+    }) as ReportInputs)
+    await open()
+    expect(screen.queryByRole('group', { name: 'Cards' })).not.toBeNull()
+    await type('500')
+    expect(dl().getByText('Card balances to pay')).toBeTruthy()
+    await userEvent.click(within(screen.getByRole('group', { name: 'Cards' })).getByRole('button', { name: 'Minimum payment' }))
+    expect(dl().getByText('Card minimum payments')).toBeTruthy()
+    expect(dl().queryByText('Card balances to pay')).toBeNull()
+    expect(screen.getByText(/Paying only the minimum leaves the rest of the card balance owed/)).toBeTruthy()
+    expect(screen.getByText('Counted in full (no minimum payment known): Visa.')).toBeTruthy() // no card data on this device
+    await userEvent.click(within(screen.getByRole('group', { name: 'Cards' })).getByRole('button', { name: 'Pay in full' }))
+    expect(dl().getByText('Card balances to pay')).toBeTruthy()
+  })
+  it('no Cards choice when nothing is owed', async () => {
+    await open()
+    expect(screen.queryByRole('group', { name: 'Cards' })).toBeNull()
+  })
+})
+
+describe('Can I afford this? from the Dashboard', () => {
+  const target = (o: Partial<AffordTarget> = {}): AffordTarget => ({ source: 'dashboard', amountMinor: null, walletId: 'w1', name: null, reservedMinor: 0, n: 1, ...o })
+  it('starts with an empty, focused Amount, names nothing and checks the Dashboard wallet', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
+    await open(target({ walletId: 'w2' }))
+    expect(amount().value).toBe('')
+    expect(document.activeElement).toBe(amount())
+    expect((screen.getByLabelText('Check against') as HTMLSelectElement).value).toBe('w2')
+    expect(screen.queryByText(/Checking:/)).toBeNull()
+    expect(screen.queryByText(/so all the selected wallets are checked/)).toBeNull()
+    expect(answer().queryByText('Fits')).toBeNull()
+  })
+  it('says why all the selected wallets are checked when the wallet is not selected in Reports', async () => {
+    wallets = [wallet('w1', 'Personal'), wallet('w2', 'Trip')]
+    await open(target({ walletId: 'w9' }))
+    expect((screen.getByLabelText('Check against') as HTMLSelectElement).value).toBe('all')
+    expect(screen.getByText("This wallet isn't selected in Reports, so all the selected wallets are checked.")).toBeTruthy()
   })
 })

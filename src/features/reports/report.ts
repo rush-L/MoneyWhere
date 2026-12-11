@@ -345,6 +345,8 @@ export interface WalletReport {
    * named and left out of *My share* of Net Worth), or no user was given.
    */
   splitNet: Minor[] | null
+  /** The same split balance today (the current month's end counts everything, as the Balances view does); null under the same condition as `splitNet`. Can I afford this? adds it to My share. */
+  splitToday: Minor | null
   /** Inputs of the Forecast (report 18); null together with netWorth (the wallet is then named and left out of the forecast). */
   forecast: WalletForecast | null
 }
@@ -491,6 +493,7 @@ export function buildWalletReport(wallet: ReportWallet, rows: readonly ReportRow
     memberCount: Array.isArray(members) && members.length > 0 ? members.length : null,
     mine,
     splitNet,
+    splitToday: userId && splits && settlements ? (buildSplitNet(rows, splits, settlements, [currentMonth(now)], userId, now)[0] ?? 0) : null,
     forecast: netWorth && accounts ? buildForecast(rows, categories, budgets, accounts, firstDate, now) : null,
   }
 }
@@ -504,8 +507,9 @@ function buildForecast(rows: readonly ReportRow[], categories: readonly Category
   const today = current?.totals.netWorth ?? 0
   const todayMoney: WalletToday = {
     totalBalance: current?.totals.totalBalance ?? 0,
-    cards: (current?.accounts ?? []).filter((a) => a.type === 'credit_card').map((a) => ({ id: a.id, owed: a.balanceMinor < 0 ? sub(0, a.balanceMinor) : 0 })),
+    cards: (current?.accounts ?? []).filter((a) => a.type === 'credit_card').map((a) => ({ id: a.id, name: a.name, owed: a.balanceMinor < 0 ? sub(0, a.balanceMinor) : 0 })),
     loanAccountIds: (current?.accounts ?? []).filter((a) => a.type === 'loan').map((a) => a.id),
+    assets: (current?.accounts ?? []).filter((a) => a.type !== 'credit_card' && a.type !== 'loan').map((a) => ({ id: a.id, name: a.name, balance: a.balanceMinor })),
   }
   const usual = rows.filter((r) => !isScheduledRow(r)) // what the schedules do not already cover
   const firstMonth = firstDate === null ? null : `${firstDate.slice(0, 7)}-01`

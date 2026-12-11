@@ -21,10 +21,12 @@ import { subscribeWalletChanges } from '../offline/realtime/walletChanges'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import { add } from '../../domain/finance'
 import { csvFilename } from './csv'
 import { ForecastSection } from './ForecastSection'
-import { AffordabilitySection, ALL_WALLETS, type AffordContext } from './AffordabilitySection'
-import type { AffordPrefill } from '../wishlist/WishlistPage'
+import { AffordabilitySection, type AffordContext, type AffordWalletOption } from './AffordabilitySection'
+import { ALL_WALLETS, accountOfScope, accountAffordability, affordStart, affordability, affordabilityMine, type AccountAffordInput, type AffordInput, type AffordPrefill, type AffordResult, type ShareWalletInput } from './affordability'
+import { cardMinimumsLeft, cardViews } from '../cards/cards'
 import { IncomePlansReport } from './IncomePlansSection'
 import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
@@ -40,7 +42,7 @@ import { useReportFunds } from './useReportFunds'
 import { useReportSchedules } from './useReportSchedules'
 import { combineForecast, forecastMonths, type ForecastHorizon, type ForecastStatus } from './forecast'
 import { fundsForecast } from './forecastFunds'
-import { walletSchedule, type WalletScheduleResult } from './forecastSchedule'
+import { accountSchedule, walletSchedule, type WalletScheduleResult } from './forecastSchedule'
 import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { buildFunds } from '../reserved/reserved'
 import { todayLocal } from '../transactions/transaction'
@@ -237,6 +239,10 @@ export function ReportsPage({ userId, afford }: { userId: string; afford?: Affor
         plansLoading: !plans && !reportSchedules.failedPlans[w.id],
         funds: baseline ? fundsForecast(buildFunds(baseline, items, w.id, fundEntryItems).funds, baseline.skips, months, today) : null,
         fundsLoading: !baseline && !reportFunds.failed[w.id],
+        // Card minimums (spec 13.1 report 20): what is left of each card's latest statement's minimum. No card data on this device: unknown (the card counts in full).
+        cardMinimums: data?.cards
+          ? cardMinimumsLeft(cardViews(data.cards, data.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, openingBalanceMinor: a.openingBalanceMinor, dueDay: a.dueDay })), items, w.id, today))
+          : undefined,
       }
     }
     return { out, status }
@@ -253,24 +259,82 @@ export function ReportsPage({ userId, afford }: { userId: string; afford?: Affor
     () => combineReports(walletReports, userId, now, schedules.out, schedules.status, { horizon, useBudgets: forecastBudgets }),
     [walletReports, userId, now, schedules, horizon, forecastBudgets],
   )
-  // Can I afford this? (report 20): the wallets it can check (the Forecast includes them), and where it starts when it comes from a Wishlist item.
-  const affordWallets = useMemo(() => walletReports.filter((r) => r.forecast !== null).map((r) => ({ id: r.wallet.id, name: r.wallet.name })), [walletReports])
+  // Can I afford this? (report 20): the wallets it can check (the Forecast includes them) with their asset accounts, and where it starts when it comes from a Wishlist item or the Dashboard.
+  const affordReports = useMemo(() => walletReports.filter((r) => r.forecast !== null), [walletReports])
+  const affordWallets = useMemo(
+    (): AffordWalletOption[] => affordReports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, accounts: (r.forecast?.assets ?? []).map((a) => ({ id: a.id, name: a.name })) })),
+    [affordReports],
+  )
   const [affordPick, setAffordPick] = useState<{ n: number; scope: string } | null>(null) // not remembered: the choice lives only while the page is open
   const affordN = afford?.n ?? 0
+  const affordStarted = useMemo(() => (afford ? affordStart(afford, affordWallets.map((w) => w.id)) : null), [afford, affordWallets])
   const affordScope = (() => {
-    const wanted = affordPick && affordPick.n === affordN ? affordPick.scope : afford?.walletId ?? ALL_WALLETS
-    return affordWallets.some((w) => w.id === wanted) ? wanted : ALL_WALLETS
+    let wanted = affordPick && affordPick.n === affordN ? affordPick.scope : (affordStarted?.scope ?? ALL_WALLETS)
+    const only = affordWallets.length === 1 ? affordWallets[0] : undefined
+    if (wanted === ALL_WALLETS && only) wanted = only.id // with one wallet, "all the selected wallets" is that wallet
+    const account = accountOfScope(wanted)
+    const valid = account !== null ? affordWallets.some((w) => w.accounts.some((a) => a.id === account)) : wanted === ALL_WALLETS ? affordWallets.length > 1 : affordWallets.some((w) => w.id === wanted)
+    return valid ? wanted : (only?.id ?? ALL_WALLETS)
   })()
+  const affordAccountId = accountOfScope(affordScope)
+  const affordWalletScope = affordAccountId === null ? affordScope : (affordReports.find((r) => r.forecast?.assets.some((a) => a.id === affordAccountId))?.wallet.id ?? ALL_WALLETS)
   const affordForecast = useMemo(
-    () => (affordScope === ALL_WALLETS ? combined.kind === 'ok' ? combined.forecast : null : combineForecast(forecastInputs(walletReports.filter((r) => r.wallet.id === affordScope), schedules.out, schedules.status), now, { horizon, useBudgets: forecastBudgets })),
-    [affordScope, combined, walletReports, schedules, now, horizon, forecastBudgets],
+    () => (affordWalletScope === ALL_WALLETS ? combined.kind === 'ok' ? combined.forecast : null : combineForecast(forecastInputs(walletReports.filter((r) => r.wallet.id === affordWalletScope), schedules.out, schedules.status), now, { horizon, useBudgets: forecastBudgets })),
+    [affordWalletScope, combined, walletReports, schedules, now, horizon, forecastBudgets],
+  )
+  // My share: each wallet in scope with its own forecast (the Forecast itself stays whole-wallet).
+  const affordShareWallets = useMemo(
+    (): ShareWalletInput[] =>
+      affordReports
+        .filter((r) => affordWalletScope === ALL_WALLETS || r.wallet.id === affordWalletScope)
+        .map((r) => ({ name: r.wallet.name, memberCount: r.memberCount, splitToday: r.splitToday, forecast: combineForecast(forecastInputs([r], schedules.out, schedules.status), now, { horizon, useBudgets: forecastBudgets }) })),
+    [affordReports, affordWalletScope, schedules, now, horizon, forecastBudgets],
+  )
+  // One account: its balance, the Reserved earmarked on it, and the scheduled money to and from it (the same unhandled items as the Forecast).
+  const affordAccount = useMemo((): AccountAffordInput | null => {
+    if (affordAccountId === null) return null
+    const r = affordReports.find((x) => x.forecast?.assets.some((a) => a.id === affordAccountId))
+    const asset = r?.forecast?.assets.find((a) => a.id === affordAccountId)
+    if (!r || !r.forecast || !asset) return null
+    const id = r.wallet.id
+    const months = forecastMonths(now, horizon)
+    const baseline = reportFunds.baselines[id]
+    const data = reportSchedules.recurring[id]
+    const funds = baseline ? buildFunds(baseline, items, id, fundEntryItems).funds.filter((v) => v.fund.account_id === affordAccountId) : []
+    const fundLines = baseline ? fundsForecast(funds, baseline.skips, months, todayLocal(now)) : null
+    const schedule = data && r.forecast.links ? accountSchedule({ ...data, items: items.filter((i) => i.wallet_id === id), incomePlans: null }, affordAccountId, months) : null
+    const loadingSchedule = !data && !reportSchedules.failedRecurring[id]
+    return {
+      accountName: asset.name,
+      walletName: r.wallet.name,
+      months,
+      balance: asset.balance,
+      earmarked: funds.reduce((t, v) => add(t, v.reserved), 0),
+      flows: months.map((_, i) => ({
+        income: schedule?.[i]?.income ?? 0,
+        transfersIn: schedule?.[i]?.transfersIn ?? 0,
+        spending: schedule?.[i]?.spending ?? 0,
+        transfersOut: schedule?.[i]?.transfersOut ?? 0,
+        payments: schedule?.[i]?.payments ?? 0,
+        reserving: fundLines?.months[i]?.reserving ?? 0,
+      })),
+      historyOnly: schedule === null && !loadingSchedule,
+      fundsMissing: !baseline && !!reportFunds.failed[id],
+      loadingFunds: !baseline && !reportFunds.failed[id],
+    }
+  }, [affordAccountId, affordReports, reportFunds, reportSchedules, items, fundEntryItems, now, horizon])
+  const affordCompute = useCallback(
+    (input: AffordInput): AffordResult => {
+      if (affordAccountId !== null) return affordAccount ? accountAffordability(affordAccount, input) : { kind: 'error' }
+      if (view.share) return affordabilityMine(affordShareWallets, input, affordForecast?.omitted ?? [])
+      return affordForecast ? affordability(affordForecast, input) : { kind: 'error' }
+    },
+    [affordAccountId, affordAccount, view.share, affordShareWallets, affordForecast],
   )
   const affordContext = useMemo((): AffordContext | undefined => {
-    if (!afford) return undefined
-    const here = afford.walletId !== null && affordWallets.some((w) => w.id === afford.walletId)
-    const scopeNote = here ? null : afford.walletId === null ? "This item is private, so all the selected wallets are checked." : "This item's wallet isn't selected in Reports, so all the selected wallets are checked."
-    return { n: afford.n, name: afford.name, amountMinor: afford.amountMinor, reservedMinor: afford.reservedMinor, scopeNote }
-  }, [afford, affordWallets])
+    if (!afford || !affordStarted) return undefined
+    return { n: afford.n, source: afford.source, name: afford.name, amountMinor: afford.amountMinor, reservedMinor: afford.reservedMinor, scopeNote: affordStarted.scopeNote }
+  }, [afford, affordStarted])
   // Names of a plan line's destination for the Forecast's planned list: the wallet's saved categories and its funds baseline.
   const forecastLabel = useCallback(
     (walletId: string, line: PlanLine): string => {
@@ -392,7 +456,7 @@ export function ReportsPage({ userId, afford }: { userId: string; afford?: Affor
       ) : (
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
-          <ReportBody r={combined} afford={affordForecast ? <AffordabilitySection key={affordN} forecast={affordForecast} wallets={affordWallets} scope={affordScope} onScope={(scope) => setAffordPick({ n: affordN, scope })} buffer={view.affordBuffer} onBuffer={(affordBuffer: AffordBuffer) => changeView({ ...view, affordBuffer })} context={affordContext} /> : null} forecastLabels={forecastLabel} horizon={view.forecastHorizon} onHorizon={setHorizon} forecastBudgets={view.forecastBudgets} onForecastBudgets={setForecastBudgets} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
+          <ReportBody r={combined} afford={affordForecast ? <AffordabilitySection key={affordN} months={affordForecast.months.map((m) => m.month)} compute={affordCompute} wallets={affordWallets} scope={affordScope} onScope={(scope) => setAffordPick({ n: affordN, scope })} buffer={view.affordBuffer} onBuffer={(affordBuffer: AffordBuffer) => changeView({ ...view, affordBuffer })} showCards={affordAccountId === null && affordForecast.cardsToPay > 0} shareOn={view.share} context={affordContext} /> : null} forecastLabels={forecastLabel} horizon={view.forecastHorizon} onHorizon={setHorizon} forecastBudgets={view.forecastBudgets} onForecastBudgets={setForecastBudgets} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
           <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
           <EventsReportSection wallets={selected} months={months} events={reportEvents} items={items} choices={eventChoiceItems} now={now} ui={{ Table, CsvButton }} />
         </>

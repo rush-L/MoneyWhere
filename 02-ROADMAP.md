@@ -428,7 +428,7 @@ Potential future capabilities include:
 
 These insights should remain advisory and should not prevent users from making legitimate financial decisions.
 
-A first slice of **affordability guidance**, *Can I afford this?* (an amount checked against spendable money minus reserved funds, card balances and the Forecast's commitments, with a safety buffer, opened from Reports or a wishlist item), was promoted into the spec (section 13.1, report 20). Still open here: a Dashboard entry point, financial safety indicators, spending pattern analysis and planning recommendations.
+A first slice of **affordability guidance**, *Can I afford this?* (an amount checked against spendable money minus reserved funds, card balances and the Forecast's commitments, with a safety buffer, opened from Reports or a wishlist item), was promoted into the spec (section 13.1, report 20), with a Dashboard entry point, one-account checks, card minimum payments and a My share answer. Still open here: financial safety indicators, spending pattern analysis and planning recommendations.
 
 ---
 

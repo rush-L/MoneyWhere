@@ -5,7 +5,7 @@ import { projectReportRows, projectReportSplits } from '../offline/localFinance'
 import type { FundView, ReservedFund } from '../reserved/reserved'
 import {
   AFFORD_ESTIMATE_NOTE, AFFORD_NO_HISTORY_NOTE, AFFORD_OVERFLOW, AFFORD_SHARED_NOTE, AMOUNT_EMPTY, AMOUNT_INVALID, AMOUNT_ZERO, SHORT_GUIDANCE, VERDICT_LABEL, VERDICT_TONE,
-  affordNotes, affordReservedNote, affordability, answerSentence, fitsFromSentence, parseAffordAmount, wishlistAffordAmount, type AffordAnswer, type AffordInput, type AffordResult,
+  affordNotes, affordReservedNote, affordability, answerSentence, fitsFromSentence, parseAffordAmount, wishlistAffordAmount, type AffordAnswer, type AffordInput, type AffordResult, type WalletsBreakdown,
 } from './affordability'
 import { combineForecast, forecastMonths, type ForecastReport, type ForecastStatus } from './forecast'
 import { fundsForecast } from './forecastFunds'
@@ -59,13 +59,15 @@ const fc = (o: Spec = {}): ForecastReport => {
     todayTotalBalance: o.balance ?? 0,
     reservedNow: o.reserved ?? 0,
     cardsToPay: o.cards ?? 0,
+    cardsAtMinimum: o.cards ?? 0,
+    cardsInFullAtMinimum: [],
     loadingFunds: false,
   }
 }
-const ask = (f: ForecastReport, amount: number, o: Partial<AffordInput> = {}): AffordAnswer => {
+const ask = (f: ForecastReport, amount: number, o: Partial<AffordInput> = {}): AffordAnswer & { breakdown: WalletsBreakdown } => {
   const r: AffordResult = affordability(f, { amount, monthIndex: 0, buffer: 'none', ...o })
-  if (r.kind !== 'answer') throw new Error('error')
-  return r
+  if (r.kind !== 'answer' || r.breakdown.kind !== 'wallets') throw new Error('error')
+  return { ...r, breakdown: r.breakdown }
 }
 
 describe('free money', () => {
@@ -73,7 +75,7 @@ describe('free money', () => {
     const f = fc({ balance: 100000, reserved: 20000, cards: 10000, flow: [[5000, 15000], [30000, 20000], [30000, 25000]] })
     const a = ask(f, 1)
     expect(a.free).toEqual([100000 - 20000 - 10000 + 5000 - 15000, 60000 + 10000, 70000 + 5000])
-    expect(a.breakdown).toEqual({ spendableNow: 80000, totalBalance: 100000, reserved: 20000, cardsToPay: 10000, income: 5000, spending: 15000, // summed only up to the lowest point's month
+    expect(a.breakdown).toEqual({ kind: 'wallets', cardsMode: 'full', spendableNow: 80000, totalBalance: 100000, reserved: 20000, cardsToPay: 10000, income: 5000, spending: 15000, // summed only up to the lowest point's month
        loanPayments: 0, cardPayments: 0, reserving: 0, free: 60000 })
     expect(a.lowestIndex).toBe(0) // the lowest point is this month
   })
