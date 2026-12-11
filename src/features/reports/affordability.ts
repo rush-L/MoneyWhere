@@ -401,8 +401,18 @@ export interface AffordPrefill { source: 'wishlist' | 'dashboard'; amountMinor: 
 export const dashboardAffordPrefill = (walletId: string): AffordPrefill => ({ source: 'dashboard', amountMinor: null, walletId, name: null, reservedMinor: 0 })
 
 /**
+ * The one case where an affordability entry changes the Reports wallet selection (spec 13.1 report 20): the Dashboard's button with no wallet selected in
+ * Reports selects the Dashboard's wallet, so the card is shown instead of "Choose at least one wallet". It only fills an empty selection, never replaces one;
+ * returns null when nothing changes (a Wishlist item, a selection already made, or a wallet that is no longer listed).
+ */
+export function dashboardAffordSelection(target: { walletId: string | null; source: 'wishlist' | 'dashboard' }, selectedIds: readonly string[], walletIds: readonly string[]): string[] | null {
+  if (target.source !== 'dashboard' || target.walletId === null || selectedIds.length > 0 || !walletIds.includes(target.walletId)) return null
+  return [target.walletId]
+}
+
+/**
  * Where Check against starts: the target's wallet when it is one of the included wallets, otherwise all of them with a note that says why. Never changes the
- * Reports wallet selection.
+ * Reports wallet selection (only dashboardAffordSelection fills an empty one).
  */
 export function affordStart(target: { walletId: string | null; source: 'wishlist' | 'dashboard' }, walletIds: readonly string[]): { scope: string; scopeNote: string | null } {
   if (target.walletId !== null && walletIds.includes(target.walletId)) return { scope: target.walletId, scopeNote: null }
