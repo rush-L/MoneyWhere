@@ -2,6 +2,15 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Can I afford this? from the Wishlist with no wallet selected in Reports (2026-12-15)
+
+Follow-up to batch/47: the Wishlist's *Can I afford this?* still opened Reports on *Choose at least one wallet above to see reports.* when no wallet was selected there. Spec 13.1 report 20 (*From the Wishlist*, *From the Dashboard*) and section 24 updated (spec commit 8cd4773). **State: committed on branch `batch/48`, not pushed. No migration, no policy change.**
+
+- **Rule:** when a Wishlist item's entry arrives and the Reports selection is empty, the item's wallet is selected and remembered like a tick, so the card shows with *Check against* = that wallet. A non-empty selection is never replaced (the existing note stays). A private item has no wallet, so the selection stays empty. Same mechanism as the Dashboard entry, applied once per request.
+- **Code:** `affordability.ts` `dashboardAffordSelection` renamed to `affordEntrySelection` and no longer limited to the Dashboard; `ReportsPage.tsx` calls it. No UI or CSS change.
+- **Tests:** `affordFollowups.test.ts` (Wishlist empty → item's wallet, non-empty unchanged, private item unchanged; Dashboard cases kept) and `affordabilityUi.test.tsx` (empty selection → wallet selected, remembered, card shown with the prefilled amount; non-empty unchanged with the note; private item leaves the selection empty). Full suite: 198 files, 3815 tests passed. Typecheck, lint and build are clean.
+- **DEV check (2026-12-15):** local app on port 5687 against DEV, one throwaway mwb48 user (@example.com), two wallets with made-up amounts and one wishlist item. With an empty selection the Wishlist button selected the item's wallet, remembered it and set *Check against* to it. With another wallet selected, the selection was unchanged and the note was shown. At 320, 360, 390, 430, 768, 1024, 1280 and 1440 px there was no page overflow and the card was shown. The user and both wallets were deleted afterwards; a DEV query found 0 left.
+
 ## Can I afford this? with no wallet selected in Reports (2026-12-12)
 
 Fixes a dead end found in the production smoke test of batch/45: with no wallet selected in Reports, the Dashboard's *Can I afford this?* button opened Reports on *Choose at least one wallet above to see reports.* with no card and no Amount to focus. Spec 13.1 report 20 (*From the Dashboard*) and section 24 updated. **State: committed on branch `batch/47`, not pushed. No migration, no policy change.**
