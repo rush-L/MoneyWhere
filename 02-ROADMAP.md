@@ -376,12 +376,6 @@ Direction:
 
 ---
 
-## Refresh User Guide Screenshots
-
-The user guide on branch `docs/user-guide` (not yet on `main`) has screenshots in `docs/user-guide/images/` that show the old teal theme and the ₱ icon. Retake them with the new brand before or after it merges.
-
----
-
 ## Push Notifications
 
 Future notifications for relevant financial events, reminders, commitments, and planning activities.
