@@ -3,6 +3,7 @@
  * the device from server rows plus this device's pending outbox items, so a queued linked expense lowers Reserved at once.
  */
 import { addDays, assertMinor, classifyOccurrences, fundBalances, fundProgress, formatMinor, formatPeso, isCalendarDate, nextOccurrenceOnOrAfter, occurrenceKey, parseMinor, RECURRING_MAX_INTERVAL, reservedByAccount, shortDay, walletReserved, type EntryKind, type FundProgress, type Minor, type RecurringRuleRef } from '../../domain/finance'
+import { projectEntries, type FundEntryOutboxItem, type ProjectedEntry } from '../offline/outbox/fundEntryOutbox'
 import type { OutboxItem } from '../offline/outbox/outbox'
 import { localSpend } from '../offline/outbox/projection'
 import type { NewTransaction, TransactionRow } from '../transactions/transaction'
@@ -47,8 +48,11 @@ export interface FundEntry {
   created_at: string
   /** The scheduled occurrence this reserve entry is for (set at creation, never changed). Absent in a snapshot saved before scheduled reserving. */
   occurrence_date?: string | null
+  /** The income plan allocation whose Apply wrote it (Reserve now, spec 12.4); null once that allocation is removed. Absent in an older snapshot. */
+  allocation_id?: string | null
 }
-export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at, occurrence_date'
+export const ENTRY_COLUMNS = 'id, fund_id, wallet_id, kind, amount_minor, entry_date, note, created_by, created_at, occurrence_date, allocation_id'
+export const FROM_INCOME_PLAN = 'From income plan'
 
 /** One skipped scheduled occurrence of a fund (stored on the server; can be undone). */
 export interface FundSkip {
@@ -68,7 +72,11 @@ export interface FundsBaseline {
 export const fundsKey = (userId: string, walletId: string) => `${userId}:funds:${walletId}`
 export const reservedKey = (userId: string, walletId: string) => `${userId}:reserved:${walletId}`
 
-export const NEEDS_CONNECTION = 'Changing reserved funds needs an internet connection.'
+export const NEEDS_CONNECTION = 'Reserve and release work offline and sync later. Creating, editing and deleting funds, and skipping a scheduled reserve, need an internet connection.'
+export const SKIP_NEEDS_CONNECTION = 'Skipping a scheduled reserve needs an internet connection. Reserve works offline.'
+/** Deleting a fund is refused while this device has an entry for it that has not synced, in any status (spec 14). */
+export const FUND_ENTRIES_PENDING = "This device has entries for this fund that haven't synced yet. Sync them or dismiss their warnings first."
+
 export const FORMER_FUND = 'From a deleted fund'
 export const OVERSPENT_NOTE = 'Overspent'
 
@@ -83,8 +91,8 @@ export interface FundView {
   /** Total of the fund's linked expenses (server and live pending). */
   spent: Minor
   progress: FundProgress | null
-  /** Newest first. */
-  entries: FundEntry[]
+  /** Newest first. Includes this device's waiting entries (marked `pending`). */
+  entries: ProjectedEntry[]
   /** The fund's linked expenses as this device sees them, newest first. */
   expenses: TransactionRow[]
 }
@@ -121,9 +129,14 @@ export function linkedExpenses(linked: readonly TransactionRow[], items: readonl
     .filter((t) => t.type === 'expense' && !!t.reserved_fund_id)
 }
 
-export function buildFunds(b: FundsBaseline, items: readonly OutboxItem[], walletId: string): FundsFigures {
+/**
+ * `entryItems`: this device's queued reserve / release entries (spec 14). Waiting ones count at once, BLOCKED and CONFLICT never, and
+ * an entry the baseline already lists counts once.
+ */
+export function buildFunds(b: FundsBaseline, items: readonly OutboxItem[], walletId: string, entryItems: readonly FundEntryOutboxItem[] = []): FundsFigures {
   const expenses = linkedExpenses(b.linked, items, walletId)
-  const balances = fundBalances(b.funds, b.entries, expenses)
+  const entries = projectEntries(b.entries, entryItems, walletId)
+  const balances = fundBalances(b.funds, entries, expenses)
   const views = sortFunds(b.funds).map((fund): FundView => {
     const bal = balances.get(fund.id)!
     const own = expenses.filter((t) => t.reserved_fund_id === fund.id)
@@ -133,7 +146,7 @@ export function buildFunds(b: FundsBaseline, items: readonly OutboxItem[], walle
       overspent: bal.overspent,
       spent: own.reduce((n, t) => n + t.amount_minor, 0),
       progress: fundProgress(bal.reserved, fund.target_amount_minor),
-      entries: b.entries.filter((e) => e.fund_id === fund.id).sort((x, y) => (x.entry_date === y.entry_date ? y.created_at.localeCompare(x.created_at) : x.entry_date < y.entry_date ? 1 : -1)),
+      entries: entries.filter((e) => e.fund_id === fund.id).sort((x, y) => (x.entry_date === y.entry_date ? y.created_at.localeCompare(x.created_at) : x.entry_date < y.entry_date ? 1 : -1)),
       expenses: own.sort((x, y) => (x.date === y.date ? 0 : x.date < y.date ? 1 : -1)),
     }
   })

@@ -10,6 +10,7 @@ import { formatDate } from '../../ui/formatDate'
 import { supabase } from '../../lib/supabase'
 import { colorOf } from '../categories/category'
 import { Swatch } from '../categories/Swatch'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { buildFunds } from '../reserved/reserved'
@@ -21,7 +22,7 @@ import { compareWithNormal, previousFigures } from './eventCompare'
 import { CompareLine, EventComparison } from './EventComparison'
 import { eventLinks, eventRows, mayAdjust, pendingTransactionIds, useEventData } from './eventData'
 import { EventExpenses } from './EventExpenses'
-import { canCreateNext, nextEventPrefill } from './eventRepeat'
+import { canCreateNext, hasNextEvent, nextEventPrefill } from './eventRepeat'
 import { createEventService } from './eventService'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
@@ -31,8 +32,8 @@ import { canEndNow, coverText, daysLeftLabel, eventExpenses, eventStatus, eventS
 const FORMER_LABEL = 'A former member'
 
 /** One event: spent vs budget and, once it has started, the summary (spec 12.2). Owners also edit, end it early and delete it here. */
-export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1 }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2 }) {
-  const { items, online } = useOffline()
+export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events', level = 1, onCompareSeries }: { wallet: Wallet; userId: string; eventId: string; onBack: () => void; backLabel?: string; level?: 1 | 2; onCompareSeries?: (eventId: string) => void }) {
+  const { items, online, fundEntryItems = NO_ENTRY_ITEMS, eventChoiceItems } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
   const { data: fundsData } = useFundsBaseline(wallet.id, userId) // "Reserved for this event" (spec 12.3); nothing shown while unknown
@@ -75,7 +76,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
     .filter((a) => a.eventId === event.id && a.kind === 'excluded')
     .map((a) => rowById.get(a.transactionId))
     .filter((t): t is EventTx => !!t && t.type === 'expense')
-  const pending = pendingTransactionIds(items, wallet.id)
+  const pending = pendingTransactionIds(items, wallet.id, eventChoiceItems)
   const canAdjust = mayAdjust(wallet.role, userId, data) && online && !stale && !!service
   const comparison = data.comparable
     ? compareWithNormal({ event, events: data.events, rows, categories: data.categories, links, walletCreated: localDate(new Date(wallet.createdAt)), daysShown: s.byDay.length, spent: s.progress.total.spent, spentByCategory: s.progress.spentByCategory })
@@ -83,7 +84,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
   const previous = previousFigures(event, data.events, rows, data.categories, links)
   const repeat = repeatLabel(event.repeat)
   const total = totalLine(s.progress)
-  const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id).funds.find((f) => f.fund.event_id === event.id) : undefined
+  const eventFund = fundsData ? buildFunds(fundsData, items, wallet.id, fundEntryItems).funds.find((f) => f.fund.event_id === event.id) : undefined
   const nameOf = new Map(data.categories.map((c) => [c.id, c.name]))
   const colorOfId = (id: string) => { const c = data.categories.find((x) => x.id === id); return c ? colorOf(c, data.categories) : null }
   const labels = data.labels ? new Map(data.labels) : null
@@ -122,6 +123,7 @@ export function EventPage({ wallet, userId, eventId, onBack, backLabel = 'Events
       </div>
       <p className="ev-cover-text">{coverText(event, data.accounts, data.categories)}</p>
       {repeat && <p className="ev-cover-text">{repeat}</p>}
+      {onCompareSeries && (event.previousEventId || hasNextEvent(event, data.events)) && <div className="actions"><Button variant="secondary" onClick={() => onCompareSeries(event.id)}>Compare the series</Button></div>}
 
       <div className="card">
         <EventProgressLine title="Event budget" label={`${event.name} budget used`} line={total} />

@@ -5,6 +5,7 @@ import { validateEmail, validatePassword } from '../validation'
 import { Button } from '../../../ui/Button'
 import { Field } from '../../../ui/Field'
 import { State } from '../../../ui/State'
+import { Logo } from '../../../ui/Logo'
 
 export function AuthScreen() {
   const { state, service } = useAuth()
@@ -21,7 +22,7 @@ export function AuthScreen() {
     return (
       <main className="auth">
         <div className="card auth-card">
-          <h1 className="auth-brand">MoneyWhere</h1>
+          <h1 className="auth-brand"><Logo wordmark /></h1>
           <State kind="error">Sign-in is unavailable: the app is not connected to Supabase. See README.</State>
         </div>
       </main>
@@ -71,7 +72,7 @@ export function AuthScreen() {
     return (
       <main className="auth">
         <div className="card auth-card">
-          <h1 className="auth-brand">MoneyWhere</h1>
+          <h1 className="auth-brand"><Logo wordmark /></h1>
           <State kind="error">{linkError}</State>
           <Button onClick={() => goTo('forgot')}>Request a new link</Button>
           <Button variant="ghost" onClick={() => goTo('signin')}>Back to sign in</Button>
@@ -85,7 +86,7 @@ export function AuthScreen() {
   return (
     <main className="auth">
       <div className="card auth-card">
-        <h1 className="auth-brand">MoneyWhere</h1>
+        <h1 className="auth-brand"><Logo wordmark /></h1>
         <h2>{forgot ? 'Reset password' : mode === 'signin' ? 'Sign in' : 'Create account'}</h2>
         <form onSubmit={submit} noValidate>
           <Field label="Email">

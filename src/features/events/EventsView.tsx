@@ -10,6 +10,7 @@ import { staleNote, syncCounts } from '../offline/syncLabels'
 import type { Wallet } from '../wallets/wallet'
 import { eventRows, useEventData } from './eventData'
 import { createEventService } from './eventService'
+import { EventChoiceIssues } from './EventChoiceIssues'
 import { EventFormDialog } from './EventFormDialog'
 import { EventProgressLine } from './EventProgressLine'
 import { canCreateNext, nextEventPrefill } from './eventRepeat'
@@ -27,7 +28,7 @@ export const useCanManageEvents = (wallet: Wallet, stale: boolean) => {
 export const statusTone = (s: EventStatus) => (s === 'active' ? 'info' : s === 'upcoming' ? 'pending' : 'neutral') as 'info' | 'pending' | 'neutral'
 
 /** The Events view of the Budgets tab: the wallet's events grouped Active, Upcoming, Ended with their budget progress (spec 12.2). */
-export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wallet: Wallet; userId: string; onOpen: (id: string) => void; viewSwitch: ReactNode; onBack?: () => void }) {
+export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack, onCompare }: { wallet: Wallet; userId: string; onOpen: (id: string) => void; viewSwitch: ReactNode; onBack?: () => void; onCompare?: () => void }) {
   const { items, online } = useOffline()
   const { data, stale, checking, error, reload } = useEventData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createEventService(supabase) : null), [])
@@ -96,6 +97,8 @@ export function EventsView({ wallet, userId, onOpen, viewSwitch, onBack }: { wal
           No events yet.{wallet.role === 'owner' ? ' An event is a budget for a set period, like a trip.' : ' The wallet owner can add one.'}
         </State>
       )}
+      {data && <EventChoiceIssues walletId={wallet.id} events={data.events} />}
+      {onCompare && data && data.events.length >= 2 && <div className="actions"><Button variant="secondary" onClick={onCompare}>Compare events</Button></div>}
       {group('active', 'Active')}
       {group('upcoming', 'Upcoming')}
       {group('ended', 'Ended')}

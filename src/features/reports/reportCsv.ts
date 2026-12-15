@@ -45,8 +45,17 @@ function memberFile(slug: string, series: readonly Series[], months: readonly st
   }
 }
 
-/** The budget table: a month without budgets reads *No budgets* and has no amounts, as on screen. */
-function budgetFile(r: CombinedReport): CsvFile {
+/** The budget table: a month without budgets reads *No budgets* and has no amounts, as on screen. In My share a *My part* column follows *Budgeted spent* (report 17). */
+function budgetFile(r: CombinedReport, mine: boolean): CsvFile {
+  if (mine) {
+    return {
+      slug: 'budget-performance-my-share',
+      header: ['Month', 'Budgeted', 'Budgeted spent', 'My part', 'Remaining', 'Exceeded'],
+      rows: r.months.map((m, i): CsvCell[] => (m.budgetCount === 0
+        ? [monthLabel(m.month), '', '', '', '', exceededLabel(m)]
+        : [monthLabel(m.month), moneyCell(m.totalBudgeted), moneyCell(m.budgetedSpent), moneyCell(r.mine.budgeted[i] ?? 0), moneyCell(m.totalRemaining), exceededLabel(m)])),
+    }
+  }
   return {
     slug: 'budget-performance',
     header: ['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded'],
@@ -97,6 +106,36 @@ export interface ReportFiles {
   budgetPerformance: CsvFile
   netWorth: CsvFile
   accountAnalysis: CsvFile
+  forecast: CsvFile
+  forecastByCategory: CsvFile
+}
+
+/** The Forecast table (report 18) with its scheduled items and the reserved-funds lines: one row per forecast month of the horizon, as on screen. No rule, plan, fund or destination names. */
+export function forecastFile(r: CombinedReport, share = false): CsvFile {
+  const f = share ? r.forecastMine.forecast : r.forecast
+  return {
+    slug: share ? 'forecast-my-share' : f.useBudgets ? 'forecast-budgets' : 'forecast',
+    header: ['Month', 'Expected income', 'Expected spending', 'Expected net', 'Projected Net Worth', 'Recurring income', 'Recurring spending', 'Loan interest', 'Installment and loan payments', 'Scheduled reserving', 'Planned fund spending'],
+    rows: f.months.map((m, i): CsvCell[] => {
+      const s = f.scheduled[i]
+      const u = f.funds[i]
+      return [monthLabel(m.month), moneyCell(m.income), moneyCell(m.spent), moneyCell(m.net), moneyCell(m.netWorth), moneyCell(s?.income ?? 0), moneyCell(s?.spent ?? 0), moneyCell(s?.interest ?? 0), moneyCell(s?.payments ?? 0), moneyCell(u?.reserving ?? 0), moneyCell(u?.planned ?? 0)]
+    }),
+  }
+}
+
+/** The Spending by category table of the Forecast: a row per category (prefixed with its wallet when several are selected), a column per forecast month and Total, and the *Total* row last. */
+export function forecastCategoryFile(r: CombinedReport, share = false): CsvFile {
+  const f = share ? r.forecastMine.forecast : r.forecast
+  const total = f.categoryTotals.reduce((t, v) => t + v, 0)
+  return {
+    slug: share ? 'forecast-by-category-my-share' : f.useBudgets ? 'forecast-by-category-budgets' : 'forecast-by-category',
+    header: ['Category', ...f.months.map((m) => monthLabel(m.month)), 'Total'],
+    rows: [
+      ...f.categories.map((c): CsvCell[] => [r.multiWallet ? `${c.walletName} · ${c.name}` : c.name, ...c.months.map((v) => moneyCell(v)), moneyCell(c.total)]),
+      ['Total', ...f.categoryTotals.map((v) => moneyCell(v)), moneyCell(total)],
+    ],
+  }
 }
 
 /**
@@ -112,9 +151,11 @@ export function reportFiles(r: CombinedReport, share: ShareReport | null, whoseS
     incomeByCategory: mine ? categoryFile('income-by-category-my-share', r.mine.income, months) : categoryFile('income-by-category', r.income, months),
     spendingByMember: whoseShare ? memberFile('spending-by-member-whose-share', r.members.expenseByShare, months) : memberFile('spending-by-member', r.members.expense, months),
     incomeByMember: whoseShare ? memberFile('income-by-member-whose-share', r.members.incomeByShare, months) : memberFile('income-by-member', r.members.income, months),
-    budgetPerformance: budgetFile(r),
+    budgetPerformance: budgetFile(r, mine),
     netWorth: netWorthFile(r, share),
     accountAnalysis: accountFile(r),
+    forecast: forecastFile(r, mine),
+    forecastByCategory: forecastCategoryFile(r, mine),
   }
 }
 

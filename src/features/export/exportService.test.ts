@@ -17,7 +17,7 @@ function fakeClient(tables: Tables, opts: { failOn?: string } = {}) {
       return Promise.resolve({ data: slice ? rows.slice(slice[0], slice[1] + 1) : rows, error: null })
     }
     const b: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'order', 'gte', 'lt']) b[m] = () => b
+    for (const m of ['select', 'eq', 'order', 'gte', 'lt', 'not']) b[m] = () => b
     b.range = (a: number, z: number) => ((slice = [a, z]), b)
     b.returns = result
     b.maybeSingle = () => result().then((r) => ({ ...r, data: (r.data as unknown[] | null)?.[0] ?? null }))
@@ -57,11 +57,11 @@ const budgetRows = (n: number) =>
 describe('loadExport', () => {
   it('includes the wallet splits and settlements through the member-scoped reads', async () => {
     const transaction_splits = [{ transaction_id: 't0', method: 'equal', transactions: { paid_by_user_id: ME }, shares: [{ user_id: ME, amount_minor: 1, percentage_bp: null }, { user_id: null, amount_minor: 2, percentage_bp: null }] }]
-    const split_settlements = [{ id: 's1', payer_user_id: null, receiver_user_id: ME, amount_minor: 5, date: '2026-10-01', note: null, created_by: null, created_at: 'x' }]
+    const split_settlements = [{ id: 's1', payer_user_id: null, receiver_user_id: ME, amount_minor: 5, date: '2026-10-01', note: null, created_by: null, created_at: 'x', transfer_transaction_id: 'tr1' }]
     const doc = await loadExport(fakeClient(base({ transaction_splits, split_settlements })).client, ME)
     expect(doc.counts).toMatchObject({ splits: 1, settlements: 1 })
     expect(doc.wallets[0]!.splits[0]).toMatchObject({ transaction_id: 't0', method: 'equal', paid_by_user_id: ME, shares: [{ user_id: ME, amount_minor: 1 }, { user_id: null, label: 'Former member', amount_minor: 2 }] })
-    expect(doc.wallets[0]!.settlements[0]).toMatchObject({ id: 's1', payer_user_id: null, receiver_user_id: ME, created_by: null })
+    expect(doc.wallets[0]!.settlements[0]).toMatchObject({ id: 's1', payer_user_id: null, receiver_user_id: ME, created_by: null, transfer_transaction_id: 'tr1' })
   })
   it('includes the wallet income plans and allocations with their lines, through the member-scoped reads', async () => {
     const line = { position: 0, dest_kind: 'other', category_id: null, fund_id: null, other_label: 'Savings', pct_bp: 2000, fixed_minor: null }

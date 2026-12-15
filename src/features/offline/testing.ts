@@ -3,12 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { openOfflineDb } from './db/idb'
 import { createCache } from './db/cache'
 import { createOutbox } from './outbox/outbox'
+import { createReceiptQueue } from './receipts/receiptQueue'
 import type { NewTransaction } from '../transactions/transaction'
 
 /** Test helpers only: a fresh in-memory IndexedDB per call. */
 export async function freshStores() {
   const db = await openOfflineDb(new IDBFactory(), 'test')
-  return { outbox: createOutbox(db), cache: createCache(db) }
+  return { db, outbox: createOutbox(db), cache: createCache(db), receipts: createReceiptQueue(db) }
 }
 
 export const expense = (o: Partial<NewTransaction> = {}): NewTransaction => ({

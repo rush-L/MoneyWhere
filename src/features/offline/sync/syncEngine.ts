@@ -1,5 +1,8 @@
+import type { BudgetOutboxItem } from '../outbox/budgetOutbox'
+import type { FundEntryOutboxItem } from '../outbox/fundEntryOutbox'
+import type { EventChoiceOutboxItem } from '../outbox/eventChoiceOutbox'
 import type { Outbox, OutboxItem } from '../outbox/outbox'
-import { classifyFailure, describeFailure } from './errors'
+import { classifyFailure, describeFailure, IntegrityError } from './errors'
 
 export interface SyncDeps {
   outbox: Outbox
@@ -9,9 +12,19 @@ export interface SyncDeps {
   currentUserId: () => string | null
   /**
    * Idempotent send of the item (insert / versioned update / versioned delete). Throws on failure. Returns
-   * 'conflict' when the server changed the row first: a valid mutation that lost, not an error.
+   * 'conflict' when the server changed the row first: a valid mutation that lost, not an error. `{ conflict: message }`
+   * is the same with the message the item shows (default: the transaction text).
    */
-  send: (item: OutboxItem) => Promise<'ok' | 'conflict' | void>
+  send: (item: OutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /**
+   * The same for budget items (kind 'budget', same outbox, same ordering and failure handling). Default text on
+   * 'conflict': the budget was changed by someone else first. Without it a budget item is BLOCKED, never sent.
+   */
+  sendBudget?: (item: BudgetOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /** The same for reserve / release entries (kind 'fund_entry'). Without it an entry item is BLOCKED, never sent. */
+  sendFundEntry?: (item: FundEntryOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
+  /** The same for queued event choices (kind 'event_choice'). Without it such an item is BLOCKED, never sent. */
+  sendEventChoice?: (item: EventChoiceOutboxItem) => Promise<'ok' | 'conflict' | { conflict: string } | void>
 }
 
 export interface SyncResult {
@@ -38,8 +51,16 @@ export async function syncOutbox(d: SyncDeps): Promise<SyncResult> {
     const live = await outbox.markSyncing(item) // send what is stored NOW: the user may have edited/removed it since the list
     if (!live) continue
     try {
-      if ((await d.send(live)) === 'conflict') {
-        await outbox.markConflict(item.id, 'The transaction was changed by someone else first; the server version was kept.')
+      const isBudget = 'kind' in live && live.kind === 'budget'
+      const isEntry = 'kind' in live && live.kind === 'fund_entry'
+      const isChoice = 'kind' in live && live.kind === 'event_choice'
+      if (isBudget && !d.sendBudget) throw new IntegrityError('No budget sender; budget change not sent.')
+      if (isEntry && !d.sendFundEntry) throw new IntegrityError('No entry sender; entry not sent.')
+      if (isChoice && !d.sendEventChoice) throw new IntegrityError('No event choice sender; event choice not sent.')
+      if ('kind' in live && !isBudget && !isEntry && !isChoice) throw new IntegrityError('Unknown change type; not sent.')
+      const result = await (isBudget ? d.sendBudget!(live as BudgetOutboxItem) : isEntry ? d.sendFundEntry!(live as FundEntryOutboxItem) : isChoice ? d.sendEventChoice!(live as EventChoiceOutboxItem) : d.send(live as OutboxItem))
+      if (result === 'conflict' || (typeof result === 'object' && result !== null)) {
+        await outbox.markConflict(item.id, typeof result === 'object' ? result.conflict : isEntry ? 'The fund was changed first; the server version was kept.' : isChoice ? 'The event choice was not applied: someone changed it first.' : isBudget ? 'The budget was changed by someone else first; the server version was kept.' : 'The transaction was changed by someone else first; the server version was kept.')
         conflicted++ // like BLOCKED: independent of later items, never retried
         continue
       }

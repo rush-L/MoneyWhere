@@ -12,18 +12,21 @@ import { State } from '../../ui/State'
 import { CategoryPicker } from '../categories/CategoryPicker'
 import { buildFunds, type FundView } from '../reserved/reserved'
 import { projectAccounts } from '../offline/localFinance'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { describeSync, staleNote } from '../offline/syncLabels'
 import { formatDay, todayLocal } from '../transactions/transaction'
 import { participantLabel } from '../wallets/membership'
 import { isArchived, type Wallet } from '../wallets/wallet'
 import {
-  blankItem, boughtIds, canManageItem, capabilities, coversLeft, fundingChoices, hasLinked, HINT_COVERS, HINT_NOTE, itemFigures, itemStatus, itemToInput, linkedView, NEEDS_CONNECTION,
+  askLaterDate, blankItem, blankPrice, canDeletePrice, linkTarget, MAX_LINK_LENGTH, MAX_PRICE_NOTE, parsePrice, priceAsTarget, priceSummary, boughtIds, canManageItem, capabilities, coversLeft, fundingChoices, hasLinked, HINT_COVERS, HINT_NOTE, itemFigures, itemStatus, itemToInput, linkedView, NEEDS_CONNECTION,
   parseItem, PRIVATE_LABEL, sectionItems, STATUS_LABEL, WAIT_LABEL, wishlistPrefill, withItemFund, workTime, workTimeText,
-  type ItemInput, type ItemStatus, type QuickPrefill, type WaitChoice, type WishlistItem, type WishlistMode, type WishlistWalletData,
+  type AskLaterDays, type PriceInput, type ItemInput, type ItemStatus, type QuickPrefill, type WaitChoice, type WishlistItem, type WishlistMode, type WishlistWalletData,
 } from './wishlist'
 import { createWishlistService, LINKED_MESSAGE } from './wishlistService'
 import { useWishlistData } from './useWishlistData'
+import { AskLaterDialog } from './AskLaterDialog'
+import { wishlistAffordAmount, type AffordPrefill } from '../reports/affordability'
 
 const TONE: Record<ItemStatus, Tone> = { still_want: 'caution', waiting: 'info', planned: 'neutral', bought: 'good', cancelled: 'pending' }
 
@@ -37,9 +40,12 @@ interface Row {
   fund: FundView | undefined
 }
 
-export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: string; onPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; onOpenProfile: () => void }) {
+/** What Can I afford this? (Reports, report 20) opens with: the item's target minus what is reserved in its fund, its wallet (null = private) and name. */
+export type { AffordPrefill }
+
+export function WishlistPage({ userId, onPrefill, onOpenProfile, onAfford }: { userId: string; onPrefill: (wallet: Wallet, prefill: QuickPrefill) => void; onOpenProfile: () => void; onAfford: (prefill: AffordPrefill) => void }) {
   const service = useMemo(() => (supabase ? createWishlistService(supabase) : null), [])
-  const { online, items: outbox, discardItem } = useOffline()
+  const { online, items: outbox, fundEntryItems = NO_ENTRY_ITEMS, discardItem } = useOffline()
   const { data, stale, checking, error, reload } = useWishlistData(userId)
   const today = todayLocal()
   const [notice, setNotice] = useState<string | null>(null)
@@ -51,6 +57,10 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
   const [busy, setBusy] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [askId, setAskId] = useState<string | null>(null)
+  const [price, setPrice] = useState<PriceInput>(() => blankPrice(today))
+  const [priceError, setPriceError] = useState<string | null>(null)
+  const [priceBusy, setPriceBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
 
   const view = useMemo(() => (data ? linkedView(data.linked, outbox) : null), [data, outbox])
@@ -61,13 +71,13 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     const funds = new Map<string, FundView[]>()
     for (const wd of data.wallets) {
       totals.set(wd.wallet.id, walletTotals(projectAccounts({ accounts: wd.accounts, confirmed: wd.confirmed }, outbox, wd.wallet.id)).totalBalance)
-      if (wd.funds) funds.set(wd.wallet.id, buildFunds(wd.funds, outbox, wd.wallet.id).funds)
+      if (wd.funds) funds.set(wd.wallet.id, buildFunds(wd.funds, outbox, wd.wallet.id, fundEntryItems).funds)
     }
     return data.items.map((item) => {
       const wd = item.wallet_id ? data.wallets.find((w) => w.wallet.id === item.wallet_id) : undefined
       return { item, status: itemStatus(item, bought.has(item.id), today), figures: itemFigures(item, view.counted), wd, totalBalance: wd ? (totals.get(wd.wallet.id) ?? null) : null, fund: wd ? funds.get(wd.wallet.id)?.find((f) => f.fund.wishlist_item_id === item.id) : undefined }
     })
-  }, [data, view, outbox, today])
+  }, [data, view, outbox, fundEntryItems, today])
   const sections = useMemo(() => sectionItems(rows), [rows])
   const declaration = data?.declaration ?? null
   const hasDeclaration = !!declaration?.net_monthly_income_minor
@@ -84,9 +94,9 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     setFormNote(null)
     setFormOpen(true)
   }
-  function openEdit(item: WishlistItem, note: string | null = null) {
+  function openEdit(item: WishlistItem, note: string | null = null, input: ItemInput = itemToInput(item)) {
     setEditing(item)
-    setForm(itemToInput(item))
+    setForm(input)
     setFormError(null)
     setFormNote(note)
     setFormOpen(true)
@@ -146,6 +156,8 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     const leftWork = figures.left > 0 && figures.left !== item.target_minor ? workTimeText(workTime(figures.left, declaration)) : null
     const hint = coversLeft(item, figures.left, r.totalBalance)
     const problem = !!view && view.listed.some((t) => t.wishlist_item_id === item.id && (t.sync === 'BLOCKED' || t.sync === 'CONFLICT'))
+    const link = linkTarget(item.link)
+    const prices = priceSummary(data?.prices, item.id)
     return (
       <li key={item.id} className="card wl">
         <div className="wl-head">
@@ -174,10 +186,18 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
           <span>Added by {creatorLabel(r)}</span>
         </p>
         {item.note && <p className="wl-note">{item.note}</p>}
+        {(link || prices.latest) && (
+          <p className="wl-meta wl-extra">
+            {link && <a className="wl-link" href={link.href} target="_blank" rel="noopener noreferrer">Open link · {link.host}</a>}
+            {prices.latest && <span>Latest price <Money minor={prices.latest.price_minor} /> ({formatDay(prices.latest.seen_on)})</span>}
+            {prices.lowest !== null && <span>Lowest <Money minor={prices.lowest} /></span>}
+          </p>
+        )}
         {status === 'still_want' && (
           <div className="actions wl-decide">
             <Button disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'planned'), 'Kept as planned')}>Keep</Button>
             <Button variant="secondary" disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'cancelled'), 'Dropped')}>Drop</Button>
+            <Button variant="ghost" disabled={!online} onClick={() => setAskId(item.id)}>Ask me later</Button>
           </div>
         )}
         <div className="actions wl-actions">
@@ -185,7 +205,10 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
           {caps.withdraw && <Button variant="secondary" onClick={() => startMoney(r, 'withdraw')}>Withdraw</Button>}
           {(caps.buy || caps.needsWallet) && <Button variant="secondary" onClick={() => startMoney(r, 'buy')}>Mark bought</Button>}
           {status === 'cancelled' && <Button variant="secondary" disabled={!online} onClick={() => void act(() => service!.setDecision(item.id, 'planned'), 'Reopened as planned')}>Reopen</Button>}
-          <Button variant="ghost" onClick={() => setDetailId(item.id)}>Details</Button>
+          {(status === 'still_want' || status === 'waiting' || status === 'planned') && (
+            <Button variant="ghost" onClick={() => onAfford({ source: 'wishlist', amountMinor: wishlistAffordAmount(item.target_minor, r.fund?.reserved ?? 0), walletId: item.wallet_id, name: item.name, reservedMinor: r.fund?.reserved ?? 0 })}>Can I afford this?</Button>
+          )}
+          <Button variant="ghost" onClick={() => openDetail(item.id)}>Details</Button>
           <Button variant="ghost" disabled={!online} onClick={() => openEdit(item)}>Edit</Button>
           {manage && item.wallet_id !== null && !linked && (
             <Button variant="ghost" disabled={!online} onClick={() => void act(() => service!.unassign(item.id), 'The item is private again')}>Make private</Button>
@@ -213,6 +236,44 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
     )
 
   const detail = rows.find((r) => r.item.id === detailId)
+  const askRow = rows.find((r) => r.item.id === askId && r.status === 'still_want')
+  function askLater(days: AskLaterDays) {
+    if (!askRow) return
+    const until = askLaterDate(today, days)
+    setAskId(null)
+    void act(() => service!.askLater(askRow.item.id, until), `We'll ask again on ${formatDay(until)}`)
+  }
+  function openDetail(id: string) {
+    setPrice(blankPrice(today))
+    setPriceError(null)
+    setDetailId(id)
+  }
+  const detailPrices = detail ? priceSummary(data?.prices, detail.item.id) : null
+  const detailManage = !!detail && canManageItem(detail.item, userId, detail.wd?.wallet.role === 'owner')
+  const priceBy = (by: string | null) => {
+    if (by === null) return 'Former member'
+    if (by === userId) return 'You'
+    const labels = detail?.wd?.labels
+    return labels ? (new Map(labels).get(by) ?? 'Former member') : 'Another member' // member list unknown: never guess "former"
+  }
+  async function logPrice(ev: FormEvent) {
+    ev.preventDefault()
+    if (!service || !detail) return
+    const parsed = parsePrice(detail.item.id, price, today)
+    if (!parsed.ok) return setPriceError(parsed.error)
+    setPriceBusy(true)
+    setPriceError(null)
+    try {
+      await service.logPrice(parsed.value)
+      setPrice(blankPrice(today))
+      setNotice('Price logged')
+      await reload()
+    } catch (e) {
+      setPriceError(e instanceof Error ? e.message : 'Could not save the price.')
+    } finally {
+      setPriceBusy(false)
+    }
+  }
   const detailTxs = detail && view ? view.listed.filter((t) => t.wishlist_item_id === detail.item.id) : []
   const accName = (id: string | null | undefined) => detail?.wd?.accounts.find((a) => a.id === id)?.name ?? 'Unknown account'
   const moveLocked = !!editing && !!view && hasLinked(editing.id, view)
@@ -272,12 +333,15 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
           </Field>
           {form.wait === 'custom' && <Field label="Wait until"><input type="date" value={form.waitDate} min={today} onChange={set('waitDate')} disabled={busy} /></Field>}
           <Field label="Note (optional)"><input value={form.note} maxLength={500} onChange={set('note')} disabled={busy} /></Field>
+          <Field label="Link (optional)" hint="A web address starting with https://. It opens in a new tab."><input type="url" inputMode="url" autoComplete="off" value={form.link} maxLength={MAX_LINK_LENGTH} placeholder="https://" onChange={set('link')} disabled={busy} /></Field>
           {formError && <p role="alert" className="error">{formError}</p>}
           <div className="sheet-actions">
             <Button type="submit" disabled={busy || !online}>{busy ? 'Saving…' : editing ? 'Save Changes' : 'Add Item'}</Button>
           </div>
         </form>
       </Dialog>
+
+      <AskLaterDialog open={!!askRow} online={online} onClose={() => setAskId(null)} onPick={askLater} />
 
       <Dialog open={!!detail} onClose={() => setDetailId(null)} sheet title={detail ? detail.item.name : 'Item'}>
         {detail && (
@@ -303,6 +367,33 @@ export function WishlistPage({ userId, onPrefill, onOpenProfile }: { userId: str
               })}
             </ul>
             <p className="field-hint">Target {formatMinor(detail.item.target_minor)} · Funded {formatMinor(detail.figures.funded)} · Left {formatMinor(detail.figures.left)}</p>
+            <section className="wl-prices" aria-label="Price history">
+              <h3>Price history</h3>
+              <p className="field-hint">Prices you or other members saw. Logging a price never changes the target.</p>
+              {detailPrices && detailPrices.entries.length === 0 && <p>No prices logged yet.</p>}
+              {detailPrices && detailPrices.lowest !== null && <p className="field-hint">Lowest <Money minor={detailPrices.lowest} /></p>}
+              <ul className="wl-tx">
+                {detailPrices?.entries.map((p) => (
+                  <li key={p.id}>
+                    <span><strong>{formatDay(p.seen_on)}</strong>{p.note && <> · {p.note}</>}</span>
+                    <Money minor={p.price_minor} />
+                    <small>Logged by {priceBy(p.created_by)}</small>
+                    <div className="actions">
+                      <Button variant="ghost" disabled={!online} onClick={() => { setDetailId(null); openEdit(detail.item, null, priceAsTarget(detail.item, p)) }}>Use as target</Button>
+                      {canDeletePrice(p, userId, detailManage) && <Button variant="ghost" className="text-danger" disabled={!online} onClick={() => void act(() => service!.removePrice(p.id), 'Price deleted')}>Delete</Button>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <form className="wl-price-form" onSubmit={(e) => void logPrice(e)} noValidate>
+                <Field label="Price seen (₱)"><input inputMode="decimal" value={price.amount} placeholder="0.00" onChange={(e) => setPrice({ ...price, amount: e.target.value })} disabled={priceBusy} /></Field>
+                <Field label="Date seen"><input type="date" value={price.seenOn} max={today} onChange={(e) => setPrice({ ...price, seenOn: e.target.value })} disabled={priceBusy} /></Field>
+                <Field label="Note (optional)" hint="For example the shop."><input value={price.note} maxLength={MAX_PRICE_NOTE} onChange={(e) => setPrice({ ...price, note: e.target.value })} disabled={priceBusy} /></Field>
+                {priceError && <p role="alert" className="error">{priceError}</p>}
+                {!online && <p role="status" className="note">Logging a price needs an internet connection.</p>}
+                <Button type="submit" disabled={priceBusy || !online}>{priceBusy ? 'Saving…' : 'Log price'}</Button>
+              </form>
+            </section>
           </div>
         )}
       </Dialog>

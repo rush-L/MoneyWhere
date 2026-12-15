@@ -10,11 +10,13 @@ import type { DashboardData, DashboardInputs } from '../dashboard/dashboard'
 import { isCreditType } from '../accounts/account'
 import { projectAccounts, projectDashboard } from '../offline/localFinance'
 import type { OutboxItem } from '../offline/outbox/outbox'
+import { cardViews, interestTitle } from '../cards/cards'
 import { classifyPayments, handledPayments, paymentTitle } from '../installments/installments'
 import { handledKeys, planSnapshot, ruleTitle, toRuleRef } from '../recurring/recurring'
 import type { RecurringData } from '../recurring/recurringData'
 import { boughtIds, itemFigures, itemStatus, linkedView, PRIVATE_LABEL, type WishlistSnapshot } from '../wishlist/wishlist'
 import { buildFunds, scheduledReserves, type FundsBaseline } from '../reserved/reserved'
+import type { FundEntryOutboxItem } from '../offline/outbox/fundEntryOutbox'
 import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapshot'
 import { eventProgress } from '../events/events'
 import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits, typedBaseline } from '../split/split'
@@ -149,6 +151,14 @@ function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring:
       if (plan) out.push({ ...base, key: `${wallet.id}:inst:${p.planId}:${p.number}:upcoming`, group: 'bills', text: `${paymentTitle(plan, p.number, w.recurring.accounts)} on ${shortDay(p.date)}`, date: p.date, target: 'dashboard' })
     }
   }
+  // Card interest charges (spec 7.2): exactly what Upcoming & due lists. A snapshot saved before card statements has none until the next load.
+  if (w.recurring.cards) {
+    for (const v of cardViews(w.recurring.cards, w.recurring.accounts, items, wallet.id, today)) {
+      if (!v.ok) continue
+      for (const c of v.interest.due) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:due`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} is due`, overdue: c.overdue, urgent: c.overdue, date: c.date, target: 'dashboard' })
+      for (const c of v.interest.upcoming) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:upcoming`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} on ${shortDay(c.date)}`, date: c.date, target: 'dashboard' })
+    }
+  }
 
   // Dashboard figures with pending items, the same projection the Dashboard page renders.
   const dash: DashboardData = projectDashboard(w.inputs, items, wallet.id, today)
@@ -196,11 +206,11 @@ function wishlistNotices(snapshot: WishlistSnapshot, wallets: ReadonlyMap<string
  * Reserved funds (spec 12.3 and 16), from the SAME functions the Reserved view and the Upcoming & due card use: buildFunds (pending linked
  * expenses included), scheduledReserves and overReservedAccounts. Keys name the fund (or the account) and its state, never an amount.
  */
-function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: FundsBaseline }, items: readonly OutboxItem[], today: string): Notice[] {
+function fundNotices(w: WalletBaseline & { inputs: DashboardInputs; funds: FundsBaseline }, items: readonly OutboxItem[], today: string, entryItems: readonly FundEntryOutboxItem[]): Notice[] {
   const { wallet } = w
   const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, urgent: false }
   const mine = items.filter((i) => i.wallet_id === wallet.id)
-  const figures = buildFunds(w.funds, mine, wallet.id)
+  const figures = buildFunds(w.funds, mine, wallet.id, entryItems)
   if (figures.funds.length === 0) return []
   const out: Notice[] = []
   const horizon = addDays(today, SOON_DAYS)
@@ -355,7 +365,8 @@ export function sortNotices(notices: readonly Notice[]): Notice[] {
  * Everything listed right now. A wallet (or the wishlist) whose data could not be loaded is left out and reported in
  * `missing`, never treated as having nothing due; its read keys are retained. Archived wallets are not in `b.wallets`.
  */
-export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): Computed {
+/** `entryItems`: queued reserve / release entries, counted in the fund notices like on the Reserved view (spec 14). */
+export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[], entryItems: readonly FundEntryOutboxItem[] = []): Computed {
   const notices: Notice[] = []
   const missing: string[] = []
   const scopes: string[] = []
@@ -371,7 +382,7 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[]): 
       missing.push(w.wallet.name) // a Split wallet saved before Split mode: never read as settled up
       scopes.push(w.wallet.id)
     } else notices.push(...splitNotices({ ...w, inputs: w.inputs }, outbox, b.today, b.userId))
-    if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today))
+    if (w.funds) notices.push(...fundNotices({ ...w, inputs: w.inputs, funds: w.funds }, outbox, b.today, entryItems))
     if (w.events) notices.push(...eventNotices(w.events, w.wallet, outbox, b.today))
   }
   if (b.wishlist) notices.push(...wishlistNotices(b.wishlist, new Map(b.wallets.map((w) => [w.wallet.id, w.wallet])), outbox, b.today))
@@ -400,6 +411,8 @@ export interface ReadState {
   readKeys: string[]
   /** ISO time this device last looked at co-member activity; null = never (the first compute starts it at now). */
   lastSeen: string | null
+  /** Keys already alerted (or deliberately not alerted) on this device as a device alert (spec 16, Device alerts). Absent in records saved before them. */
+  alertedKeys?: string[]
 }
 export const EMPTY_READ: ReadState = { readKeys: [], lastSeen: null }
 
@@ -425,8 +438,11 @@ export const bellLabel = (unread: number): string => (unread > 0 ? `Notification
 export function reconcileRead(read: ReadState, notices: readonly Notice[], retain: Retain): ReadState {
   const listed = new Set(notices.map((n) => n.key))
   const keep = new Set(retain.scopes)
-  const next = read.readKeys.filter((k) => retain.all || listed.has(k) || keep.has(scopeOf(k)))
-  return next.length === read.readKeys.length ? read : { ...read, readKeys: next }
+  const kept = (k: string) => retain.all || listed.has(k) || keep.has(scopeOf(k))
+  const next = read.readKeys.filter(kept)
+  const alerted = read.alertedKeys?.filter(kept)
+  if (next.length === read.readKeys.length && alerted?.length === read.alertedKeys?.length) return read
+  return alerted ? { ...read, readKeys: next, alertedKeys: alerted } : { ...read, readKeys: next }
 }
 
 /** Opening the centre marks every notification shown as read. Returns the same object when nothing changes. */
@@ -449,9 +465,10 @@ export function settleRead(read: ReadState, c: Computed, open: boolean, now: str
 /** Accepts only what this module wrote; anything else is a fresh state. */
 export function parseReadState(v: unknown): ReadState {
   if (!v || typeof v !== 'object') return EMPTY_READ
-  const o = v as { readKeys?: unknown; lastSeen?: unknown }
-  const readKeys = Array.isArray(o.readKeys) ? o.readKeys.filter((k): k is string => typeof k === 'string') : []
-  return { readKeys, lastSeen: typeof o.lastSeen === 'string' ? o.lastSeen : null }
+  const o = v as { readKeys?: unknown; lastSeen?: unknown; alertedKeys?: unknown }
+  const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((k): k is string => typeof k === 'string') : [])
+  const base: ReadState = { readKeys: strings(o.readKeys), lastSeen: typeof o.lastSeen === 'string' ? o.lastSeen : null }
+  return Array.isArray(o.alertedKeys) ? { ...base, alertedKeys: strings(o.alertedKeys) } : base
 }
 
 // ---------------------------------------------------------------------------------------------------------

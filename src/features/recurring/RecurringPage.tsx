@@ -23,6 +23,7 @@ import { State } from '../../ui/State'
 import { frequencyText, FREQUENCY_LABEL, NEEDS_CONNECTION, nextOccurrence, parseRule, ruleName, ruleToInput, type RecurringRule, type RuleInput } from './recurring'
 import { templateNeedsUpdate } from './recurringSplit'
 import { createRecurringService } from './recurringService'
+import { useIncomePlans } from '../incomePlans/incomePlansData'
 import { useRecurringData } from './useRecurringData'
 
 const blank = (): RuleInput => ({ type: 'expense', accountId: '', destinationAccountId: '', categoryId: '', amount: '', frequency: 'monthly', interval: '1', startDate: todayLocal(), endDate: '', note: '', paidByUserId: '' })
@@ -61,6 +62,12 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
   const [pageError, setPageError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const amountRef = useRef<HTMLInputElement>(null)
+  // Income plan of an income rule (spec 9.3): applied by the server to each confirmed occurrence. Offered only from server-fresh plans.
+  const incomePlans = useIncomePlans(wallet.id, userId)
+  const planList = incomePlans.data?.plans ?? []
+  const plansReady = !!incomePlans.data && !incomePlans.stale
+  const [incomePlanId, setIncomePlanId] = useState('')
+  const planLabel = (id: string) => planList.find((p) => p.id === id)?.name
 
   const accounts = useMemo(() => data?.accounts ?? [], [data])
   const categories = useMemo(() => data?.categories ?? [], [data])
@@ -85,6 +92,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
   function openNew() {
     setEditing(null)
     setForm({ ...blank(), accountId: accounts.length === 1 ? (accounts[0]?.id ?? '') : '' })
+    setIncomePlanId('')
     setFormError(null)
     setSplitState(null)
     setFormOpen(true)
@@ -94,6 +102,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
     // A payer who has since left is not offered: the server refuses it, so editing starts from "whoever confirms".
     const f = ruleToInput(r)
     setForm({ ...f, paidByUserId: labels?.has(f.paidByUserId) ? f.paidByUserId : '' })
+    setIncomePlanId(r.income_plan_id ?? '')
     setFormError(null)
     setSplitState(null)
     setFormOpen(true)
@@ -125,6 +134,9 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
       if (!b.ok) return setFormError(b.error)
       value = { ...value, split_template: b.split } // null = Not split
     }
+    // An income rule's plan is sent only when the plans are loaded (else left as it is); any other type has none (the server clears it too).
+    if (value.type !== 'income') value = { ...value, income_plan_id: null }
+    else if (plansReady) value = { ...value, income_plan_id: incomePlanId && planList.some((p) => p.id === incomePlanId) ? incomePlanId : null }
     setBusy(true)
     setFormError(null)
     try {
@@ -174,6 +186,7 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
                     <span className="rec-badges">
                       <Badge tone={r.type === 'income' ? 'good' : r.type === 'transfer' ? 'info' : 'neutral'}>{TYPE_LABEL[r.type]}</Badge>
                       {r.paused_at && <Badge tone="caution">Paused</Badge>}
+                      {r.type === 'income' && r.income_plan_id && <Badge tone="info">{planLabel(r.income_plan_id) ? `Plan · ${planLabel(r.income_plan_id)}` : 'Plan'}</Badge>}
                       {r.split_template && <Badge>Split · {r.split_template.shares.length} {r.split_template.shares.length === 1 ? 'person' : 'people'}</Badge>}
                       {templateNeedsUpdate(r.split_template, memberIdSet) && <Badge tone="caution">Split needs updating</Badge>}
                       {!r.paused_at && ended(r) && <Badge>Ended</Badge>}
@@ -273,6 +286,14 @@ export function RecurringPage({ wallet, userId }: { wallet: Wallet; userId: stri
               <select value={form.paidByUserId} onChange={set('paidByUserId')} disabled={busy}>
                 <option value="">Whoever confirms</option>
                 {memberIds.map((id) => <option key={id} value={id}>{participantLabel(id, userId, labels)}</option>)}
+              </select>
+            </Field>
+          )}
+          {form.type === 'income' && (
+            <Field label="Income plan (optional)" hint={plansReady ? (planList.length > 0 ? 'Applied to each confirmed income when it fits the amount. It never reserves or moves money.' : 'No income plans yet. Create one in Budgets → Plans.') : 'Loading the wallet\'s income plans…'}>
+              <select value={incomePlanId} onChange={(e) => setIncomePlanId(e.target.value)} disabled={busy || !plansReady}>
+                <option value="">None</option>
+                {planList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Field>
           )}

@@ -5,6 +5,7 @@ import { State } from '../../ui/State'
 import { ACTIVITY_LIMIT } from './notificationService'
 import { badgeText, bellLabel, GROUP_ORDER, GROUP_TITLE, missingNote, OFFLINE_ACTIVITY_NOTE, type Notice } from './notifications'
 import { useNotifications } from './useNotifications'
+import { useOpenFromAlert } from './useOpenFromAlert'
 
 /**
  * Header bell with its unread badge, and the notification centre it opens (spec 16): a full-screen panel on phones, a side
@@ -14,6 +15,7 @@ export function NotificationCenter({ userId, onNavigate }: { userId: string; onN
   const { open, openCentre, close, loading, notices, missing, unread, isNew, activity } = useNotifications(userId)
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  useOpenFromAlert(openCentre) // a tapped device alert (spec 16) opens the centre
   useEffect(() => {
     const d = ref.current
     if (!d) return

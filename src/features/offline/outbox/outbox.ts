@@ -1,5 +1,8 @@
 import { withoutLink, type NewTransaction, type TransactionRow } from '../../transactions/transaction'
 import { OUTBOX, committed, request } from '../db/idb'
+import type { BudgetOutboxItem } from './budgetOutbox'
+import type { FundEntryOutboxItem } from './fundEntryOutbox'
+import type { EventChoiceOutboxItem } from './eventChoiceOutbox'
 
 /**
  * PENDING  queued, not yet sent (also: sent but the network failed, will retry)
@@ -53,6 +56,15 @@ export interface OutboxItem {
   payload: NewTransaction | null // null for DELETE; no created_by, no tokens, no session
 }
 
+/**
+ * Any record in the one `outbox` store (same status machine, same ids/seq order). Non-transaction items carry a `kind`
+ * (`'budget'`: budgetOutbox.ts, `'fund_entry'`: fundEntryOutbox.ts, `'event_choice'`: eventChoiceOutbox.ts); transaction
+ * items have no `kind`. `list()` returns transaction items only.
+ */
+export type AnyOutboxItem = OutboxItem | BudgetOutboxItem | FundEntryOutboxItem | EventChoiceOutboxItem
+/** Any record that is not a transaction item (every other kind carries `kind`). */
+const isKindRecord = (i: AnyOutboxItem): i is Exclude<AnyOutboxItem, OutboxItem> => 'kind' in i && typeof i.kind === 'string'
+
 export type NewOutboxItem = Pick<OutboxItem, 'id' | 'user_id' | 'wallet_id'> & { payload: NewTransaction }
 
 const norm = (i: OutboxItem): OutboxItem => ({ ...i, op: i.op ?? 'CREATE', expected_version: i.expected_version ?? null, mutation_id: i.mutation_id ?? null, base: i.base ?? null })
@@ -91,33 +103,39 @@ export function createOutbox(db: IDBDatabase) {
       await committed(tx)
       notify()
     },
-    /** One user's items in creation order. Other users' items are never returned. */
+    /** One user's TRANSACTION items in creation order (budget and other kinded items are not returned: see listAny). Other users' items are never returned. */
     async list(userId: string): Promise<OutboxItem[]> {
+      return (await this.listAny(userId)).filter((i): i is OutboxItem => !isKindRecord(i))
+    },
+    /** One user's items of every kind in creation order. */
+    async listAny(userId: string): Promise<AnyOutboxItem[]> {
       const { os } = store('readonly')
-      const all = await request<OutboxItem[]>(os.index('user_id').getAll(userId))
-      return all.map(norm).sort((a, b) => a.seq - b.seq)
+      const all = await request<AnyOutboxItem[]>(os.index('user_id').getAll(userId))
+      return all.map((i) => (isKindRecord(i) ? i : norm(i))).sort((a, b) => a.seq - b.seq)
     },
-    /** Any item at all, in any status. Account deletion must never run over unresolved local changes. A fresh read. */
+    /** Any item at all (transaction, budget or other kind), in any status. Account deletion must never run over unresolved local changes. A fresh read. */
     async hasAny(userId: string): Promise<boolean> {
-      return (await this.list(userId)).length > 0
+      return (await this.listAny(userId)).length > 0
     },
-    /** What a sync run may send: this user's PENDING/FAILED items, oldest first. */
-    async listSyncable(userId: string): Promise<OutboxItem[]> {
-      return (await this.list(userId)).filter((i) => i.status === 'PENDING' || i.status === 'FAILED')
+    /** What a sync run may send: this user's PENDING/FAILED items (every kind), oldest first. */
+    async listSyncable(userId: string): Promise<AnyOutboxItem[]> {
+      return (await this.listAny(userId)).filter((i) => i.status === 'PENDING' || i.status === 'FAILED')
     },
     /** A tab that died mid-send leaves SYNCING behind; the retry is safe because replay is idempotent. */
     async resetSyncing(userId: string): Promise<void> {
-      for (const i of await this.list(userId)) if (i.status === 'SYNCING') await patch(i.id, { status: 'PENDING' })
+      for (const i of await this.listAny(userId)) if (i.status === 'SYNCING') await patch(i.id, { status: 'PENDING' })
     },
+    /** Low-level access for the budget item functions (budgetOutbox.ts), which live in their own file. */
+    raw: { store, notify },
     /**
      * Marks the stored item SYNCING (+1 attempt) and returns it as stored, in ONE transaction. The caller must send
      * what this returns, not the copy it listed earlier: an untouched item can be edited or removed between listing
      * and sending, and sending the stale copy would swallow the edit (or resurrect a removed item). null = gone.
      */
-    async markSyncing(item: Pick<OutboxItem, 'id'>): Promise<OutboxItem | null> {
+    async markSyncing(item: Pick<OutboxItem, 'id'>): Promise<AnyOutboxItem | null> {
       const { tx, os } = store('readwrite')
-      const cur = await request<OutboxItem | undefined>(os.index('id').get(item.id))
-      const next = cur && { ...norm(cur), status: 'SYNCING' as const, attempt_count: cur.attempt_count + 1 }
+      const cur = await request<AnyOutboxItem | undefined>(os.index('id').get(item.id))
+      const next = cur && { ...(isKindRecord(cur) ? cur : norm(cur as OutboxItem)), status: 'SYNCING' as const, attempt_count: cur.attempt_count + 1 }
       if (next) os.put(next)
       await committed(tx)
       notify()
@@ -149,9 +167,10 @@ export function createOutbox(db: IDBDatabase) {
         const wish = cur.op === 'CREATE' && cur.payload?.wishlist_item_id ? { wishlist_item_id: cur.payload.wishlist_item_id } : {}
         const inst = cur.op === 'CREATE' && cur.payload?.installment_plan_id ? { installment_plan_id: cur.payload.installment_plan_id, installment_number: cur.payload.installment_number ?? null } : {}
         const fundLink = cur.op === 'CREATE' && cur.payload?.reserved_fund_id ? { reserved_fund_id: cur.payload.reserved_fund_id } : {}
+        const interest = cur.op === 'CREATE' && cur.payload?.interest_statement_date ? { interest_statement_date: cur.payload.interest_statement_date } : {}
         // An edit that says nothing about the split (key absent) keeps the queued create's split.
         const split = a.payload.split === undefined && cur.payload?.split !== undefined ? { split: cur.payload.split } : {}
-        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish, ...inst, ...fundLink, ...split } })
+        os.put({ ...cur, payload: { ...withoutLink(a.payload), ...link, ...wish, ...inst, ...fundLink, ...interest, ...split } })
       }
       await committed(tx)
       notify()

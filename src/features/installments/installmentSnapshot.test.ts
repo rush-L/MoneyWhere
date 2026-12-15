@@ -55,8 +55,8 @@ describe('loading with a saved snapshot', () => {
     expect(settled).toHaveLength(1)
     const fresh = (settled[0] as { data: RecurringData; stale: boolean }).data
     expect((settled[0] as { stale: boolean }).stale).toBe(false)
-    expect(planSnapshot(fresh)).toEqual({ plans: [plan], planLinks: links })
-    expect(planSnapshot((await cache.get<RecurringData>(key))!)).toEqual({ plans: [plan], planLinks: links }) // saved with the recurring snapshot
+    expect(planSnapshot(fresh)).toEqual({ plans: [{ ...plan, extras: [] }], planLinks: links }) // each plan carries its extra payments (none here)
+    expect(planSnapshot((await cache.get<RecurringData>(key))!)).toEqual({ plans: [{ ...plan, extras: [] }], planLinks: links }) // saved with the recurring snapshot
   })
   it('a failed plans read fails the whole load (never a half snapshot) and keeps the saved one', async () => {
     const { cache } = await freshStores()

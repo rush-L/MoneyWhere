@@ -100,3 +100,28 @@ describe('writes', () => {
     await expect(createIncomePlanService(ok.client).removePlan('p')).resolves.toBeUndefined()
   })
 })
+
+describe('Reserve now (spec 12.4)', () => {
+  it('applyAndReserve sends the ticked funds with the lines in one apply_income_plan call', async () => {
+    const { client, calls } = fakeClient(() => ({ data: 'alloc', error: null }))
+    const id = await createIncomePlanService(client).applyAndReserve('t1', 'p1', [line({ dest_kind: 'fund', fund_id: 'f1', other_label: null })], ['f1'])
+    expect(id).toBe('alloc')
+    expect(calls).toEqual([['rpc', 'apply_income_plan', { p_transaction_id: 't1', p_plan_id: 'p1', p_lines: [{ dest_kind: 'fund', category_id: null, fund_id: 'f1', other_label: null, pct_bp: 2000, fixed_minor: null }], p_reserve_fund_ids: ['f1'] }]])
+  })
+  it('with nothing ticked it is a plain apply (the old call)', async () => {
+    const { client, calls } = fakeClient(() => ({ data: 'alloc', error: null }))
+    await createIncomePlanService(client).applyAndReserve('t1', null, [line()], [])
+    expect(calls[0]![1]).toBe('apply_income_allocation')
+  })
+  it('a refusal says nothing was reserved, or names the rule', async () => {
+    const svc = (error: unknown) => createIncomePlanService(fakeClient(() => ({ data: null, error })).client)
+    await expect(svc({ code: 'XX000' }).applyAndReserve('t', null, [line()], ['f1'])).rejects.toThrow('Could not apply the plan. Nothing was reserved. Please try again.')
+    await expect(svc({ code: 'MW016' }).applyAndReserve('t', null, [line()], ['f1'])).rejects.toThrow(ALREADY_PLANNED)
+    await expect(svc({ code: 'MW014', message: 'a reserve must be more than zero' }).applyAndReserve('t', null, [line()], ['f1'])).rejects.toBeInstanceOf(IncomePlanError)
+  })
+  it('allocations read the automatic flag', async () => {
+    const { client, calls } = fakeClient(() => ({ data: [], error: null }))
+    await createIncomePlanService(client).allocations('w')
+    expect(String(calls.find((c) => c[0] === 'select')![1])).toContain('auto_applied')
+  })
+})

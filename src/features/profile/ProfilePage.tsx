@@ -13,6 +13,7 @@ import { Section } from '../../ui/Section'
 import { State } from '../../ui/State'
 import { ExportSection } from '../export/ExportSection'
 import { DeleteAccountSection } from '../account/DeleteAccountSection'
+import { DeviceAlertsSection } from '../notifications/DeviceAlertsSection'
 
 export function ProfilePage({ userId, email }: { userId: string; email: string | undefined }) {
   const service = useMemo(() => (supabase ? createProfileService(supabase) : null), [])
@@ -126,6 +127,9 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
             <Button type="submit" disabled={incomeSaving || !online}>{incomeSaving ? 'Saving…' : 'Save'}</Button>
           </form>
         </Section>
+      </div>
+      <div className="card">
+        <DeviceAlertsSection userId={userId} />
       </div>
       <div className="card">
         <ExportSection userId={userId} />

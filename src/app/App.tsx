@@ -16,12 +16,14 @@ import { DashboardPage } from '../features/dashboard/DashboardPage'
 import { Button } from '../ui/Button'
 import { State } from '../ui/State'
 import { ProfilePage } from '../features/profile/ProfilePage'
-import { ReportsPage } from '../features/reports/ReportsPage'
+import { dashboardAffordPrefill } from '../features/reports/affordability'
+import { ReportsPage, type AffordTarget } from '../features/reports/ReportsPage'
 import { WalletsPage } from '../features/wallets/WalletsPage'
 import { JoinInvitation } from '../features/wallets/JoinInvitation'
 import { parseInviteHash } from '../features/wallets/membership'
 import { PrivacyPolicyPage } from '../features/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '../features/legal/TermsOfServicePage'
+import { Logo } from '../ui/Logo'
 
 const NAV = {
   dashboard: { label: 'Dashboard', icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
@@ -41,7 +43,11 @@ function Shell() {
   const [quickAdd, setQuickAdd] = useState<Wallet | null>(null) // Dashboard "+ Add transaction": the wallet whose add form should open
   const [confirm, setConfirm] = useState<QuickPrefill | null>(null) // ...pre-filled from a recurring occurrence (Dashboard "Upcoming & due" > Confirm) or a wishlist item (Add funds, Withdraw, Mark bought)
   // Notification centre (spec 16): where a tapped notification opens. `n` remounts the page so the target applies even when it is already open.
+  // Where a saved wishlist funding or purchase returns to (spec 9.4): the Wishlist tab, or the Dashboard on the wallet whose card started it.
+  const [wishlistBack, setWishlistBack] = useState<{ page: 'wishlist' } | { page: 'dashboard'; walletId: string }>({ page: 'wishlist' })
   const [dashTarget, setDashTarget] = useState<{ walletId: string; n: number; reserved?: boolean; balances?: boolean; eventId?: string } | null>(null)
+  // Wishlist > Can I afford this?: what Reports opens with (spec 13.1 report 20). `n` re-applies it when Reports is opened again.
+  const [affordTarget, setAffordTarget] = useState<AffordTarget | null>(null)
   const [walletView, setWalletView] = useState<{ wallet: Wallet; n: number } | null>(null)
   const nonce = useRef(0)
   const prevAuth = useRef(state)
@@ -54,6 +60,7 @@ function Shell() {
       // A tapped notification's target belongs to the user who tapped it: never reopen it (Reserved, Balances, an event) for the next user.
       setDashTarget(null)
       setWalletView(null)
+      setAffordTarget(null)
     }
   }, [state])
   // Invitation link (#/join/<token>). Kept in memory and the URL fragment only; cleared once handled.
@@ -100,9 +107,9 @@ function Shell() {
     <OfflineProvider key={user.id} userId={user.id}>
       <div className="app-shell">
         <nav className="main-nav" aria-label="Main">
-          <strong className="brand nav-brand">MoneyWhere</strong>
+          <strong className="brand nav-brand"><Logo wordmark /></strong>
           {(['dashboard', 'wallets', 'wishlist', 'reports', 'profile'] as const).map((p) => (
-            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setPage(p) }}>
+            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setAffordTarget(null); setPage(p) }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
             </button>
@@ -110,7 +117,7 @@ function Shell() {
         </nav>
         <div className="app-body">
           <header className="app-header">
-            <strong className="brand">MoneyWhere</strong>
+            <strong className="brand"><Logo wordmark /></strong>
             <SyncStatus />
             <NotificationCenter userId={user.id} onNavigate={openNotice} />
             <Button variant="ghost" onClick={() => service!.signOut().catch((e: Error) => setSignOutError(e.message))}>
@@ -120,10 +127,10 @@ function Shell() {
           <main className={`page${(page === 'dashboard' || page === 'reports') && !inviteToken ? ' page-wide' : ''}`}>
             {signOutError && <p role="alert" className="error">{signOutError}</p>}
             {inviteToken && <JoinInvitation token={inviteToken} onClose={closeInvite} />}
-            {!inviteToken && page === 'dashboard' && <DashboardPage key={dashTarget?.n ?? 0} userId={user.id} initialWalletId={dashTarget?.walletId} initialReserved={dashTarget?.reserved} initialBalances={dashTarget?.balances} initialEventId={dashTarget?.eventId} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} />}
-            {!inviteToken && page === 'wallets' && <WalletsPage key={walletView?.n ?? 0} userId={user.id} openWallet={walletView?.wallet} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => setPage('wishlist')} />}
-            {!inviteToken && page === 'wishlist' && <WishlistPage userId={user.id} onPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setPage('wallets') }} onOpenProfile={() => setPage('profile')} />}
-            {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} />}
+            {!inviteToken && page === 'dashboard' && <DashboardPage key={dashTarget?.n ?? 0} userId={user.id} initialWalletId={dashTarget?.walletId} initialReserved={dashTarget?.reserved} initialBalances={dashTarget?.balances} initialEventId={dashTarget?.eventId} onQuickAdd={(w, c) => { setQuickAdd(w); setConfirm(c ?? null); setPage('wallets') }} onWishlist={() => { setDashTarget(null); setQuickAdd(null); setConfirm(null); setPage('wishlist') }} onWishlistPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setWishlistBack({ page: 'dashboard', walletId: w.id }); setPage('wallets') }} onAfford={(walletId) => { setAffordTarget({ ...dashboardAffordPrefill(walletId), n: ++nonce.current }); setPage('reports') }} />}
+            {!inviteToken && page === 'wallets' && <WalletsPage key={walletView?.n ?? 0} userId={user.id} openWallet={walletView?.wallet} quickAdd={quickAdd} confirm={confirm} onQuickAddHandled={() => { setQuickAdd(null); setConfirm(null) }} onWishlistSaved={() => { if (wishlistBack.page === 'dashboard') setDashTarget({ walletId: wishlistBack.walletId, n: ++nonce.current }); setPage(wishlistBack.page) }} />}
+            {!inviteToken && page === 'wishlist' && <WishlistPage userId={user.id} onPrefill={(w, p) => { setQuickAdd(w); setConfirm(p); setWishlistBack({ page: 'wishlist' }); setPage('wallets') }} onOpenProfile={() => setPage('profile')} onAfford={(p) => { setAffordTarget({ ...p, n: ++nonce.current }); setPage('reports') }} />}
+            {!inviteToken && page === 'reports' && <ReportsPage userId={user.id} afford={affordTarget ?? undefined} />}
             {!inviteToken && page === 'profile' && <ProfilePage userId={user.id} email={user.email} />}
           </main>
         </div>

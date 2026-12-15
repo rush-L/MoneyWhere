@@ -5,6 +5,8 @@ import { Button } from '../../ui/Button'
 import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 import { isCreditType } from '../accounts/account'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
+import { FundEntryIssues } from './FundEntryIssues'
 import { useOffline } from '../offline/hooks/OfflineProvider'
 import { projectAccounts } from '../offline/localFinance'
 import { staleNote, syncCounts } from '../offline/syncLabels'
@@ -31,20 +33,21 @@ export const linkChoices = (data: Pick<ReservedSnapshot, 'wishlist' | 'events' |
 
 /** The Reserved view of the Budgets tab (spec 12.3). */
 export function ReservedView({ wallet, userId, onOpen, viewSwitch, onBack }: { wallet: Wallet; userId: string; onOpen: (id: string) => void; viewSwitch: ReactNode; onBack?: () => void }) {
-  const { items, online } = useOffline()
+  const { items, online, fundEntryItems = NO_ENTRY_ITEMS } = useOffline()
   const { data, stale, checking, error, reload } = useReservedData(wallet.id, userId)
   const service = useMemo(() => (supabase ? createReservedFundService(supabase) : null), [])
   const [formOpen, setFormOpen] = useState(false)
   const canWrite = useCanWriteFunds(stale)
 
   const accounts = data ? projectAccounts(data, items, wallet.id) : []
-  const figures = data ? buildFunds(data, items, wallet.id) : null
+  const figures = data ? buildFunds(data, items, wallet.id, fundEntryItems) : null
   const assets = accounts.filter((a) => !isCreditType(a.type))
   const totals = walletTotals(accounts)
   const labels = data?.labels ? new Map(data.labels) : null
   const itemNames = new Map((data?.wishlist ?? []).map((i) => [i.id, i.name]))
   const eventNames = new Map((data?.events ?? []).map((e) => [e.id, e.name]))
   const unsynced = syncCounts(items, wallet.id).counted
+  const unsyncedEntries = syncCounts(fundEntryItems, wallet.id).counted
   const choices = data ? linkChoices(data) : { items: [], events: [] }
 
   return (
@@ -64,6 +67,8 @@ export function ReservedView({ wallet, userId, onOpen, viewSwitch, onBack }: { w
       {stale && data && <p role="status" className="note">{staleNote(checking)}</p>}
       {!online && data && <p className="note info">{NEEDS_CONNECTION}</p>}
       {unsynced > 0 && data && <p role="status" className="note info">Includes {unsynced} transaction change{unsynced === 1 ? '' : 's'} not yet saved to the server.</p>}
+      {unsyncedEntries > 0 && data && <p role="status" className="note info">Includes {unsyncedEntries} reserve or release entr{unsyncedEntries === 1 ? 'y' : 'ies'} not yet saved to the server.</p>}
+      <FundEntryIssues walletId={wallet.id} fundName={(id) => data?.funds.find((f) => f.id === id)?.name ?? null} />
       {data && figures && figures.funds.length === 0 && (
         <State kind="empty" action={canWrite && assets.length > 0 ? <Button onClick={() => setFormOpen(true)}>Add your first fund</Button> : undefined}>
           {assets.length === 0 ? 'Add a cash, e-wallet or bank account first. A reserved fund sets money aside on one of them.' : 'No reserved funds yet. A fund sets money aside for something, like Christmas or a laptop, without moving it.'}

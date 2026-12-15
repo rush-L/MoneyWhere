@@ -1,5 +1,6 @@
 import type { Category } from '../categories/category'
 import type { OutboxItem } from '../offline/outbox/outbox'
+import type { EventChoiceOutboxItem } from '../offline/outbox/eventChoiceOutbox'
 import { localSpend } from '../offline/outbox/projection'
 import type { EventTxRow } from './eventService'
 import { linkExpenses, type EventAdjustment, type EventLinks, type EventTx, type WalletEvent } from './events'
@@ -65,9 +66,9 @@ export const eventRows = (s: EventSnapshot, items: readonly OutboxItem[], wallet
 /** Which event each expense counts toward, from the snapshot's events and adjustments and the given rows (pending items included). */
 export const eventLinks = (s: EventSnapshot, rows: readonly EventTx[]): EventLinks => linkExpenses(s.events, s.adjustments, rows, s.categories)
 
-/** Transaction ids that have an outbox item on this device: not saved on the server yet (or being changed), so not adjustable. */
-export function pendingTransactionIds(items: readonly OutboxItem[], walletId: string): Set<string> {
-  return new Set(items.filter((i) => i.wallet_id === walletId).map((i) => i.id))
+/** Transaction ids that have an outbox item on this device, or a queued event choice: not saved on the server yet (or being changed), so not adjustable. */
+export function pendingTransactionIds(items: readonly OutboxItem[], walletId: string, choices: readonly EventChoiceOutboxItem[] = []): Set<string> {
+  return new Set([...items.filter((i) => i.wallet_id === walletId).map((i) => i.id), ...choices.filter((i) => i.wallet_id === walletId).map((i) => i.transaction_id)])
 }
 
 /** Whether the signed-in user may add, exclude, remove and include again: the owner, or a member the owner allowed. The server decides anyway. */

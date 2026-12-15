@@ -117,7 +117,7 @@ export function WalletsPage({ userId, openWallet = null, quickAdd = null, confir
     // Presentation only: exactly one section is mounted at a time, so switching tabs remounts and reloads it like before.
     const { wallet } = selected
     const section =
-      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd || !!spend} confirm={spend ?? confirm} onQuickAddHandled={() => { setSpend(null); onQuickAddHandled?.() }} onWishlistSaved={onWishlistSaved} />
+      selected.page === 'transactions' ? <TransactionsPage wallet={wallet} userId={userId} wallets={wallets ?? []} voice={voice} onVoiceHandled={voiceDone} quickAdd={!!quickAdd || !!spend} confirm={spend ?? confirm} onQuickAddHandled={() => { setSpend(null); onQuickAddHandled?.() }} onWishlistSaved={onWishlistSaved} />
       : selected.page === 'budgets' ? <BudgetsPage wallet={wallet} userId={userId} onSpend={(p) => { setSpend(p); setSelected({ wallet, page: 'transactions' }) }} />
       : selected.page === 'recurring' ? <RecurringPage wallet={wallet} userId={userId} />
       : selected.page === 'accounts' ? <AccountsPage wallet={wallet} userId={userId} />

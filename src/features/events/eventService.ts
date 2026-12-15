@@ -54,7 +54,13 @@ function writeMessage(e: unknown, fallback: string): string {
   }
 }
 
-const ADJUST_DENIED = 'Only the wallet owner, or a member the owner allowed, can adjust event expenses.'
+export const ADJUST_DENIED = 'Only the wallet owner, or a member the owner allowed, can adjust event expenses.'
+export const CHOICE_NOT_EXPENSE = 'Only an expense can count toward an event.'
+export const CHOICE_CONFLICT = "The event choice was not applied: this expense's event was changed by someone else first, or the event was deleted. The server's version was kept."
+
+/** What set_event_choice did (spec 12.2, 14). APPLIED, UNCHANGED and GONE all count as done. */
+export type ChoiceResult = 'APPLIED' | 'UNCHANGED' | 'CONFLICT' | 'GONE'
+export interface ChoiceCall { walletId: string; transactionId: string; choice: 'date' | 'add' | 'none'; eventId: string | null; dateEventId: string | null; baseAddedTo: string | null; baseExcluded: boolean }
 function adjustMessage(e: unknown, fallback: string): string {
   switch (((e ?? {}) as { code?: string }).code) {
     case NOT_AN_EXPENSE_CODE: return 'Only an expense of this wallet can be added to or excluded from an event.'
@@ -178,6 +184,18 @@ export function createEventService(client: SupabaseClient) {
     async excludeExpense(eventId: string, transactionId: string): Promise<void> {
       const { error } = await client.rpc('exclude_event_expense', { p_event_id: eventId, p_transaction_id: transactionId })
       if (error) fail(adjustMessage(error, 'Could not exclude the expense. Please try again.'), error)
+    },
+    /**
+     * The transaction form's Event choice: one declarative call that sets the expense's event state, safe to replay (spec 12.2, 14).
+     * Errors are EventError with the raw error as `cause` (the sync engine classifies it); a refusal message is safe to show.
+     */
+    async setChoice(c: ChoiceCall): Promise<ChoiceResult> {
+      const { data, error } = await client.rpc('set_event_choice', {
+        p_wallet_id: c.walletId, p_transaction_id: c.transactionId, p_choice: c.choice, p_event_id: c.eventId, p_date_event_id: c.dateEventId, p_base_added_to: c.baseAddedTo, p_base_excluded: c.baseExcluded,
+      })
+      if (error) fail((error as { code?: string }).code === NOT_AN_EXPENSE_CODE ? CHOICE_NOT_EXPENSE : adjustMessage(error, 'Could not change the event. Please try again.'), error)
+      const r = data as string
+      return r === 'APPLIED' || r === 'UNCHANGED' || r === 'CONFLICT' || r === 'GONE' ? r : fail('Could not change the event. Please try again.', new Error(`unexpected set_event_choice result ${String(r)}`))
     },
     /** Remove (undo an add) and Include again (undo an exclusion). */
     async removeAdjustment(eventId: string, transactionId: string): Promise<void> {

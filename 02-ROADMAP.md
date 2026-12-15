@@ -72,7 +72,7 @@ Explicitly moved out of `01-APP-SPEC.md` (Phase D0). They are ideas to keep, not
 
 ## Split Mode
 
-Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Also promoted (sections 13.1 and 16): a *Whose share* view of Spending by member, and split notifications (owe / owed, settlements recorded by others, 30-day reminders), and (section 9.3) a split template on recurring expense rules that confirming pre-fills, and what is open between two members (pairwise, net of their settlements) in the Balances view, and the *Split* section (default *Split equally*) in wishlist purchases, fund spending, voice add and installment purchases with their fee (sections 9.4, 9.5, 12.3), and split incomes (the receiver owes the others their shares, with *Whose share* in Income by member) and a *Split* section for the fee of a converted installment expense (sections 9.5, 9.6, 13.1), and (section 13.1) a *My share* view of Income vs spending and the category reports by stored split shares, with *My share* of Net Worth adding the user's split balance. Possible follow-up, not a requirement: settlements recorded as transfers.
+Promoted into the spec (sections 5 and 9.6): an owner-set Split mode, expense splits (equal, exact amount, percentage) stored in minor units, net balances with suggested payments, and settlements recorded without moving account money. Also promoted (sections 13.1 and 16): a *Whose share* view of Spending by member, and split notifications (owe / owed, settlements recorded by others, 30-day reminders), and (section 9.3) a split template on recurring expense rules that confirming pre-fills, and what is open between two members (pairwise, net of their settlements) in the Balances view, and the *Split* section (default *Split equally*) in wishlist purchases, fund spending, voice add and installment purchases with their fee (sections 9.4, 9.5, 12.3), and split incomes (the receiver owes the others their shares, with *Whose share* in Income by member) and a *Split* section for the fee of a converted installment expense (sections 9.5, 9.6, 13.1), and (section 13.1) a *My share* view of Income vs spending and the category reports by stored split shares, with *My share* of Net Worth adding the user's split balance, and (section 9.6) a settlement optionally recorded together with a transfer between two accounts of the same wallet, in one server call, deleted together, and (section 9.6) that transfer recorded in another wallet of the recorder, or an already recorded transfer linked instead. Possible follow-ups, not requirements: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, and offline settlements.
 
 ## Wallet Archive
 
@@ -90,11 +90,11 @@ Promoted into the spec (section 8.1, Reports section 13.1) and built (see `03-CH
 
 ## Offline Writes for Non-Transaction Data
 
-Offline creation and edits for wallets, accounts, categories, budgets and membership. Today only transaction create/edit/delete work offline.
+Monthly budgets were promoted into the spec (section 14): they can be set, changed and removed offline. Reserve and release entries of reserved funds were promoted too (section 14): they are queued and replayed like budgets. What remains here: offline creation and edits for wallets, accounts, categories and membership (and other non-transaction data such as events, creating, editing and deleting funds and their schedules and skips, plans and allocations, rules, wishlist items and settlements).
 
 ## Notifications
 
-The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Possible follow-ups, not requirements: Web Push and email reminders (see Push Notifications below), per-group or per-wallet muting, read state shared across devices, and notifications for edits or deletions by others.
+The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Also promoted (section 16): device alerts shown by the running app while it is in the background, with an on/off and per-group setting on Profile. Possible follow-ups, not requirements: Web Push and email reminders while the app is closed (see Push Notifications below; push needs VAPID keys, an Edge Function sender and a scheduled job, email needs a custom domain), per-group or per-wallet muting in the centre itself, read state shared across devices, and notifications for edits or deletions by others.
 
 ## Custom Categories
 
@@ -102,7 +102,7 @@ Income categories (spec section 11.1) and archived categories with an optional c
 
 ## Recurring and Planned Purchases
 
-Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). Planned purchases became the Wishlist (spec section 9.4). Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports or forecasts.
+Recurring transactions were promoted into the spec (section 9.3) and built (see `03-CHANGELOG.md`). Planned purchases became the Wishlist (spec section 9.4). Possible recurring follow-ups, not requirements: reminders by push or email (with Notifications), variable-amount rules (for example "last month's amount"), daily schedules, and showing a recurring commitment in Reports (the Forecast already adds recurring income and spending, spec 13.1 report 18).
 
 ## Custom Domain, SMTP and Production Google Sign-in
 
@@ -142,7 +142,7 @@ Buy
 
 The feature should discourage impulsive purchases and unnecessary debt.
 
-Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Possible follow-ups, not requirements: reminders (with Notifications), a Dashboard card, price history, product links or photos, and counting funded money as Reserved once Reserved Funds exist.
+Promoted into the spec (section 9.4): waiting period, Keep or Drop, funding by real linked transfers, mark bought as a linked expense, and work-time conversion from a private income declaration. Also promoted (section 9.4): *Ask me later* on *Still want it?* (tomorrow, 7 or 30 days) and a read-only Dashboard *Wishlist* card for the selected wallet's open items. Also promoted (section 9.4): Keep, Drop, Ask me later, Add funds and Mark bought on the Dashboard card, one product link per item and a manually logged price history. Possible follow-ups, not requirements: reminders outside the app (Web Push, email, with Notifications), item photos (need private file storage, with receipt uploads), price alerts or prices read from the link, and counting funded money as Reserved once Reserved Funds exist.
 
 ---
 
@@ -161,13 +161,13 @@ A Purchase Budget should allow users to:
 
 Purchase Budgets should eventually share the broader **Reserved Funds** concept with Events and other financial goals.
 
-Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, funds in Reports, and allocating income to funds (Income budgeting plans).
+Promoted into the spec (section 12.3) as reserved funds: an earmark on one asset account, reserve and release entries, an optional link to a wishlist item or an event, spending through linked expenses, and *Available to spend* on the Dashboard. Notifications for funds and scheduled reserving (reminder, then confirm) were promoted into the same section, and a Reserved funds report (reserved, released, spent from funds and Available to spend per month) into section 13.1. Possible follow-ups, not requirements: automatic reserving without a confirmation, more schedule frequencies or several schedules per fund, a fund spread over several accounts, counting Wishlist funding transfers as reserved, and allocating income to funds (Income budgeting plans).
 
 ---
 
 ## Events / Event Planning
 
-Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, and event notifications. What follows here remains future work: automatic next events, overlapping events with different covers, and reports across several events.
+Events with a date range, a total and per-category budget, computed linking by date (no overlap per wallet) and a summary were promoted into the spec (section 12.2), followed by chosen accounts or categories, adding and excluding single expenses (owner, or members the owner allows), repeating events with a manual *Create next*, comparison with normal spending and the previous event, event notifications, an *Event* choice in the transaction form (queued offline with its transaction), a *Compare events* page with CSVs, and an Events report in Reports listing several wallets' events side by side. What follows here remains future work: automatic next events, overlapping events with different covers, offline adjustments from the event page, a by-category comparison across wallets, and comparing payers across events.
 
 Treat events as **future financial commitments**, not merely calendar reminders.
 
@@ -224,7 +224,7 @@ The goal is to allow users to learn from previous events and improve future plan
 
 # Income Planning
 
-Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, and a monthly planned-vs-actual view. Applying a plan moves no money and writes no budget or reserve entry. What follows here remains future work: plans that reserve or budget when applied, income frequency support, wishlist/event/debt destinations, and adaptive suggestions.
+Advisory income plans were promoted into the spec (section 12.4): reusable wallet plans with percentage or fixed lines to categories, reserved funds or other labels, starters (50/30/20, Pay yourself first, Zero-based), one allocation per income, a monthly planned-vs-actual view, and an Income plans report over a period in Reports (section 13.1). Applying a plan moves no money and writes no budget; a person may tick and confirm *Reserve now* on fund lines to write reserve entries in the same step, and an income recurring rule can carry a plan that is applied automatically (advisory only) to each confirmed occurrence (sections 9.3, 12.4). What follows here remains future work: plans that budget or transfer when applied, scaling fixed amounts by pay frequency and irregular-income support, wishlist/event/debt destinations, and adaptive suggestions.
 
 ## Income Budgeting Plans
 
@@ -348,19 +348,37 @@ The system should remain advisory rather than becoming a hard restriction on spe
 
 ## Credit Card Management
 
-The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. What remains here: statement cycles, minimum payment, interest, and due reminders by push or email.
+The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. Statements, minimum payment and confirmed interest charges were promoted into the spec (section 7.2). What remains here: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import, and due reminders by push or email.
 
 ---
 
 ## Installments
 
-Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Possible follow-ups, not requirements: interest and amortization, other frequencies, editing a schedule in place, variable payments, and showing remaining installments in forecasts or affordability.
+Promoted into the spec (section 9.5): card installments with an optional flat fee and loan schedules, confirmed as Payment transfers from Upcoming & due. Amortized loan schedules with an interest rate are built too (section 9.5). Possible follow-ups, not requirements: interest on card installments, other frequencies, editing a schedule in place, variable payments, (remaining installments are used in *Can I afford this?*, spec 13.1 report 20).
 
 ---
 
 ## Debt / Loan Management
 
-Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules are built (spec section 9.5). What remains here: amortization with interest, and using debt in future planning and affordability calculations.
+Loans now show what is owed, an optional due day and count in Owed and Net Worth (spec sections 7.1, 8.1). Fixed monthly loan schedules, optionally amortized with an interest rate, are built (spec section 9.5). Add-on (flat) interest, extra and early payments and terms up to 360 months are promoted into the spec (section 9.5, Loan follow-ups). Shortening the term after an extra payment (a choice per extra payment) and the undo-payoff safety rule are promoted too (section 9.5, Loan safety and shortening the term). Loan payments, card balances and card installment payments are used in *Can I afford this?* (spec 13.1, report 20). What remains here: variable rates.
+
+---
+
+## Dark Mode
+
+The rebrand (2026-12-09) gives the app a light theme on cream with Deep Navy chrome. A dark scheme is not built yet.
+
+Direction:
+
+* One override block of the existing `--c-*` tokens (`:root` in `src/index.css`), following `prefers-color-scheme`, with an optional manual switch in Profile.
+* Every text and border token rechecked for AA on the dark surfaces, and the status, chart and category colours with them.
+* Gold stays decorative; the full-colour logo already sits on navy, so it can stay unchanged.
+
+---
+
+## Refresh User Guide Screenshots
+
+The user guide on branch `docs/user-guide` (not yet on `main`) has screenshots in `docs/user-guide/images/` that show the old teal theme and the ₱ icon. Retake them with the new brand before or after it merges.
 
 ---
 
@@ -373,6 +391,8 @@ Future notifications for relevant financial events, reminders, commitments, and 
 ## Receipt Uploads
 
 Allow users to attach receipts or supporting documents to financial records.
+
+A first slice, **receipts on saved transactions** (photos or PDFs, private storage, limits, clean-up on delete), was promoted into the spec (section 9.7). Also promoted (section 9.7): attaching receipts while adding a transaction (uploaded once the server has it), receipts in the data export (details in the JSON, files in a ZIP) and keeping receipts picked for a queued transaction on the device until it syncs (section 9.7.2). Still open here, and not requirements: receipts on wishlist items or events, and reading amounts from a receipt.
 
 ---
 
@@ -389,7 +409,7 @@ Potential areas include:
 * Income vs spending
 * Budget performance
 
-A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). The follow-ups **Advanced reports** (6 / 12 months and Year periods, same month last year, spending and income by member, account analysis) are now in spec section 13.1 and built. Report CSV export, custom month ranges, an equal *My share* of the Net Worth report and a live-update Refresh banner were promoted into the same section. A *My share* view of Income vs spending and the category reports by stored split shares, and the split balance in *My share* of Net Worth, were promoted into the same section. Still open here, and not requirements: forecasting, ownership-percentage shares and shares in Budget performance and Account analysis.
+A first slice, **Basic reports** (income vs spending, spending and income by category, and budget performance over six months), was promoted into the spec (section 13.1) and built (see `03-CHANGELOG.md`). The follow-ups **Advanced reports** (6 / 12 months and Year periods, same month last year, spending and income by member, account analysis) are now in spec section 13.1 and built. Report CSV export, custom month ranges, an equal *My share* of the Net Worth report and a live-update Refresh banner were promoted into the same section. A *My share* view of Income vs spending and the category reports by stored split shares, and the split balance in *My share* of Net Worth, were promoted into the same section. A three-month Forecast from history and *My part* of Budget performance were promoted into the same section, and the Forecast now also adds recurring rules, loan interest, installment and loan payments and income plans, with a 3 / 6 / 12-month horizon, an opt-in budget view, advisory reserved-funds lines and a per-category table, and a *My share* of the Forecast (stored split shares in Split wallets, equal shares in Shared Log wallets) that Can I afford this? also uses. Still open here, and not requirements: a forecast past 12 months or of income by category, budgets in My share of the forecast, ownership-percentage shares and shares in Account analysis.
 
 ---
 
@@ -407,6 +427,8 @@ Potential future capabilities include:
 * Planning recommendations
 
 These insights should remain advisory and should not prevent users from making legitimate financial decisions.
+
+A first slice of **affordability guidance**, *Can I afford this?* (an amount checked against spendable money minus reserved funds, card balances and the Forecast's commitments, with a safety buffer, opened from Reports or a wishlist item), was promoted into the spec (section 13.1, report 20), with a Dashboard entry point, one-account checks, card minimum payments and a My share answer. Still open here: financial safety indicators, spending pattern analysis and planning recommendations.
 
 ---
 

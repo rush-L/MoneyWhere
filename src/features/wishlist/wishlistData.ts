@@ -25,7 +25,7 @@ export function loadWishlistData(cache: Cache | null, client: SupabaseClient, us
     const categories = createCategoryService(client)
     const members = createMembershipService(client)
     const tx = createTransactionService(client)
-    const [items, linked, wallets, profile] = await Promise.all([wishlist.list(), wishlist.listLinked(), createWalletService(client).list(userId), createProfileService(client).get(userId)])
+    const [items, linked, wallets, profile, prices] = await Promise.all([wishlist.list(), wishlist.listLinked(), createWalletService(client).list(userId), createProfileService(client).get(userId), wishlist.listPrices()])
     const perWallet = await Promise.all(wallets.map(async (wallet): Promise<WishlistWalletData> => {
       const [accs, cats, confirmed, labels, funds] = await Promise.all([
         accounts.list(wallet.id),
@@ -41,6 +41,7 @@ export function loadWishlistData(cache: Cache | null, client: SupabaseClient, us
       linked,
       wallets: perWallet,
       declaration: { net_monthly_income_minor: profile.netMonthlyIncomeMinor, work_hours_per_week: profile.workHoursPerWeek },
+      prices,
     }
   }, onSettled)
 }

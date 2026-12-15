@@ -1,13 +1,26 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Minor, Transaction } from '../../domain/finance'
+import type { SendFailure } from '../offline/sync/errors'
 import { BUDGET_COLUMNS, budgetFromRow, shiftMonth, type Budget, type BudgetRow } from './budget'
 
 /** Message is always safe to show to the user. */
 export class BudgetError extends Error {}
+/** The budget changed (or vanished) since the user loaded it; nothing was written. */
+export class BudgetConflictError extends BudgetError {}
 
+export type BudgetMutationOutcome =
+  | { status: 'APPLIED' | 'ALREADY_APPLIED'; version: number }
+  | { status: 'ALREADY_GONE' | 'FORBIDDEN' }
+  | { status: 'CONFLICT'; reason: 'version_mismatch' | 'not_found'; version?: number }
+  | { status: 'CONFLICT'; reason: 'duplicate'; id?: string }
+
+export const BUDGET_DUPLICATE_MESSAGE = 'A budget for that category and month already exists.'
+export const BUDGET_FORBIDDEN_MESSAGE = 'Only the wallet owner can change budgets.'
+
+/** The original error is kept as `cause`, so the offline layer can tell a network failure from a real refusal. */
 function fail(message: string, err: unknown): never {
   console.error('[budgets]', err)
-  throw new BudgetError(message)
+  throw new BudgetError(message, { cause: err })
 }
 
 export type SpendRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'>
@@ -79,20 +92,43 @@ export function createBudgetService(client: SupabaseClient) {
     async income(walletId: string, month: string): Promise<SpendRow[]> {
       return monthRows(client, walletId, month, 'income')
     },
-    async create(walletId: string, b: { category_id: string; month: string; amount_minor: Minor; rollover?: boolean }): Promise<void> {
-      const { error } = await client.from('budgets').insert({ id: crypto.randomUUID(), wallet_id: walletId, ...b, rollover: b.rollover === true })
-      if (error) fail(error.code === '23505' ? 'A budget for that category and month already exists.' : 'Could not create the budget. Please try again.', error)
+    /**
+     * The one write path (online and offline replay): the version check, the owner check and the write happen
+     * atomically in apply_budget_mutation. A conflict is a normal result, not an error; real failures are thrown raw
+     * ({code, message, status}) for the sync engine to classify.
+     */
+    async mutate(m: { mutationId: string; op: 'CREATE' | 'UPDATE' | 'DELETE'; id: string; walletId: string; expectedVersion: number | null; payload: Record<string, unknown> | null }): Promise<BudgetMutationOutcome> {
+      const { data, error, status } = await client.rpc('apply_budget_mutation', {
+        p_mutation_id: m.mutationId, p_op: m.op, p_budget_id: m.id, p_wallet_id: m.walletId, p_expected_version: m.expectedVersion, p_payload: m.payload,
+      })
+      if (error) throw { code: error.code, message: error.message, status } satisfies SendFailure
+      return data as BudgetMutationOutcome
     },
-    /** Only the amount and the rollover setting can change. RLS hides rows from non-owners, so "no row updated" means no permission. */
-    async update(id: string, b: { amount_minor: Minor; rollover: boolean }): Promise<void> {
-      const { data, error } = await client.from('budgets').update({ amount_minor: b.amount_minor, rollover: b.rollover }).eq('id', id).select('id')
-      if (error) fail('Could not save the budget. Please try again.', error)
-      if (data.length === 0) fail('Could not save the budget. Only the wallet owner can edit it.', 'no rows updated')
+    /** `id` is the budget's UUID, made once by the caller (an offline item keeps it), so a retry can never create a second budget. */
+    async create(walletId: string, b: { category_id: string; month: string; amount_minor: Minor; rollover?: boolean }, id: string = crypto.randomUUID(), mutationId: string = crypto.randomUUID()): Promise<void> {
+      const r = await this.mutate({ mutationId, op: 'CREATE', id, walletId, expectedVersion: null, payload: { ...b, rollover: b.rollover === true } })
+        .catch((e) => fail('Could not create the budget. Please try again.', e))
+      if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
+      if (r.status === 'CONFLICT' && r.reason === 'duplicate') throw new BudgetError(BUDGET_DUPLICATE_MESSAGE)
+      if (r.status === 'FORBIDDEN') throw new BudgetError(BUDGET_FORBIDDEN_MESSAGE)
+      fail('Could not create the budget. Please try again.', r)
     },
-    async remove(id: string): Promise<void> {
-      const { data, error } = await client.from('budgets').delete().eq('id', id).select('id')
-      if (error) fail('Could not delete the budget. Please try again.', error)
-      if (data.length === 0) fail('Could not delete the budget. Only the wallet owner can delete it.', 'no rows deleted')
+    /** Only the amount and the rollover setting can change. `expectedVersion` is the version the user saw; if someone changed it since, nothing is overwritten. */
+    async update(walletId: string, id: string, expectedVersion: number | undefined, b: { amount_minor: Minor; rollover: boolean }, mutationId: string = crypto.randomUUID()): Promise<void> {
+      const r = await this.mutate({ mutationId, op: 'UPDATE', id, walletId, expectedVersion: expectedVersion ?? null, payload: { amount_minor: b.amount_minor, rollover: b.rollover } })
+        .catch((e) => fail('Could not save the budget. Please try again.', e))
+      if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
+      if (r.status === 'CONFLICT') throw new BudgetConflictError('Someone changed this budget first. Your change was not saved; the latest version is shown.')
+      if (r.status === 'FORBIDDEN') throw new BudgetError(BUDGET_FORBIDDEN_MESSAGE)
+      fail('Could not save the budget. Please try again.', r)
+    },
+    async remove(walletId: string, id: string, expectedVersion: number | undefined, mutationId: string = crypto.randomUUID()): Promise<void> {
+      const r = await this.mutate({ mutationId, op: 'DELETE', id, walletId, expectedVersion: expectedVersion ?? null, payload: null })
+        .catch((e) => fail('Could not delete the budget. Please try again.', e))
+      if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED' || r.status === 'ALREADY_GONE') return
+      if (r.status === 'CONFLICT') throw new BudgetConflictError('Someone changed this budget, so it was not deleted. The latest version is shown.')
+      if (r.status === 'FORBIDDEN') throw new BudgetError(BUDGET_FORBIDDEN_MESSAGE)
+      fail('Could not delete the budget. Please try again.', r)
     },
   }
 }

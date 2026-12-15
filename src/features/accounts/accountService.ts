@@ -39,6 +39,7 @@ export function createAccountService(client: SupabaseClient) {
     async update(a: Account, v: NewAccount): Promise<void> {
       const { data, error } = await client.from('accounts').update(accountUpdatePatch(a, v)).eq('id', a.id).select('id')
       if (error?.code === 'MW008') fail('A reserved fund is held on this account, so its type cannot become a credit card or loan. Move or delete the fund first.', error)
+      if (error?.code === 'MWC01') fail("This card has card terms, so its due day can't be removed. Turn off the card terms first.", error)
       if (error?.code === 'MW007') fail('An installment plan uses this account, so its type cannot change. Change or delete the plan first.', error)
       if (error) fail('Could not save the account. Its type and opening balance cannot change once it has transactions', error)
       if (data.length === 0) fail('Could not save the account. Only the wallet owner can edit it.', 'no rows updated')

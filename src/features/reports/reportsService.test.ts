@@ -22,14 +22,19 @@ describe('reports service', () => {
     expect(d.transactions.list).toHaveBeenCalledWith('w1')
     expect(d.budgets.listAll).toHaveBeenCalledWith('w1')
   })
-  it('keeps (and caches) only the transaction fields the reports read: the five figures, account, destination, payer and note; no creator or version', async () => {
+  it('keeps (and caches) only the transaction fields the reports read: the five figures, account, destination, payer, note and the two schedule links; no creator or version', async () => {
     const full = { id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, note: 'private note', created_by: 'u1', paid_by_user_id: 'u1', version: 3 }
     const r = await createReportsService(deps({ list: async () => [full] as never[] })).load('w1')
-    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: 'private note' }])
+    expect(r.transactions).toEqual([{ id: 't1', type: 'expense', amount_minor: 500, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: 'private note', recurring_rule_id: null, interest_for_transaction_id: null }])
     expect(JSON.stringify(r)).not.toMatch(/created_by|version/)
     const transfer = { ...full, id: 't2', type: 'transfer', category_id: null, destination_account_id: 'a2' }
     const r2 = await createReportsService(deps({ list: async () => [transfer] as never[] })).load('w1')
     expect(r2.transactions[0]).toMatchObject({ account_id: 'a1', destination_account_id: 'a2' })
+  })
+  it('keeps the recurring rule and interest-for payment links of a transaction, and a missing link as null (not undefined), so a snapshot can be told from one saved before the links', async () => {
+    const base = { id: 't1', type: 'expense', amount_minor: 1, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: null }
+    const r = await createReportsService(deps({ list: async () => [{ ...base, recurring_rule_id: 'r1' }, { ...base, id: 't2', interest_for_transaction_id: 'p1' }, { ...base, id: 't3' }] as never[] })).load('w1')
+    expect(r.transactions.map((t) => [t.recurring_rule_id, t.interest_for_transaction_id])).toEqual([['r1', null], [null, 'p1'], [null, null]])
   })
   it('keeps a missing note as null (not undefined), so a saved snapshot can tell it from a snapshot saved before notes were kept', async () => {
     const r = await createReportsService(deps({ list: async () => [{ id: 't1', type: 'expense', amount_minor: 1, category_id: 'c1', date: '2026-10-02', account_id: 'a1', destination_account_id: null, paid_by_user_id: 'u1', note: null }] as never[] })).load('w1')

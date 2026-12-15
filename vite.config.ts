@@ -8,23 +8,24 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'MoneyWhere',
         short_name: 'MoneyWhere',
         description: 'Personal and shared money tracking',
-        theme_color: '#0f766e',
-        background_color: '#ffffff',
+        theme_color: '#0B1F33',
+        background_color: '#F8F6F0',
         display: 'standalone',
         start_url: '/',
         shortcuts: [{ name: 'Voice add', short_name: 'Voice add', description: 'Speak a transaction', url: '/?add=voice', icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }] }],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { navigateFallback: '/index.html' }, // app-shell caching only; no data sync yet
+      // app-shell caching only; no data sync yet. notification-click.js only handles a tap on a device alert (spec 16).
+      workbox: { navigateFallback: '/index.html', importScripts: ['notification-click.js'] },
     }),
   ],
   // Two projects so only the PGlite suites get a longer hook timeout: each *.rls.test.ts boots PGlite and replays every

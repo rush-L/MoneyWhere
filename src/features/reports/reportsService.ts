@@ -43,11 +43,11 @@ export function createReportsService(d: Deps) {
           d.settlements ? d.settlements.settlements(walletId) : Promise.resolve(undefined),
         ])
         // Allowlist: only the fields the reports read are kept (and cached): the five figures plus each transaction's account,
-        // destination account, payer (paid_by_user_id, for the member reports) and note (for the transactions CSV, spec 13.1), each account's id, name, type and opening
+        // destination account, payer (paid_by_user_id, for the member reports) note (for the transactions CSV, spec 13.1) and the two schedule links (recurring rule, interest-for payment: the Forecast leaves those out of the usual average), each account's id, name, type and opening
         // balance, and each CURRENT member's id, display name, role and join date (what memberLabels names them by). Each settlement keeps its payer, receiver, amount and date only. Creators, holders, emails and avatars are dropped.
         // The members call is part of the all-or-nothing load, so a failure falls back to the saved snapshot, which keeps its members.
         return {
-          transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id, paid_by_user_id, note }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null, paid_by_user_id: paid_by_user_id ?? null, note: note ?? null })),
+          transactions: transactions.map(({ id, type, amount_minor, category_id, date, account_id, destination_account_id, paid_by_user_id, note, recurring_rule_id, interest_for_transaction_id }) => ({ id, type, amount_minor, category_id, date, account_id, destination_account_id: destination_account_id ?? null, paid_by_user_id: paid_by_user_id ?? null, note: note ?? null, recurring_rule_id: recurring_rule_id ?? null, interest_for_transaction_id: interest_for_transaction_id ?? null })),
           categories,
           budgets,
           accounts: accounts.map(({ id, name, type, openingBalanceMinor }) => ({ id, name, type, openingBalanceMinor })),

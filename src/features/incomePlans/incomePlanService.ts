@@ -60,7 +60,7 @@ export function createIncomePlanService(client: SupabaseClient) {
     /** Every allocation of the wallet with its lines and the CURRENT amount, date and payer of its income. */
     async allocations(walletId: string): Promise<Allocation[]> {
       const rows = await pageAll<AllocationRow>((a, b) =>
-        client.from('income_allocations').select(`id, wallet_id, transaction_id, plan_id, plan_name, created_by, created_at, income_allocation_lines(${LINE_COLUMNS}), income:transactions(id, amount_minor, date, paid_by_user_id)`).eq('wallet_id', walletId).order('created_at').order('id').range(a, b).returns<AllocationRow[]>())
+        client.from('income_allocations').select(`id, wallet_id, transaction_id, plan_id, plan_name, created_by, created_at, auto_applied, income_allocation_lines(${LINE_COLUMNS}), income:transactions(id, amount_minor, date, paid_by_user_id)`).eq('wallet_id', walletId).order('created_at').order('id').range(a, b).returns<AllocationRow[]>())
       return rows.flatMap(({ income_allocation_lines, income, ...a }) => {
         const inc = Array.isArray(income) ? income[0] : income
         return inc ? [{ ...a, lines: toLines(income_allocation_lines), income: inc }] : []
@@ -87,6 +87,16 @@ export function createIncomePlanService(client: SupabaseClient) {
     async apply(transactionId: string, planId: string | null, lines: readonly PlanLine[]): Promise<string> {
       const { data, error } = await client.rpc('apply_income_allocation', { p_transaction_id: transactionId, p_plan_id: planId, p_lines: payload(lines) })
       if (error) fail(writeMessage(error, 'Could not apply the plan. Please try again.'), error)
+      return data as string
+    },
+    /**
+     * Applies lines AND writes one reserve entry per listed fund in one call (spec 12.4, Reserve now): all or nothing. The server computes
+     * each amount from the income; only call it after the person ticked and confirmed. With no fund it is a plain apply.
+     */
+    async applyAndReserve(transactionId: string, planId: string | null, lines: readonly PlanLine[], fundIds: readonly string[]): Promise<string> {
+      if (fundIds.length === 0) return this.apply(transactionId, planId, lines)
+      const { data, error } = await client.rpc('apply_income_plan', { p_transaction_id: transactionId, p_plan_id: planId, p_lines: payload(lines), p_reserve_fund_ids: fundIds })
+      if (error) fail(writeMessage(error, 'Could not apply the plan. Nothing was reserved. Please try again.'), error)
       return data as string
     },
     async updateAllocation(id: string, lines: readonly PlanLine[]): Promise<void> {

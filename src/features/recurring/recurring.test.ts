@@ -84,9 +84,14 @@ describe('naming and display', () => {
 })
 
 describe('confirm', () => {
+  it('carries an income rule plan for the hint; another type never does (spec 9.3)', () => {
+    expect(confirmPrefill(rule({ type: 'income', category_id: null, income_plan_id: 'p1' }), '2026-11-01').incomePlanId).toBe('p1')
+    expect(confirmPrefill(rule({ type: 'income', category_id: null }), '2026-11-01').incomePlanId).toBeNull()
+    expect(confirmPrefill(rule({ income_plan_id: 'p1' }), '2026-11-01').incomePlanId).toBeNull()
+  })
   it('pre-fills the form from the rule with the occurrence date as the date', () => {
     const p = confirmPrefill(rule({ amount_minor: 25050 }), '2026-11-01')
-    expect(p).toEqual({ ruleId: 'r1', date: '2026-11-01', type: 'expense', accountId: 'a1', destinationAccountId: '', categoryId: 'c1', amount: '250.50', note: 'Rent', rulePayer: 'bella' })
+    expect(p).toEqual({ ruleId: 'r1', date: '2026-11-01', type: 'expense', accountId: 'a1', destinationAccountId: '', categoryId: 'c1', amount: '250.50', note: 'Rent', rulePayer: 'bella', splitTemplate: undefined, incomePlanId: null })
     const form = parseTransaction({ ...p, paidByUserId: 'me' })
     expect(form).toMatchObject({ ok: true, value: { amount_minor: 25050, date: '2026-11-01', category_id: 'c1' } })
     expect(form.ok && withLink(form.value, { ruleId: p.ruleId, date: p.date })).toMatchObject({ recurring_rule_id: 'r1', occurrence_date: '2026-11-01' })

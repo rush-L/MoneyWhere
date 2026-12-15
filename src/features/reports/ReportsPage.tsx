@@ -21,22 +21,42 @@ import { subscribeWalletChanges } from '../offline/realtime/walletChanges'
 import { staleNote, syncCounts } from '../offline/syncLabels'
 import { createWalletService } from '../wallets/walletService'
 import { isArchived, splitByArchive, type Wallet } from '../wallets/wallet'
+import { add } from '../../domain/finance'
 import { csvFilename } from './csv'
+import { ForecastSection } from './ForecastSection'
+import { AffordabilitySection, type AffordContext, type AffordWalletOption } from './AffordabilitySection'
+import { ALL_WALLETS, accountOfScope, accountAffordability, affordStart, dashboardAffordSelection, affordability, affordabilityMine, type AccountAffordInput, type AffordInput, type AffordPrefill, type AffordResult } from './affordability'
+import { cardMinimumsLeft, cardViews } from '../cards/cards'
+import { IncomePlansReport } from './IncomePlansSection'
 import { PeriodSelector } from './PeriodSelector'
 import type { ChartBar } from './ReportCharts'
 import {
-  breakdown, buildWalletReport, chartSeries, combineReports, compareLastYear, exceededLabel, lacksRollover, parseReportView, parseSelection, periodKey,
-  periodWindow, rangeMonths, resolveSelection, selectionKey, serializeReportView, shortMonth, stepPeriod, type AccountMonthFigures, type CombinedReport, type CustomRange, type ReportInputs, type ReportPeriod, type ReportView, type Series,
+  breakdown, buildWalletReport, chartSeries, combineReports, forecastInputs, compareLastYear, exceededLabel, lacksRollover, parseReportView, parseSelection, periodKey,
+  periodWindow, rangeMonths, resolveSelection, selectionKey, serializeReportView, shortMonth, stepPeriod, type AccountMonthFigures, type CombinedReport, type CustomRange, type ReportInputs, type ReportPeriod, type ReportView, type Series, type WalletReport, type AffordBuffer,
 } from './report'
 import { fileText, reportFiles, transactionsFile, type CsvFile } from './reportCsv'
 import { createReportsServiceFor } from './reportsService'
 import { leftoverNote, SHARE_TODAYS_MEMBERS, shareReport, SPLIT_BALANCE_NOTE, type ShareReport } from './share'
+import { ReservedFundsSection } from './ReservedFundsSection'
+import { useReportFunds } from './useReportFunds'
+import { useReportSchedules } from './useReportSchedules'
+import { combineForecast, forecastMonths, type ForecastHorizon, type ForecastStatus } from './forecast'
+import { fundsForecast } from './forecastFunds'
+import { accountSchedule, myWalletSchedule, walletSchedule, type MyWalletSchedule, type WalletScheduleResult } from './forecastSchedule'
+import { combineMyForecast } from './forecastShare'
+import { NO_ENTRY_ITEMS } from '../offline/outbox/fundEntryOutbox'
+import { buildFunds } from '../reserved/reserved'
+import { todayLocal } from '../transactions/transaction'
+import { destLabel, type LineNames, type PlanLine } from '../incomePlans/incomePlans'
+import { EventsReportSection } from './EventsReportSection'
+import { useReportEvents } from './useReportEvents'
 
 const ReportChart = lazy(() => import('./ReportCharts')) // Recharts lives in its own chunk, fetched only when Reports opens
 
 const LOAD_FAILED = "We couldn't load your wallets. Please try again."
 const NOT_OFFLINE = "Your wallets aren't saved on this device yet. Connect to the internet to load them."
 const MY_SHARE_RULE = 'a split expense or income counts by your stored share (nothing if you are not in it); an unsplit one counts fully when you paid or received it. Settlements are not included.'
+const MY_PART_RULE = "My part is your share of the spending against each budget: a split expense by your stored share, an unsplit one fully when you paid it. Budgets, limits and Remaining stay the whole wallet's. Settlements are not included."
 
 const readSaved = (userId: string): string[] | null => {
   try {
@@ -96,10 +116,13 @@ function Chart(props: { rows: Record<string, string | number>[]; bars: ChartBar[
 
 type Loaded = { data: ReportInputs; stale: boolean; checking: boolean }
 
-export function ReportsPage({ userId }: { userId: string }) {
+/** A Wishlist item's Can I afford this? request: what Reports opens with. `n` tells a new request from the last one. */
+export type AffordTarget = AffordPrefill & { n: number }
+
+export function ReportsPage({ userId, afford }: { userId: string; afford?: AffordTarget }) {
   const walletService = useMemo(() => (supabase ? createWalletService(supabase) : null), [])
   const service = useMemo(() => (supabase ? createReportsServiceFor(supabase) : null), [])
-  const { items, syncedTick, cache, online } = useOffline()
+  const { items, eventChoiceItems, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
   const [wallets, setWallets] = useState<Wallet[] | null>(null)
   const [walletsError, setWalletsError] = useState(false)
   const [saved, setSaved] = useState<string[] | null>(() => readSaved(userId))
@@ -108,6 +131,7 @@ export function ReportsPage({ userId }: { userId: string }) {
   const [endMonth, setEndMonth] = useState(() => (view.period === 'custom' && view.range ? view.range.to : currentMonth(now)))
   const period = view.period
   const customLength = view.range ? rangeMonths(view.range) : undefined
+  const [refreshTick, setRefreshTick] = useState(0) // raised by Refresh so the Income plans report reloads
   const [changed, setChanged] = useState(false) // another device or member changed a selected wallet: offer Refresh, never reload by itself
   const [pickedDetail, setPickedDetail] = useState<string | null>(null)
   const [open, setOpen] = useState(() => typeof matchMedia === 'function' && matchMedia('(min-width: 640px)').matches)
@@ -148,6 +172,18 @@ export function ReportsPage({ userId }: { userId: string }) {
   )
 
   const selectedIds = useMemo(() => (wallets ? resolveSelection(saved, wallets) : []), [wallets, saved])
+  // The Dashboard's Can I afford this? with no wallet selected here: select the Dashboard's wallet (remembered like a tick) so the card shows. Once per request;
+  // a non-empty selection is never replaced (spec 13.1 report 20).
+  // Adjusted while rendering (not in an effect), so the card's first render already has the wallet selected.
+  const [filledFor, setFilledFor] = useState<number | null>(null)
+  if (afford && wallets && filledFor !== afford.n) {
+    setFilledFor(afford.n)
+    const next = dashboardAffordSelection(afford, selectedIds, wallets.map((w) => w.id))
+    if (next) {
+      setSaved(next)
+      remember(userId, next)
+    }
+  }
   const idsRef = useRef(selectedIds)
   useEffect(() => {
     idsRef.current = selectedIds
@@ -175,14 +211,21 @@ export function ReportsPage({ userId }: { userId: string }) {
     const offs = selectionKeyNow.split(',').map((id) => subscribeWalletChanges(client, id, () => setChanged(true)))
     return () => offs.forEach((off) => off())
   }, [selectionKeyNow, online])
+  const [fundsReload, setFundsReload] = useState(0) // Refresh and Retry also reload the Reserved funds report's fund data
+  const reportFunds = useReportFunds(selectedIds, userId, fundsReload)
+  const reportEvents = useReportEvents(selectedIds, userId, fundsReload) // the Events report (17) reloads with the funds data
+  const reportSchedules = useReportSchedules(selectedIds, userId, fundsReload) // the Forecast (18): recurring rules, installment plans and income plans
   const refresh = () => {
     setChanged(false)
+    setRefreshTick((n) => n + 1) // the Income plans report reloads its plans and funds too
+    setFundsReload((n) => n + 1)
     for (const id of idsRef.current) void load(id, false) // state (period, detail month, toggle) is untouched; the page keeps its scroll
   }
 
   const retry = () => {
     const ids = Object.keys(failed)
     setFailed({})
+    setFundsReload((n) => n + 1)
     for (const id of ids) void load(id, false)
   }
 
@@ -192,16 +235,135 @@ export function ReportsPage({ userId }: { userId: string }) {
   const detail = pickedDetail && months.includes(pickedDetail) ? pickedDetail : lastMonth
   const detailIndex = Math.max(0, months.indexOf(detail))
   const selected = useMemo(() => (wallets ?? []).filter((w) => selectedIds.includes(w.id)), [wallets, selectedIds])
-  const combined = useMemo(
+  const horizon = view.forecastHorizon
+  const forecastBudgets = view.forecastBudgets
+  const schedules = useMemo(() => {
+    const out: Record<string, WalletScheduleResult | null> = {}
+    const mine: Record<string, MyWalletSchedule | null> = {}
+    const status: Record<string, ForecastStatus> = {}
+    const months = forecastMonths(now, horizon)
+    const today = todayLocal(now)
+    for (const w of selected) {
+      const data = reportSchedules.recurring[w.id]
+      const plans = reportSchedules.plans[w.id]
+      const baseline = reportFunds.baselines[w.id]
+      const walletItems = items.filter((i) => i.wallet_id === w.id)
+      out[w.id] = data ? walletSchedule({ ...data, items: walletItems, incomePlans: plans?.plans ?? null }, months) : null
+      // My share of the Forecast (spec 13.1 report 18): the user's own scheduled items; needs the wallet's current members from its report snapshot.
+      const members = loaded[w.id]?.data.members
+      mine[w.id] = data && members && members.length > 0
+        ? myWalletSchedule({ ...data, items: walletItems, incomePlans: plans?.plans ?? null }, months, { mode: w.mode, n: members.length, userId, people: members.map((m) => ({ id: m.userId, name: m.displayName?.trim() || 'Member' })) })
+        : null
+      status[w.id] = {
+        scheduleLoading: !data && !reportSchedules.failedRecurring[w.id],
+        plansLoading: !plans && !reportSchedules.failedPlans[w.id],
+        funds: baseline ? fundsForecast(buildFunds(baseline, items, w.id, fundEntryItems).funds, baseline.skips, months, today) : null,
+        fundsLoading: !baseline && !reportFunds.failed[w.id],
+        // Card minimums (spec 13.1 report 20): what is left of each card's latest statement's minimum. No card data on this device: unknown (the card counts in full).
+        cardMinimums: data?.cards
+          ? cardMinimumsLeft(cardViews(data.cards, data.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, openingBalanceMinor: a.openingBalanceMinor, dueDay: a.dueDay })), items, w.id, today))
+          : undefined,
+      }
+    }
+    return { out, mine, status }
+  }, [selected, loaded, userId, reportSchedules, reportFunds, items, fundEntryItems, now, horizon])
+  const walletReports = useMemo(
     () =>
-      combineReports(
-        selected.flatMap((w) => {
-          const l = loaded[w.id]
-          return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members, projectReportSplits(l.data, items, w.id), userId, l.data.settlements)] : []
-        }),
-        userId,
-      ),
+      selected.flatMap((w): WalletReport[] => {
+        const l = loaded[w.id]
+        return l ? [buildWalletReport({ id: w.id, name: w.name, currency: w.currency, mode: w.mode }, projectReportRows(l.data, items, w.id), l.data.categories, l.data.budgets, months, l.data.accounts, l.data.members, projectReportSplits(l.data, items, w.id), userId, l.data.settlements)] : []
+      }),
     [selected, loaded, items, months, userId],
+  )
+  const combined = useMemo(
+    () => combineReports(walletReports, userId, now, schedules.out, schedules.status, { horizon, useBudgets: forecastBudgets }, schedules.mine),
+    [walletReports, userId, now, schedules, horizon, forecastBudgets],
+  )
+  // Can I afford this? (report 20): the wallets it can check (the Forecast includes them) with their asset accounts, and where it starts when it comes from a Wishlist item or the Dashboard.
+  const affordReports = useMemo(() => walletReports.filter((r) => r.forecast !== null), [walletReports])
+  const affordWallets = useMemo(
+    (): AffordWalletOption[] => affordReports.map((r) => ({ id: r.wallet.id, name: r.wallet.name, accounts: (r.forecast?.assets ?? []).map((a) => ({ id: a.id, name: a.name })) })),
+    [affordReports],
+  )
+  const [affordPick, setAffordPick] = useState<{ n: number; scope: string } | null>(null) // not remembered: the choice lives only while the page is open
+  const affordN = afford?.n ?? 0
+  const affordStarted = useMemo(() => (afford ? affordStart(afford, affordWallets.map((w) => w.id)) : null), [afford, affordWallets])
+  const affordScope = (() => {
+    let wanted = affordPick && affordPick.n === affordN ? affordPick.scope : (affordStarted?.scope ?? ALL_WALLETS)
+    const only = affordWallets.length === 1 ? affordWallets[0] : undefined
+    if (wanted === ALL_WALLETS && only) wanted = only.id // with one wallet, "all the selected wallets" is that wallet
+    const account = accountOfScope(wanted)
+    const valid = account !== null ? affordWallets.some((w) => w.accounts.some((a) => a.id === account)) : wanted === ALL_WALLETS ? affordWallets.length > 1 : affordWallets.some((w) => w.id === wanted)
+    return valid ? wanted : (only?.id ?? ALL_WALLETS)
+  })()
+  const affordAccountId = accountOfScope(affordScope)
+  const affordWalletScope = affordAccountId === null ? affordScope : (affordReports.find((r) => r.forecast?.assets.some((a) => a.id === affordAccountId))?.wallet.id ?? ALL_WALLETS)
+  const affordForecast = useMemo(
+    () => (affordWalletScope === ALL_WALLETS ? combined.kind === 'ok' ? combined.forecast : null : combineForecast(forecastInputs(walletReports.filter((r) => r.wallet.id === affordWalletScope), schedules.out, schedules.status), now, { horizon, useBudgets: forecastBudgets })),
+    [affordWalletScope, combined, walletReports, schedules, now, horizon, forecastBudgets],
+  )
+  // My share of the Forecast for the checked scope: all the selected wallets, or the one wallet picked in Check against.
+  const affordMine = useMemo(
+    () => (affordWalletScope === ALL_WALLETS ? combined.kind === 'ok' ? combined.forecastMine : null : combineMyForecast(walletReports.filter((r) => r.wallet.id === affordWalletScope), schedules.mine, schedules.status, now, { horizon })),
+    [affordWalletScope, combined, walletReports, schedules, now, horizon],
+  )
+  // One account: its balance, the Reserved earmarked on it, and the scheduled money to and from it (the same unhandled items as the Forecast).
+  const affordAccount = useMemo((): AccountAffordInput | null => {
+    if (affordAccountId === null) return null
+    const r = affordReports.find((x) => x.forecast?.assets.some((a) => a.id === affordAccountId))
+    const asset = r?.forecast?.assets.find((a) => a.id === affordAccountId)
+    if (!r || !r.forecast || !asset) return null
+    const id = r.wallet.id
+    const months = forecastMonths(now, horizon)
+    const baseline = reportFunds.baselines[id]
+    const data = reportSchedules.recurring[id]
+    const funds = baseline ? buildFunds(baseline, items, id, fundEntryItems).funds.filter((v) => v.fund.account_id === affordAccountId) : []
+    const fundLines = baseline ? fundsForecast(funds, baseline.skips, months, todayLocal(now)) : null
+    const schedule = data && r.forecast.links ? accountSchedule({ ...data, items: items.filter((i) => i.wallet_id === id), incomePlans: null }, affordAccountId, months) : null
+    const loadingSchedule = !data && !reportSchedules.failedRecurring[id]
+    return {
+      accountName: asset.name,
+      walletName: r.wallet.name,
+      months,
+      balance: asset.balance,
+      earmarked: funds.reduce((t, v) => add(t, v.reserved), 0),
+      flows: months.map((_, i) => ({
+        income: schedule?.[i]?.income ?? 0,
+        transfersIn: schedule?.[i]?.transfersIn ?? 0,
+        spending: schedule?.[i]?.spending ?? 0,
+        transfersOut: schedule?.[i]?.transfersOut ?? 0,
+        payments: schedule?.[i]?.payments ?? 0,
+        reserving: fundLines?.months[i]?.reserving ?? 0,
+      })),
+      historyOnly: schedule === null && !loadingSchedule,
+      fundsMissing: !baseline && !!reportFunds.failed[id],
+      loadingFunds: !baseline && !reportFunds.failed[id],
+    }
+  }, [affordAccountId, affordReports, reportFunds, reportSchedules, items, fundEntryItems, now, horizon])
+  const affordCompute = useCallback(
+    (input: AffordInput): AffordResult => {
+      if (affordAccountId !== null) return affordAccount ? accountAffordability(affordAccount, input) : { kind: 'error' }
+      if (view.share) return affordMine ? affordabilityMine(affordMine, input) : { kind: 'error' }
+      return affordForecast ? affordability(affordForecast, input) : { kind: 'error' }
+    },
+    [affordAccountId, affordAccount, view.share, affordMine, affordForecast],
+  )
+  const affordContext = useMemo((): AffordContext | undefined => {
+    if (!afford || !affordStarted) return undefined
+    return { n: afford.n, source: afford.source, name: afford.name, amountMinor: afford.amountMinor, reservedMinor: afford.reservedMinor, scopeNote: affordStarted.scopeNote }
+  }, [afford, affordStarted])
+  // Names of a plan line's destination for the Forecast's planned list: the wallet's saved categories and its funds baseline.
+  const forecastLabel = useCallback(
+    (walletId: string, line: PlanLine): string => {
+      const cats = loaded[walletId]?.data.categories ?? []
+      const names: LineNames = {
+        categories: new Map(cats.map((c) => [c.id, c.name])),
+        archivedCategoryIds: new Set(cats.filter((c) => !!c.archivedAt).map((c) => c.id)),
+        funds: new Map((reportFunds.baselines[walletId]?.funds ?? []).map((f) => [f.id, f.name])),
+      }
+      return destLabel(line, names)
+    },
+    [loaded, reportFunds],
   )
 
   if (walletsError) return <State kind="error" action={<Button onClick={loadWallets}>Retry</Button>}>{online ? LOAD_FAILED : NOT_OFFLINE}</State>
@@ -235,6 +397,8 @@ export function ReportsPage({ userId }: { userId: string }) {
   }
   const setShare = (share: boolean) => changeView({ ...view, share })
   const setWhoseShare = (whoseShare: boolean) => changeView({ ...view, whoseShare })
+  const setHorizon = (forecastHorizon: ForecastHorizon) => changeView({ ...view, forecastHorizon })
+  const setForecastBudgets = (forecastBudgets: boolean) => changeView({ ...view, forecastBudgets })
 
   const { active, archived } = splitByArchive(wallets)
   const missing = selected.filter((w) => !loaded[w.id])
@@ -309,7 +473,9 @@ export function ReportsPage({ userId }: { userId: string }) {
       ) : (
         <>
           <TransactionsDownload months={months} wallets={selected} loaded={loaded} items={items} userId={userId} />
-          <ReportBody r={combined} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} />
+          <ReportBody r={combined} afford={affordForecast ? <AffordabilitySection key={affordN} months={affordForecast.months.map((m) => m.month)} compute={affordCompute} wallets={affordWallets} scope={affordScope} onScope={(scope) => setAffordPick({ n: affordN, scope })} buffer={view.affordBuffer} onBuffer={(affordBuffer: AffordBuffer) => changeView({ ...view, affordBuffer })} showCards={affordAccountId === null && affordForecast.cardsToPay > 0} shareOn={view.share} context={affordContext} /> : null} forecastLabels={forecastLabel} horizon={view.forecastHorizon} onHorizon={setHorizon} forecastBudgets={view.forecastBudgets} onForecastBudgets={setForecastBudgets} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} share={view.share} onShare={setShare} whoseShare={view.whoseShare} onWhoseShare={setWhoseShare} reserved={<ReservedFundsSection r={combined} wallets={selected} loaded={loaded} funds={reportFunds} items={items} now={now} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} ui={{ Chart, Table, CsvButton }} />} />
+          <IncomePlansReport userId={userId} wallets={selected} loaded={loaded} months={months} detail={detail} detailIndex={detailIndex} onDetail={setPickedDetail} refreshTick={refreshTick} />
+          <EventsReportSection wallets={selected} months={months} events={reportEvents} items={items} choices={eventChoiceItems} now={now} ui={{ Table, CsvButton }} />
         </>
       )}
     </>
@@ -346,14 +512,15 @@ function TransactionsDownload({ months, wallets, loaded, items, userId }: { mont
   )
 }
 
-function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare }: { r: CombinedReport; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void }) {
+function ReportBody({ r, afford, forecastLabels, horizon, onHorizon, forecastBudgets, onForecastBudgets, detail, detailIndex, onDetail, share, onShare, whoseShare, onWhoseShare, reserved }: { r: CombinedReport; afford: ReactNode; forecastLabels: (walletId: string, line: PlanLine) => string; horizon: ForecastHorizon; onHorizon: (h: ForecastHorizon) => void; forecastBudgets: boolean; onForecastBudgets: (v: boolean) => void; detail: string; detailIndex: number; onDetail: (m: string) => void; share: boolean; onShare: (v: boolean) => void; whoseShare: boolean; onWhoseShare: (v: boolean) => void; reserved: ReactNode }) {
   const months = useMemo(() => r.months.map((m) => m.month), [r.months])
   const shareView = useMemo(() => (share ? shareReport(r.netWorth, detailIndex) : null), [share, r.netWorth, detailIndex])
   const files = useMemo(() => reportFiles(r, shareView, whoseShare), [r, shareView, whoseShare])
   const flowMonths = share ? r.mine.months : r.months // My share swaps the figures of Income vs spending and the two category reports; the toggle is one setting with Net Worth's
   const flowRows = useMemo(() => flowMonths.map((m) => ({ month: m.month, name: shortMonth(m.month), income: m.income, spent: m.spent })), [flowMonths])
   const shareToggle = (label: string) => <Segmented label={label} value={share ? 'share' : 'whole'} options={[['whole', 'Whole wallets'], ['share', 'My share']] as const} onChange={(v) => onShare(v === 'share')} />
-  const budgetRows = useMemo(() => r.months.map((m) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent })), [r.months])
+  const budgetRows = useMemo(() => r.months.map((m, i) => ({ month: m.month, name: shortMonth(m.month), budgeted: m.totalBudgeted, budgetedSpent: m.budgetedSpent, ...(share ? { myPart: r.mine.budgeted[i] ?? 0 } : {}) })), [r.months, r.mine.budgeted, share])
+  const budgetBars = [{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }, ...(share ? [{ dataKey: 'myPart', label: 'My part', color: COLOR.netWorth }] : [])]
   const detailBudgets = r.budgets[detailIndex] ?? []
   const row = (m: string) => (m === detail ? 'is-detail' : undefined)
 
@@ -389,23 +556,28 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
       )}
 
       <NetWorthSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} share={shareView} onShare={onShare} file={files.netWorth} months={months} />
+      {afford}
+      <ForecastSection r={r} labelOf={forecastLabels} horizon={horizon} onHorizon={onHorizon} useBudgets={forecastBudgets} onUseBudgets={onForecastBudgets} share={share} ui={{ Table, CsvButton }} />
       <AccountAnalysisSection r={r} detail={detail} detailIndex={detailIndex} onDetail={onDetail} file={files.accountAnalysis} months={months} />
+      {reserved}
 
       <div className="card">
         <Section title="Budget performance" actions={<CsvButton file={files.budgetPerformance} months={months} />}>
+          {r.hasBudgets && shareToggle('Budget performance view')}
           {r.hasBudgets ? (
             <>
-              <Chart rows={budgetRows} bars={[{ dataKey: 'budgeted', label: 'Total budgeted', color: COLOR.budgeted }, { dataKey: 'budgetedSpent', label: 'Budgeted spent', color: COLOR.spent }]} selectedMonth={detail} onSelectMonth={onDetail} />
-              <Table label="Budget performance by month" head={['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded']}>
-                {r.months.map((m) => (
+              <Chart rows={budgetRows} bars={budgetBars} selectedMonth={detail} onSelectMonth={onDetail} />
+              <Table label="Budget performance by month" head={share ? ['Month', 'Budgeted', 'Budgeted spent', 'My part', 'Remaining', 'Exceeded'] : ['Month', 'Budgeted', 'Budgeted spent', 'Remaining', 'Exceeded']}>
+                {r.months.map((m, i) => (
                   <tr key={m.month} className={row(m.month)}>
                     <th scope="row">{monthLabel(m.month)}</th>
                     {m.budgetCount === 0 ? (
-                      <td colSpan={4} className="muted">No budgets</td>
+                      <td colSpan={share ? 5 : 4} className="muted">No budgets</td>
                     ) : (
                       <>
                         <td><Money minor={m.totalBudgeted} /></td>
                         <td><Money minor={m.budgetedSpent} /></td>
+                        {share && <td><Money minor={r.mine.budgeted[i] ?? 0} /></td>}
                         <td className={m.totalRemaining < 0 ? 'neg' : undefined}><Money minor={m.totalRemaining} /></td>
                         <td>{exceededLabel(m)}</td>
                       </>
@@ -420,11 +592,15 @@ function ReportBody({ r, detail, detailIndex, onDetail, share, onShare, whoseSha
                 <ul className="attention">
                   {detailBudgets.map((b) => (
                     <li key={`${b.walletId}:${b.categoryId}`}>
-                      <BudgetProgress name={r.multiWallet ? `${b.name} · ${b.walletName}` : b.name} line={b.line} />
+                      <BudgetProgress name={r.multiWallet ? `${b.name} · ${b.walletName}` : b.name} line={b.line}>
+                        {share && <span className="bp-remaining">My part {b.mine === null ? '—' : <Money minor={b.mine} />}</span>}
+                      </BudgetProgress>
                     </li>
                   ))}
                 </ul>
               )}
+              {share && <p className="muted report-hint">My share: {MY_PART_RULE}</p>}
+              {share && r.mine.omitted.length > 0 && <p role="status" className="note">My part leaves out {r.mine.omitted.join(', ')}: its saved data has no payers or no usable splits, so its spending isn&apos;t counted as yours. Connect to the internet to refresh it.</p>}
             </>
           ) : (
             <State kind="empty">No budgets were set in this period.</State>

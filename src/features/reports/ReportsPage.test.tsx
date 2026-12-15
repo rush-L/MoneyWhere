@@ -21,6 +21,11 @@ vi.mock('../wallets/walletService', () => ({ createWalletService: () => ({ list:
 const load = vi.fn<(id: string) => Promise<ReportInputs>>()
 vi.mock('./reportsService', () => ({ createReportsServiceFor: () => ({ load: (id: string) => load(id) }) }))
 
+const recurringLoad = vi.fn<(id: string) => Promise<unknown>>()
+vi.mock('../recurring/recurringData', () => ({ loadRecurringData: (_c: unknown, _s: unknown, _u: string, id: string) => recurringLoad(id).then((data) => ({ data, stale: false })) }))
+const plansLoad = vi.fn<(id: string) => Promise<unknown>>()
+vi.mock('../incomePlans/incomePlansData', () => ({ loadIncomePlans: (_c: unknown, _s: unknown, _u: string, id: string) => plansLoad(id).then((data) => ({ data, stale: false })) }))
+
 const NOW = new Date()
 const THIS = currentMonth(NOW)
 const inputs = (withNotes = true): ReportInputs => ({
@@ -39,7 +44,7 @@ const inputs = (withNotes = true): ReportInputs => ({
   settlements: [],
   confirmed: [],
 })
-// the one Whole wallets / My share toggle is on four reports; these pick one of them
+// the one Whole wallets / My share toggle is on five reports; these pick one of them
 const toggleOf = (name: string) => () => within(screen.getByRole('group', { name }))
 const nwToggle = toggleOf('Net Worth view')
 
@@ -54,6 +59,10 @@ beforeEach(() => {
   wallets = [wallet('w1', 'Personal'), wallet('w2', 'Family'), wallet('w3', 'Old', '2026-02-01T00:00:00Z')]
   load.mockReset()
   load.mockImplementation(async () => inputs())
+  recurringLoad.mockReset()
+  recurringLoad.mockImplementation(async () => ({ rules: [], skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] }))
+  plansLoad.mockReset()
+  plansLoad.mockImplementation(async () => ({ plans: [], allocations: [] }))
   live.clear()
   unsubscribed.length = 0
   vi.mocked(downloadCsv).mockClear()
@@ -437,5 +446,127 @@ describe('Reports: My share in the other reports and split balances', () => {
     await userEvent.click(toggleOf('Net Worth view')().getByRole('button', { name: 'Whole wallets' }))
     await userEvent.click(screen.getByRole('button', { name: /^Download CSV: income vs spending$/ }))
     expect(saved(4)[0]).toMatch(/^moneywhere-income-vs-spending-\d{4}/)
+  })
+})
+
+describe('Reports: My part in Budget performance and the Forecast (spec 13.1 reports 17 and 18)', () => {
+  const day = `${THIS.slice(0, 7)}-02`
+  const prev = shiftMonth(THIS, -1)
+  // ben paid a 120.00 Food expense split 40.00 me / 80.00 ben; Food has a 200.00 budget this month
+  const data = (): ReportInputs => ({
+    ...inputs(),
+    transactions: [
+      { id: 't1', type: 'expense', amount_minor: 12000, category_id: 'food', date: day, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'ben', note: null },
+      { id: 't2', type: 'income', amount_minor: 30000, category_id: null, date: `${prev.slice(0, 7)}-03`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: null },
+      { id: 't3', type: 'expense', amount_minor: 9000, category_id: 'food', date: `${prev.slice(0, 7)}-04`, account_id: 'cash', destination_account_id: null, paid_by_user_id: 'me', note: null },
+    ],
+    budgets: [{ id: 'b1', walletId: 'w1', categoryId: 'food', month: THIS, amountMinor: 20000, rollover: false }],
+    splits: [{ id: 't1', type: 'expense', method: 'exact', shares: [{ user_id: 'me', amount_minor: 4000 }, { user_id: 'ben', amount_minor: 8000 }] }],
+  })
+  const region = (name: RegExp) => within(screen.getByRole('region', { name }))
+  beforeEach(() => {
+    wallets = [wallet('w1', 'Personal')]
+    load.mockImplementation(async () => data())
+  })
+
+  it('Budget performance carries the one toggle; My share adds a My part column and line, the whole figures stay', async () => {
+    await open()
+    const table = () => region(/^Budget performance by month$/)
+    expect(table().queryByRole('columnheader', { name: 'My part' })).toBeNull()
+    await userEvent.click(toggleOf('Budget performance view')().getByRole('button', { name: 'My share' }))
+    expect(toggleOf('Net Worth view')().getByRole('button', { name: 'My share' }).getAttribute('aria-pressed')).toBe('true') // one setting
+    expect(table().getByRole('columnheader', { name: 'My part' })).toBeTruthy()
+    const last = within(table().getAllByRole('row').at(-1)!)
+    expect(last.getByText('₱200.00')).toBeTruthy() // Budgeted (whole)
+    expect(last.getByText('₱120.00')).toBeTruthy() // Budgeted spent (whole)
+    expect(last.getByText('₱40.00')).toBeTruthy() // My part
+    expect(last.getByText('₱80.00')).toBeTruthy() // Remaining (whole)
+    expect(screen.getByText(/^My part/, { selector: '.bp-remaining' }).textContent).toBe('My part ₱40.00')
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: budget performance my share/ }))
+    expect(String(vi.mocked(downloadCsv).mock.calls[0]?.[1])).toContain('Month,Budgeted,Budgeted spent,My part,Remaining,Exceeded')
+  })
+  it('a wallet without splits shows My part as a dash and is named', async () => {
+    load.mockImplementation(async () => ({ ...data(), splits: undefined }))
+    await open()
+    await userEvent.click(toggleOf('Budget performance view')().getByRole('button', { name: 'My share' }))
+    expect(screen.getByText(/^My part/, { selector: '.bp-remaining' }).textContent).toBe('My part —')
+    expect(screen.getByText(/My part leaves out Personal/)).toBeTruthy()
+  })
+  it('the Forecast shows this month and the next two from last month\'s history, and its CSV', async () => {
+    await open()
+    const table = region(/^Forecast by month$/)
+    const rows = table.getAllByRole('row')
+    expect(rows).toHaveLength(1 + 3)
+    expect(within(rows[1]!).getByText('₱300.00')).toBeTruthy() // expected income: the one full month
+    expect(within(rows[1]!).getByText('₱120.00')).toBeTruthy() // expected spending: this month's So far (120.00) + Still expected (nothing: the usual 90.00 is already exceeded)
+    const soFar = region(/ so far and still expected$/)
+    expect(within(soFar.getByRole('row', { name: /Spending/ })).getAllByText('₱120.00')).toHaveLength(2) // so far, and Expected = So far + Still expected
+    expect(within(soFar.getByRole('row', { name: /Spending/ })).getByText('₱0.00')).toBeTruthy() // never below zero
+    expect(screen.getByText(/come from their schedules/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Download CSV: forecast$/ }))
+    expect(vi.mocked(downloadCsv).mock.calls[0]?.[0]).toBe(`moneywhere-forecast-${THIS.slice(0, 7)}-to-${shiftMonth(THIS, 2).slice(0, 7)}.csv`)
+  })
+  describe('with schedules', () => {
+    const day = (m: string, d: number) => `${m.slice(0, 7)}-${String(d).padStart(2, '0')}`
+    // links on every row = a snapshot that can tell scheduled transactions apart
+    const linked = (): ReportInputs => ({ ...data(), transactions: data().transactions.map((t) => ({ ...t, recurring_rule_id: null, interest_for_transaction_id: null })) })
+    const rule = (id: string, o: Record<string, unknown>) => ({ id, wallet_id: 'w1', type: 'expense', amount_minor: 5000, account_id: 'cash', destination_account_id: null, category_id: 'food', paid_by_user_id: null, note: null, frequency: 'monthly', interval_count: 1, start_date: day(prev, 10), end_date: null, paused_at: null, created_by: 'me', income_plan_id: null, ...o })
+    const snapshot = (rules: unknown[]) => ({ rules, skips: [], links: [], plans: [], planLinks: [], accounts: [], categories: [] })
+    const plan = { id: 'pl1', wallet_id: 'w1', name: 'Pay', created_by: 'me', created_at: '', lines: [{ dest_kind: 'category', category_id: 'food', fund_id: null, other_label: null, pct_bp: 5000, fixed_minor: null }] }
+    beforeEach(() => {
+      load.mockImplementation(async () => linked())
+      recurringLoad.mockImplementation(async () => snapshot([rule('r1', {}), rule('r2', { type: 'income', amount_minor: 20000, category_id: null, income_plan_id: 'pl1' })]))
+      plansLoad.mockImplementation(async () => ({ plans: [plan], allocations: [] }))
+    })
+
+    it('shows the Scheduled table, adds the scheduled items to the forecast and keeps the CSV equal to the tables', async () => {
+      await open()
+      const scheduled = await screen.findByRole('region', { name: 'Scheduled by month' })
+      const rows = within(scheduled).getAllByRole('row')
+      expect(rows).toHaveLength(1 + 3)
+      expect(within(rows[1]!).getByText('₱200.00')).toBeTruthy() // recurring income
+      expect(within(rows[1]!).getByText('₱50.00')).toBeTruthy() // recurring spending
+      expect(within(rows[1]!).getAllByText('₱0.00')).toHaveLength(2) // no loan interest, no payments
+      expect(screen.getByText("Installment and loan payments are transfers: they don't change Net Worth. Loan interest counts as spending.")).toBeTruthy()
+      const f = region(/^Forecast by month$/).getAllByRole('row')
+      // next month: usual spending 90.00 (the history) + 50.00 scheduled; usual income 300.00 + 200.00 scheduled
+      expect(within(f[2]!).getByText('₱500.00')).toBeTruthy()
+      expect(within(f[2]!).getByText('₱140.00')).toBeTruthy()
+      expect(screen.queryByText(/uses history only/)).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /^Download CSV: forecast$/ }))
+      const text = String(vi.mocked(downloadCsv).mock.calls[0]?.[1])
+      expect(text).toContain('Month,Expected income,Expected spending,Expected net,Projected Net Worth,Recurring income,Recurring spending,Loan interest,Installment and loan payments')
+      expect(text).toContain(',200.00,50.00,0.00,0.00')
+    })
+    it('lists the planned destinations of scheduled income with Not planned last', async () => {
+      await open()
+      const list = (await screen.findByRole('heading', { name: 'Planned from scheduled income' })).nextElementSibling as HTMLElement
+      expect(Array.from(list.querySelectorAll('li')).map((li) => li.textContent)).toEqual(['Food: ₱300.00', 'Not planned: ₱300.00'])
+    })
+    it('names a wallet whose income plans could not be loaded under Planned from scheduled income, leaving the figures alone', async () => {
+      plansLoad.mockImplementation(async () => { throw new Error('offline') })
+      await open()
+      expect(await screen.findByText(/Planned from scheduled income leaves out Personal/)).toBeTruthy()
+      expect(screen.queryByText('Food: ₱300.00')).toBeNull()
+      expect(within(screen.getByRole('region', { name: 'Scheduled by month' }).querySelectorAll('tr')[1] as HTMLElement).getByText('₱200.00')).toBeTruthy()
+    })
+    it('a wallet whose recurring rules are not saved is forecast from history only and named; no Scheduled table', async () => {
+      recurringLoad.mockImplementation(async () => { throw new Error('offline') })
+      await open()
+      expect(await screen.findByText("The forecast uses history only for Personal: its recurring rules and payment schedules aren't saved on this device yet.")).toBeTruthy()
+      expect(screen.queryByRole('region', { name: 'Scheduled by month' })).toBeNull()
+    })
+    it('rows saved without the schedule links are forecast from history only and named', async () => {
+      load.mockImplementation(async () => data())
+      await open()
+      expect(await screen.findByText(/uses history only for Personal/)).toBeTruthy()
+      expect(screen.queryByRole('region', { name: 'Scheduled by month' })).toBeNull()
+    })
+  })
+  it('without a full month of history the Forecast shows its empty state', async () => {
+    load.mockImplementation(async () => inputs())
+    await open()
+    expect(screen.getByText('Not enough history to forecast yet: a forecast needs at least one full month of transactions.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Download CSV: forecast$/ })).toBeNull()
   })
 })

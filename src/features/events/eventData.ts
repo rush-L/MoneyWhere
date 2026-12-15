@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createCategoryService } from '../categories/categoryService'
 import { readThrough, type Cache, type ReadResult } from '../offline/db/cache'
 import { useOffline, useWatchWallet } from '../offline/hooks/OfflineProvider'
+import { withPendingChoices } from '../offline/outbox/eventChoiceOutbox'
 import { memberLabels } from '../wallets/membership'
 import { createMembershipService } from '../wallets/membershipService'
 import { supabase } from '../../lib/supabase'
@@ -50,10 +51,11 @@ export function loadEventData(cache: Cache | null, client: SupabaseClient, userI
 
 /**
  * Loads one wallet's event data: the saved snapshot first (marked stale) while the server is asked, reloaded after a sync or
- * when the connection returns. `reload()` after a change needs server data. The newest load wins.
+ * when the connection returns. `reload()` after a change needs server data. The newest load wins. `data.adjustments` include this
+ * device's waiting event choices (spec 14); `serverAdjustments` are the loaded ones alone (the base a new choice starts from).
  */
 export function useEventData(walletId: string, userId: string) {
-  const { cache, syncedTick, online } = useOffline()
+  const { cache, syncedTick, online, eventChoiceItems } = useOffline()
   useWatchWallet(walletId)
   const seq = useRef(0)
   const tick0 = useRef(syncedTick)
@@ -83,5 +85,6 @@ export function useEventData(walletId: string, userId: string) {
     void load(syncedTick === tick0.current)
   }, [load, syncedTick, online])
   const reload = useCallback(() => load(), [load])
-  return { data, stale, checking, error, reload }
+  const shown = useMemo(() => (data ? { ...data, adjustments: withPendingChoices(data.adjustments, eventChoiceItems, walletId) } : null), [data, eventChoiceItems, walletId])
+  return { data: shown, serverAdjustments: data?.adjustments ?? null, stale, checking, error, reload }
 }

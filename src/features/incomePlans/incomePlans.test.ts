@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allocationBadge, allocationFigures, buildMonthlyView, destLabel, draftAmount, draftFromLine, fixedOf, formatBp, lineAmount, newDraft, noPlanNote, parseDrafts, parsePercent, parsePlanName, pctOf, STARTERS,
-  type Allocation, type DraftContext, type PlanLine,
+  allocationBadge, allocationFigures, buildMonthlyView, destLabel, draftAmount, draftFromLine, fixedOf, formatBp, lineAmount, newDraft, noPlanNote, parseDrafts, parsePercent, parsePlanName, pctOf, reservedFromAllocation, reserveCheck, reserveKeepNote, reserveRows, rulePlanHint, shortNote, STARTERS,
+  type Allocation, type DraftContext, type LineDraft, type PlanLine,
 } from './incomePlans'
 
 const line = (o: Partial<PlanLine> = {}): PlanLine => ({ dest_kind: 'other', category_id: null, fund_id: null, other_label: 'Savings', pct_bp: 1000, fixed_minor: null, ...o })
@@ -241,5 +241,50 @@ describe('labels', () => {
     expect(allocationBadge({ plan_id: 'p', plan_name: 'Normal Salary' })).toBe('Plan · Normal Salary')
     expect(allocationBadge({ plan_id: null, plan_name: null })).toBe('Plan')
     expect(allocationBadge({ plan_id: null, plan_name: 'Old' })).toBe('Plan · From a deleted plan')
+  })
+})
+
+describe('Reserve now and automatic plans (spec 9.3, 12.4)', () => {
+  const funds = new Map([['f1', { name: 'Emergency', accountId: 'cash', accountName: 'Cash' }], ['f2', { name: 'Christmas', accountId: 'cash', accountName: 'Cash' }], ['f3', { name: 'Trip', accountId: 'gcash', accountName: 'GCash' }]])
+  const fund = (id: string, o: Partial<LineDraft> = {}) => newDraft({ kind: 'fund', fundId: id, mode: 'percent', value: '10', ...o })
+  it('reserveRows: fund lines with a known fund and account and an amount over 0, in line order', () => {
+    const free = new Map([['cash', 50000], ['gcash', 0]])
+    const rows = reserveRows(123457, [newDraft({ kind: 'other', label: 'X', value: '5' }), fund('f3'), fund('f1', { mode: 'fixed', value: '300' }), fund('', { deleted: true }), fund('gone'), fund('f2', { value: '' })], funds, free)
+    expect(rows).toEqual([
+      { fundId: 'f3', name: 'Trip', accountId: 'gcash', accountName: 'GCash', amount: 12345 },
+      { fundId: 'f1', name: 'Emergency', accountId: 'cash', accountName: 'Cash', amount: 30000 },
+    ])
+    expect(reserveRows(5, [fund('f1')], funds, free)).toEqual([]) // 10% of ₱0.05 is ₱0
+    expect(reserveRows(100000, [fund('f1')], funds, new Map())).toEqual([]) // Free unknown: no box
+  })
+  it('reserveCheck sums the ticked rows per account against Free', () => {
+    const rows = [
+      { fundId: 'f1', name: 'Emergency', accountId: 'cash', accountName: 'Cash', amount: 30000 },
+      { fundId: 'f2', name: 'Christmas', accountId: 'cash', accountName: 'Cash', amount: 25000 },
+      { fundId: 'f3', name: 'Trip', accountId: 'gcash', accountName: 'GCash', amount: 100 },
+    ]
+    const free = new Map([['cash', 50000], ['gcash', -200]])
+    expect(reserveCheck(rows, new Set(), free)).toEqual({ ticked: [], total: 0, short: new Map() })
+    const one = reserveCheck(rows, new Set(['f1']), free)
+    expect([one.total, one.short.size]).toEqual([30000, 0])
+    const two = reserveCheck(rows, new Set(['f1', 'f2', 'f3', 'gone']), free)
+    expect(two.ticked.map((r) => r.fundId)).toEqual(['f1', 'f2', 'f3'])
+    expect(two.total).toBe(55100)
+    expect(two.short).toEqual(new Map([['cash', 50000], ['gcash', 0]])) // two lines on one account summed; negative Free shown as ₱0
+    expect(reserveCheck(rows, new Set(['f1', 'f2']), new Map([['cash', 55000]])).short.size).toBe(0) // exactly Free is allowed
+    expect(shortNote('GCash', 0)).toBe('Only ₱0.00 free on GCash')
+  })
+  it('reservedFromAllocation sums only that allocation\'s reserve entries', () => {
+    const e = [{ allocation_id: 'a1', kind: 'reserve', amount_minor: 100 }, { allocation_id: 'a1', kind: 'reserve', amount_minor: 250 }, { allocation_id: 'a2', kind: 'reserve', amount_minor: 9 }, { kind: 'reserve', amount_minor: 7 }]
+    expect(reservedFromAllocation(e, 'a1')).toBe(350)
+    expect(reservedFromAllocation(e, 'a9')).toBe(0)
+    expect(reserveKeepNote(350)).toBe('The ₱3.50 reserved from this income stays reserved. Release it from the fund if you need to.')
+  })
+  it('the badge marks an automatic allocation; the rule hint names the plan', () => {
+    expect(allocationBadge({ plan_id: 'p', plan_name: 'Salary', auto_applied: true })).toBe('Plan · Salary · automatic')
+    expect(allocationBadge({ plan_id: 'p', plan_name: 'Salary' })).toBe('Plan · Salary')
+    expect(allocationBadge({ plan_id: null, plan_name: 'Salary', auto_applied: true })).toBe('Plan · From a deleted plan · automatic')
+    expect(rulePlanHint('Salary')).toBe('Plan "Salary" will be applied to this income when it is saved, if it fits the amount.')
+    expect(rulePlanHint(null)).toBe("The rule's income plan will be applied to this income when it is saved, if it fits the amount.")
   })
 })

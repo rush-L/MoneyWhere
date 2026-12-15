@@ -10,6 +10,10 @@ import { incomePlansKey } from '../incomePlans/incomePlans'
 import { buildFunds, fundsKey } from '../reserved/reserved'
 import type { createTransactionService } from '../transactions/transactionService'
 import { readThrough, type Cache, type ReadResult } from './db/cache'
+import { carryAvailable, projectBudgets } from '../budgets/budgetProjection'
+import { budgetsOfMonth } from '../budgets/carry'
+import type { BudgetOutboxItem } from './outbox/budgetOutbox'
+import type { FundEntryOutboxItem } from './outbox/fundEntryOutbox'
 import type { OutboxItem } from './outbox/outbox'
 import { localBalances, localSpend, pendingEffect } from './outbox/projection'
 
@@ -114,17 +118,32 @@ export const projectAccounts = (s: { accounts: readonly Account[]; confirmed: re
   localBalances(s.accounts, s.confirmed.map((id) => ({ id })), items, walletId)
 
 /** Dashboard numbers from the same pending-aware balances and spending the other pages use (no second formula). */
-export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[], walletId: string, today?: string): DashboardData =>
+export const projectDashboard = (s: DashboardInputs, items: readonly OutboxItem[], walletId: string, today?: string, budgetItems: readonly BudgetOutboxItem[] = [], entryItems: readonly FundEntryOutboxItem[] = []): DashboardData =>
   buildDashboard({
-    ...s,
-    // funds + pending linked expenses (a queued Spend from fund lowers Reserved at once); a snapshot without funds shows no Reserved figure
-    fundFigures: s.funds ? buildFunds(s.funds, items, walletId) : null,
+    ...withBudgetChanges(s, budgetItems, walletId),
+    // funds + pending linked expenses and queued entries (a queued Spend from fund or Reserve moves Reserved at once); a snapshot without funds shows no Reserved figure
+    fundFigures: s.funds ? buildFunds(s.funds, items, walletId, entryItems) : null,
     accounts: projectAccounts(s, items, walletId),
     // expense + income baseline rows go through one projection, so pending income/expenses show and synced ones count once
     // the chain months' rows (rollover) join the same list: a pending edit of an earlier expense then moves the carry too
     spend: localSpend([...s.spend, ...(s.income ?? []), ...(s.carry?.spend ?? [])], s.confirmed.map((id) => ({ id })), items, walletId),
     income: [], // already merged into spend above; avoids counting it twice
   }, today)
+
+/**
+ * The month's budgets and the rollover budgets with this device's pending budget changes applied (BLOCKED and CONFLICT
+ * never count). If a change makes a carry chain reach further back than the saved spending rows, the carry is dropped
+ * (the Dashboard then says it is unavailable), never shown as zero. No budget items = the input unchanged.
+ */
+function withBudgetChanges(s: DashboardInputs, budgetItems: readonly BudgetOutboxItem[], walletId: string): DashboardInputs {
+  if (!budgetItems.some((i) => i.wallet_id === walletId)) return s
+  const all = s.carry ? projectBudgets(s.carry.budgets, budgetItems, walletId) : null
+  return {
+    ...s,
+    budgets: all ? budgetsOfMonth(all.budgets, s.month) : projectBudgets(s.budgets, budgetItems, walletId, s.month).budgets,
+    carry: s.carry && all && carryAvailable(s.carry.budgets, all.budgets, s.month) ? { ...s.carry, budgets: all.budgets } : undefined,
+  }
+}
 
 export const reportsKey = (userId: string, walletId: string) => `${userId}:reports:${walletId}`
 

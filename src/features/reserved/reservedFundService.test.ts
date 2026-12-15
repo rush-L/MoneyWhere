@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { accountInUseMessage, ALREADY_RESERVED, NO_SCHEDULE, type NewFund } from './reserved'
-import { ACCOUNT_LOCKED_MESSAGE, CREDIT_MESSAGE, createReservedFundService, DENIED, LINK_TAKEN_MESSAGE, ReservedFundError, writeMessage } from './reservedFundService'
+import { ACCOUNT_LOCKED_MESSAGE, CREDIT_MESSAGE, createReservedFundService, DENIED, ENTRY_FUND_GONE, ENTRY_INVALID, ENTRY_NOT_MEMBER, LINK_TAKEN_MESSAGE, ReservedFundError, writeMessage } from './reservedFundService'
 
 type Call = [string, ...unknown[]]
 
@@ -19,6 +19,12 @@ function fakeClient(result: (calls: Call[], table?: string) => { data: unknown; 
     return builder
   }
   return { client: { from: (t: string) => { calls.push(['from', t]); return makeBuilder(t) } } as never, calls }
+}
+
+/** A stand-in for client.rpc: records [fn, args] and resolves with `result`. */
+function rpcClient(result: () => { data: unknown; error: unknown }) {
+  const calls: Call[] = []
+  return { client: { rpc: async (fn: string, args: unknown) => { calls.push([fn, args]); return { ...result(), status: 200 } } } as never, calls }
 }
 
 const fund: NewFund = { account_id: 'a1', name: 'Christmas', target_amount_minor: 100000, target_date: null, note: null, wishlist_item_id: null, event_id: null, ...NO_SCHEDULE }
@@ -60,12 +66,10 @@ describe('writes', () => {
     expect(calls).toContainEqual(['insert', { wallet_id: 'w', ...fund }])
     expect(JSON.stringify(calls)).not.toContain('created_by')
   })
-  it('an entry is an insert of the fund, kind, amount, date and note only', async () => {
-    const { client, calls } = fakeClient(() => ({ data: null, error: null }))
-    await createReservedFundService(client).addEntry('f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-11-01', note: null })
-    expect(calls).toContainEqual(['from', 'reserved_fund_entries'])
-    expect(calls).toContainEqual(['insert', { fund_id: 'f1', kind: 'reserve', amount_minor: 500, entry_date: '2026-11-01', note: null }])
-    expect(calls.some((c) => c[0] === 'update' || c[0] === 'delete')).toBe(false) // entries are never edited or deleted
+  it('an entry goes through add_fund_entry with its client id; nothing is updated or deleted', async () => {
+    const { client, calls } = rpcClient(() => ({ data: { status: 'APPLIED' }, error: null }))
+    await createReservedFundService(client).addEntry('w1', 'f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-11-01', note: null }, 'e1')
+    expect(calls).toEqual([['add_fund_entry', { p_id: 'e1', p_wallet_id: 'w1', p_fund_id: 'f1', p_kind: 'reserve', p_amount_minor: 500, p_entry_date: '2026-11-01', p_note: null, p_occurrence_date: null }]])
   })
   it('update that touches no row (hidden by RLS) is reported, delete likewise', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -90,17 +94,21 @@ describe('writes', () => {
 })
 
 describe('scheduled reserving', () => {
-  it('an occurrence entry sends its occurrence date; 23505 reads as already recorded', async () => {
+  it('an occurrence entry sends its occurrence date; each refusal reads as a sentence, raw text never shown', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const ok = fakeClient(() => ({ data: null, error: null }))
-    await createReservedFundService(ok.client).addEntry('f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' })
-    expect(ok.calls).toContainEqual(['insert', { fund_id: 'f1', kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' }])
-    const dup = fakeClient(() => ({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "reserved_fund_entries_occurrence_key"' } }))
-    const e = await createReservedFundService(dup.client).addEntry('f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' }).catch((x: unknown) => x)
-    expect(e).toBeInstanceOf(ReservedFundError)
-    expect((e as Error).message).toBe(ALREADY_RESERVED)
-    expect((e as Error).message).toBe('This reserve was already recorded.')
-    expect((e as Error).message).not.toContain('reserved_fund_entries_occurrence_key')
+    const ok = rpcClient(() => ({ data: { status: 'ALREADY_APPLIED' }, error: null }))
+    await createReservedFundService(ok.client).addEntry('w1', 'f1', { kind: 'reserve', amount_minor: 500, entry_date: '2026-12-01', note: null, occurrence_date: '2026-12-01' }, 'e1')
+    expect(ok.calls[0]![1]).toMatchObject({ p_occurrence_date: '2026-12-01' })
+    const refused = async (data: unknown, error: unknown = null) => createReservedFundService(rpcClient(() => ({ data, error })).client).addEntry('w1', 'f1', { kind: 'release', amount_minor: 500, entry_date: '2026-12-01', note: null }).then(() => null, (e: Error) => e)
+    expect((await refused({ status: 'OCCURRENCE_TAKEN' }))?.message).toBe(ALREADY_RESERVED)
+    expect((await refused({ status: 'FUND_GONE' }))?.message).toBe(ENTRY_FUND_GONE)
+    expect((await refused({ status: 'FORBIDDEN' }))?.message).toBe(ENTRY_NOT_MEMBER)
+    const invalid = await refused(null, { code: '23514', message: 'secret constraint name' })
+    expect(invalid).toBeInstanceOf(ReservedFundError)
+    expect(invalid?.message).toBe(ENTRY_INVALID)
+    const net = await refused(null, { message: 'TypeError: Failed to fetch' })
+    expect(net?.message).toBe('Could not release the money. Please try again.')
+    expect((net?.cause as { message: string }).message).toContain('Failed to fetch') // the raw failure stays the cause: the caller queues on a network error
   })
   it('skip inserts the fund and date only; MW010 reads as already recorded; an existing skip counts as done', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})

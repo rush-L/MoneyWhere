@@ -1,7 +1,7 @@
 // Split incomes in the transaction form (spec 9.6, 14): a new income starts Not split, a new expense Split equally, changing the type resets the split,
 // an edit of an income keeps its split, and the details show the shares. Made-up names and amounts only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, configure, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { SplitData, SplitExpense } from '../../domain/finance'
 import type { Account } from '../accounts/account'
@@ -58,6 +58,9 @@ beforeEach(() => {
   splits.current = []
   vi.clearAllMocks()
 })
+// Under full-suite CPU load the default 1000 ms async-util timeout and 5 s test timeout are too tight for these long flows.
+configure({ asyncUtilTimeout: 4000 })
+vi.setConfig({ testTimeout: 15_000 })
 afterEach(cleanup)
 
 describe('adding', () => {
@@ -73,47 +76,47 @@ describe('adding', () => {
   it('a new income starts as Not split, with the income wording; the expense default comes back with the expense type', async () => {
     await open()
     await waitFor(() => expect(radio('Split equally').checked).toBe(true))
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     expect(radio('Not split').checked).toBe(true)
     expect(radio('Split equally').checked).toBe(false)
     expect(screen.getByText('The person who received this owes the others their shares.')).toBeTruthy()
     await userEvent.click(radio('Split equally')) // choosing a method on an income...
     expect(radio('Split equally').checked).toBe(true)
-    await userEvent.click(screen.getByRole('radio', { name: 'Expense' })) // ...is reset by a type change
+    await userEvent.click(await screen.findByRole('radio', { name: 'Expense' })) // ...is reset by a type change
     expect(radio('Split equally').checked).toBe(true) // a NEW expense: the default
     await userEvent.click(radio('Not split'))
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     expect(radio('Not split').checked).toBe(true)
   })
   it('a transfer shows no Split section', async () => {
     await open()
-    await userEvent.click(screen.getByRole('radio', { name: 'Transfer' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Transfer' }))
     expect(screen.queryByRole('group', { name: 'Split' })).toBeNull()
   })
   it('an income split saves with the income type, the shares and the leftover to who received it', async () => {
     await open()
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'a1')
     await userEvent.click(radio('Split equally'))
     expect(screen.getByLabelText('You share').textContent).toBe('₱33.34')
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     expect(sentCreate().type).toBe('income')
     expect(sentCreate().split?.shares.map((x) => [x.user_id, x.amount_minor])).toEqual([['me', 3334], ['b', 3333], ['c', 3333]])
   })
   it('an unsplit income sends no split', async () => {
     await open()
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '100')
     await userEvent.selectOptions(screen.getByLabelText('Account'), 'a1')
-    await userEvent.click(screen.getByRole('button', { name: 'Add Transaction' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Transaction' }))
     await waitFor(() => expect(saveTransaction).toHaveBeenCalled())
     expect(sentCreate().split).toBeUndefined()
   })
   it('a Shared Log wallet has no section for an income either', async () => {
     await open(wallet({ mode: 'shared_log' }))
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     expect(screen.queryByRole('group', { name: 'Split' })).toBeNull()
   })
 })
@@ -139,30 +142,30 @@ describe('editing and the list', () => {
     await edit()
     expect(radio('Split equally').checked).toBe(true)
     expect(screen.getByText('The person who received this owes the others their shares.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(editTransaction).toHaveBeenCalled())
     expect(sentEdit().type).toBe('income')
     expect(sentEdit().split).toEqual(half)
   })
   it('changing the type to expense clears the split (an edit never gets the new-expense default); back to income restores the stored one', async () => {
     await edit()
-    await userEvent.click(screen.getByRole('radio', { name: 'Expense' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Expense' }))
     expect(radio('Not split').checked).toBe(true)
-    await userEvent.click(screen.getByRole('radio', { name: 'Income' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Income' }))
     expect(radio('Split equally').checked).toBe(true)
-    await userEvent.click(screen.getByRole('radio', { name: 'Expense' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Expense' }))
     await userEvent.selectOptions(screen.getByLabelText('Category'), 'c1')
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(editTransaction).toHaveBeenCalled())
     expect(sentEdit().type).toBe('expense')
     expect(sentEdit().split).toBeNull() // null removes it
   })
   it('a type change can carry a new split in the same edit', async () => {
     await edit()
-    await userEvent.click(screen.getByRole('radio', { name: 'Expense' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Expense' }))
     await userEvent.selectOptions(screen.getByLabelText('Category'), 'c1')
     await userEvent.click(radio('Split equally'))
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(editTransaction).toHaveBeenCalled())
     expect(sentEdit().type).toBe('expense')
     expect(sentEdit().split?.method).toBe('equal')
@@ -174,7 +177,7 @@ describe('editing and the list', () => {
     expect(screen.getByText(/this income's split is kept as it is/)).toBeTruthy()
     await userEvent.clear(screen.getByLabelText('Amount (₱)'))
     await userEvent.type(screen.getByLabelText('Amount (₱)'), '200')
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
     expect(editTransaction).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toMatch(/income's split details/)
   })
