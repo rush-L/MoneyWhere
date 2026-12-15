@@ -114,7 +114,7 @@ Several features live inside these tabs:
 
 The Dashboard shows how the chosen wallet is doing this month.
 
-![The Dashboard on a phone showing the month selector, summary cards and budget progress](images/02-dashboard.png)
+![The Dashboard on a phone showing the summary cards, the Can I afford this? button, the active event and Upcoming & due](images/02-dashboard.png)
 
 ![The Dashboard on a desktop screen with the summary cards laid out in a grid](images/20-dashboard-desktop.png)
 
@@ -902,7 +902,7 @@ Each report has a **Download CSV** button that saves a spreadsheet file to your 
 
 The **bell** at the top of the screen opens your notifications. A number on the bell shows how many are new (a "9+" means more than nine). Notifications are worked out by the app itself. MoneyWhere does not send push notifications or emails. If you like, it can also show an alert on your device while the app is open in the background (see [Alerts on this device](#alerts-on-this-device)).
 
-![The notification centre on a phone with groups such as Bills and dues, Budgets and Activity](images/17-notifications.png)
+![The notification centre on a phone with groups such as Bills & dues, Budgets, Wishlist, Reserved funds and Splits](images/17-notifications.png)
 
 Notifications are grouped as:
 
