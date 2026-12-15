@@ -4,12 +4,21 @@ Newest first. Records implemented changes and architectural decisions.
 
 ## User guide with current screenshots (2026-12-15)
 
-Docs only: no code, migration or policy change. **State: committed on branch `docs/user-guide` (merged up with `main` at b90fee9), not pushed.** Closes the roadmap item *Refresh User Guide Screenshots*.
+Docs only: no code, migration or policy change. **State: committed on branch `docs/user-guide` (merged up with `main` at 268e8f1), not pushed.** Closes the roadmap item *Refresh User Guide Screenshots*.
 
 - **Guide:** `docs/user-guide/README.md` is checked against the spec and the current UI labels, and now covers batch/20–47: the Dashboard *Can I afford this?* button and Wishlist card, receipts, the Event choice, card statements and interest, loan interest methods, extra payments and payoff, wishlist price history and *Ask me later*, offline budgets, fund entries and event choice, Compare events, pairwise debts and settlement transfers, income plan actions, Forecast and *Can I afford this?* in Reports, device alerts, and receipts in the export. Also removed: a Dashboard *Account balances* section that the app never had.
 - **Screenshots:** all 21 images are retaken with the current brand, with the same file names. Phone shots use a 390 px viewport at 2x, full page, capped at 4200 px. The desktop shot is 1280x800 at 2x. They were taken from the local app against DEV with two throwaway @example.com users (tag mwguide) and made-up names and amounts. The users and their wallet were deleted afterwards through the app's own deletion; a read-only check showed 0 users, wallets and profiles left.
-- **Checks:** after merging `main`, `npm test` (198 files, 3813 tests), typecheck, lint and build pass.
+- **Checks:** after merging `main` (268e8f1), typecheck, lint and build pass. `npm test`: 3814 of 3815 passed; `recurring/recurringPlanUi.test.tsx` failed once under the full parallel run and passed (6/6) when rerun alone (flaky, unrelated to this docs-only change).
 - **Not verified:** the guide on production screens. Reason: the screenshots come from DEV, and production has the same build.
+
+## Can I afford this? from the Wishlist with no wallet selected in Reports (2026-12-15)
+
+Follow-up to batch/47: the Wishlist's *Can I afford this?* still opened Reports on *Choose at least one wallet above to see reports.* when no wallet was selected there. Spec 13.1 report 20 (*From the Wishlist*, *From the Dashboard*) and section 24 updated (spec commit 8cd4773). **State: committed on branch `batch/48`, not pushed. No migration, no policy change.**
+
+- **Rule:** when a Wishlist item's entry arrives and the Reports selection is empty, the item's wallet is selected and remembered like a tick, so the card shows with *Check against* = that wallet. A non-empty selection is never replaced (the existing note stays). A private item has no wallet, so the selection stays empty. Same mechanism as the Dashboard entry, applied once per request.
+- **Code:** `affordability.ts` `dashboardAffordSelection` renamed to `affordEntrySelection` and no longer limited to the Dashboard; `ReportsPage.tsx` calls it. No UI or CSS change.
+- **Tests:** `affordFollowups.test.ts` (Wishlist empty → item's wallet, non-empty unchanged, private item unchanged; Dashboard cases kept) and `affordabilityUi.test.tsx` (empty selection → wallet selected, remembered, card shown with the prefilled amount; non-empty unchanged with the note; private item leaves the selection empty). Full suite: 198 files, 3815 tests passed. Typecheck, lint and build are clean.
+- **DEV check (2026-12-15):** local app on port 5687 against DEV, one throwaway mwb48 user (@example.com), two wallets with made-up amounts and one wishlist item. With an empty selection the Wishlist button selected the item's wallet, remembered it and set *Check against* to it. With another wallet selected, the selection was unchanged and the note was shown. At 320, 360, 390, 430, 768, 1024, 1280 and 1440 px there was no page overflow and the card was shown. The user and both wallets were deleted afterwards; a DEV query found 0 left.
 
 ## Can I afford this? with no wallet selected in Reports (2026-12-12)
 
