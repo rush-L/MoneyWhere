@@ -130,6 +130,15 @@ Authentication and authorization must always be enforced server-side.
 
 Never rely exclusively on frontend permission checks.
 
+## 4.1 Appearance (light and dark)
+
+- **Setting.** Profile has an **Appearance** section with three choices: **System** (the default), **Light** and **Dark**. *System* follows the device's light or dark setting and switches with it while the app is open.
+- **Per device.** The choice is kept in this browser (local storage), not in the account: it needs no connection, also applies to the sign-in screen, is kept after sign-out, is not exported and another device has its own. No database change.
+- **No flash.** The saved choice is applied before the app's first render. When the browser's storage cannot be read, *System* is used.
+- **Dark scheme.** One override of the `--c-*` colour tokens; layouts do not change. Dark surfaces are navy-based; the header and desktop sidebar stay Deep Navy. Every text token keeps at least 4.5:1 on the surfaces it sits on, input borders and other UI-component edges at least 3:1, and the category colours (section 11.2), chart series and status colours at least 3:1, so some shades are tuned for dark; stored colour names do not change. Gold stays decorative only and the full-colour logo is unchanged. Native controls (inputs, date pickers, scrollbars) follow the scheme.
+- **Unchanged:** receipt files and images converted for upload, exports and CSVs, and the browser's theme colour (the header is navy in both schemes).
+- **Not in this slice:** keeping the choice in the account across devices, a high-contrast scheme and a scheduled switch (section 25).
+
 ---
 
 # 5. Wallets
@@ -1237,7 +1246,7 @@ A category that transactions use cannot be deleted (section 11.1), so old catego
 
 **Colour**
 
-- A top-level category (expense or income) may have an optional colour from a fixed palette of eight: blue, teal, green, amber, orange, pink, purple, grey. It is stored as the colour's name. Each name maps to a shade (a `--c-*` token) with at least 3:1 contrast against the surfaces it sits on. The shades can be tuned later, for example for a dark scheme, without changing data.
+- A top-level category (expense or income) may have an optional colour from a fixed palette of eight: blue, teal, green, amber, orange, pink, purple, grey. It is stored as the colour's name. Each name maps to a shade (a `--c-*` token) with at least 3:1 contrast against the surfaces it sits on. The dark scheme (section 4.1) uses its own tuned shades for the same names, without changing data.
 - Subcategories have no colour of their own and show their parent's. The database enforces both rules.
 - A category without a colour shows the neutral default. Colour is never the only signal: the name is always shown beside it.
 - The colour shows as a small swatch next to the category name on the Categories page, in pickers, in transaction rows, budget rows and Reports category rows.
@@ -2323,6 +2332,12 @@ At minimum test:
 - Colour: only the eight palette names; refused on a subcategory; subcategories display their parent's colour; a snapshot without the new fields reads as active and uncoloured
 - RLS: the owner can archive, unarchive and set colour; a member, a non-member, a former member and anon cannot
 
+### Appearance
+
+- Choice read from storage (System, Light, Dark; missing, invalid or unreadable storage = System), saved on change, applied before the first render; System follows the device setting and its live changes
+- Dark token set: text tokens at least 4.5:1, UI-component borders, category, chart and status colours at least 3:1 on the dark surfaces they sit on
+- Profile section usable at phone width with 44 px targets; no page overflow in either scheme
+
 ### Financial calculations
 
 Test:
@@ -2574,6 +2589,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 | Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: variable or changing rates, changing the choice of a recorded extra payment, partial-month interest at payoff, offline extra payments, extra payments on card installments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate, add-on interest, extra and early payments (lower the payment or shorten the term, with the undo-payoff safety rule) and terms up to 360 months (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
 | Receipt follow-ups: receipts on wishlist items or events, scanning amounts from a receipt, keeping a receipt on the device when an online upload fails, adding receipts to a queued transaction from Edit | Receipts on saved transactions with private storage, validation, limits and clean-up on delete, attaching while adding a transaction (uploaded once the server has it, or kept on the device until a queued one syncs), and receipts in the data export (details in the JSON, files in a ZIP) are built (section 9.7) |
+| Appearance follow-ups: the light/dark choice kept in the account across devices, a high-contrast scheme, a scheduled switch | Light and dark schemes with a per-device System / Light / Dark choice on Profile are built (section 4.1) |
 | Web push and email reminders (alerts while the app is closed), muting in the centre, cross-device read state | The in-app notification centre and device alerts while the app is running, with a per-group setting on Profile, are built (section 16) |
 | Reserved-fund follow-ups: automatic reserving, more schedule frequencies or schedules per fund, several accounts per fund, Wishlist funding counted as reserved | Reserved funds, Available to spend, scheduled reserving with confirmation and fund notifications are built (section 12.3), and a Reserved funds report (section 13.1) |
 | Event follow-ups: automatic next events, overlapping events with different covers, income or transfers in events, offline adjustments from the event page, a by-category comparison across wallets, comparing payers across events | Events with a budget, summary, cover, adjustments (also from the transaction form, queued offline with the transaction), repeat with *Create next*, comparison, *Compare events* with CSVs and notifications are in section 12.2; the Events report lists the events of several wallets side by side (section 13.1, report 19) |
