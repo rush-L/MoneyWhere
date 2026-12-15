@@ -2,6 +2,17 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Light and dark appearance (2026-12-15)
+
+Implements spec section 4.1 and the *Appearance* tests of section 21 (spec commit 4c0df05). The roadmap's Dark Mode entry is trimmed. **State: committed on branch `batch/49`, not pushed. No migration, no policy change.**
+
+- **Rules (user-picked):** Profile *Appearance* offers **System** (default), **Light** and **Dark**. The choice is kept in this browser only (`moneywhere.appearance` in local storage): no connection needed, also on the sign-in screen, kept after sign-out, not exported. Unreadable or invalid storage means System. System follows the device setting live.
+- **How it works:** `main.tsx` sets `data-theme` on `<html>` to the resolved scheme before the first render, so `index.css` needs exactly one `:root[data-theme="dark"]` override of the `--c-*` tokens (with `color-scheme: dark`). The remaining hard-coded colours became tokens (`--c-on-brand`, `--c-backdrop`, `--c-shadow`, `--c-shadow-strong`, `--c-shadow-panel`) with the same light values. The navy chrome, the logo, converted receipt images and the browser theme colour are unchanged.
+- **Dark palette:** navy surfaces (bg #0A1520, surface #112234, surface-2 #183049). Every text token is at least 4.5:1 on bg, surface, surface-2 and its own soft fill. Input borders, focus ring, accent, status fills, chart series and the 9 category shades are at least 3:1. The ratios are in comments next to the tokens.
+- **Code:** new `src/features/appearance/` (`appearance.ts`, `applyAppearance.ts`, `AppearanceSection.tsx`); `ProfilePage.tsx` adds the section; `main.tsx`; `index.css`.
+- **Tests:** `appearance.test.ts`, `applyAppearance.test.tsx` (live System changes, no matchMedia), `AppearanceSection.test.tsx`, and `contrast.test.ts`, which parses both token blocks of `index.css`, checks the dark contrast pairs and that the dark block overrides every light colour token.
+- **DEV check (2026-12-15):** local app against DEV, one throwaway mwb49 user (@example.com) with one wallet, 15 made-up transactions, coloured categories and a wishlist item. Checked in dark: Dashboard, wallet transactions, the add-transaction dialog, Reports (charts, category swatches, tables), Wishlist, Profile and the sign-in screen. System followed an emulated device switch light → dark without a reload. Light pinned stayed light on a dark device and after a reload. The light computed values of the new tokens equal the old hex values. At 320, 360, 390, 430, 768, 1024, 1280 and 1440 px there was no page overflow on Dashboard, Wallets, Wishlist, Reports or Profile, and the three choices are 44 px tall. The user and wallet were deleted afterwards; a DEV query found 0 left.
+
 ## Can I afford this? from the Wishlist with no wallet selected in Reports (2026-12-15)
 
 Follow-up to batch/47: the Wishlist's *Can I afford this?* still opened Reports on *Choose at least one wallet above to see reports.* when no wallet was selected there. Spec 13.1 report 20 (*From the Wishlist*, *From the Dashboard*) and section 24 updated (spec commit 8cd4773). **State: committed on branch `batch/48`, not pushed. No migration, no policy change.**
