@@ -987,7 +987,7 @@ Open **Profile** in the main navigation. It has these sections: your name and pi
 
 Under **Your details**, set a **Display name** and, if you like, an **Avatar image URL (https)**, then tap **Save**. Other members see your display name in shared wallets.
 
-### Alerts on this device
+### Notifications on this device
 
 Under **Notifications on this device** you can turn **Device alerts** on or off and choose which groups alert you. See [Alerts on this device](#alerts-on-this-device). These settings are kept on this device only and need no connection.
 
