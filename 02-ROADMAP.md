@@ -366,13 +366,7 @@ Loans now show what is owed, an optional due day and count in Owed and Net Worth
 
 ## Dark Mode
 
-The rebrand (2026-12-09) gives the app a light theme on cream with Deep Navy chrome. A dark scheme is not built yet.
-
-Direction:
-
-* One override block of the existing `--c-*` tokens (`:root` in `src/index.css`), following `prefers-color-scheme`, with an optional manual switch in Profile.
-* Every text and border token rechecked for AA on the dark surfaces, and the status, chart and category colours with them.
-* Gold stays decorative; the full-colour logo already sits on navy, so it can stay unchanged.
+Promoted into the spec (section 4.1): light and dark schemes with a per-device System / Light / Dark choice on Profile. Possible follow-ups, not requirements: keeping the choice in the account across devices, a high-contrast scheme and a scheduled switch.
 
 ---
 
