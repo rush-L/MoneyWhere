@@ -1,4 +1,4 @@
-import { accountBalance, sub, type Minor, type Transaction } from '../../../domain/finance'
+import { accountBalance, isWalletTransfer, sub, type Minor, type Transaction } from '../../../domain/finance'
 import type { Account } from '../../accounts/account'
 import type { TransactionRow } from '../../transactions/transaction'
 import type { OutboxItem, OutboxStatus } from './outbox'
@@ -26,7 +26,7 @@ const isRow = (r: Ref): r is TransactionRow => 'type' in r
  *  CREATE  not on the server yet  -> `added` (BLOCKED never applies, so it is not counted). On the server -> the server row wins.
  *  UPDATE  server row + payload   -> `superseded` (the server row is replaced by the overlay in `overlaid`).
  *  DELETE  server row             -> `superseded` and nothing overlaid (excluded).
- *  A BLOCKED/CONFLICT item, or one whose expected_version no longer matches the server row (someone changed it:
+ *  A BLOCKED/CONFLICT item, an edit or delete of one side of a transfer to another wallet (the server refuses it with MW025, spec 10.1), or one whose expected_version no longer matches the server row (someone changed it:
  *  it can only end in CONFLICT), changes nothing: the server row stands. An UPDATE/DELETE whose row is gone from a
  *  loaded server list is dropped from the projection too (it will conflict / is already deleted).
  *  `doomed` lists those rows so the page can flag them.
@@ -50,7 +50,7 @@ export function pendingEffect(server: readonly Ref[], items: readonly OutboxItem
     // offline) the baseline is the row the user saw when they queued it.
     const row = ref && isRow(ref) ? ref : i.base
     if (!row) continue
-    const dead = i.status === 'BLOCKED' || i.status === 'CONFLICT' || (row.version !== undefined && i.expected_version !== null && row.version !== i.expected_version)
+    const dead = i.status === 'BLOCKED' || i.status === 'CONFLICT' || isWalletTransfer(row) || (row.version !== undefined && i.expected_version !== null && row.version !== i.expected_version)
     if (dead) {
       out.doomed.add(i.id)
       continue

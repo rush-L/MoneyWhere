@@ -1,7 +1,7 @@
 import { accountBalance } from './balance'
 import { add, assertMinor, sub, type Minor } from './money'
 import { addDays, dayInMonthOf, DUE_LIST_CAP, monthEndDate, UPCOMING_DAYS } from './recurring'
-import type { Transaction } from './transaction'
+import { transferDirection, type Transaction } from './transaction'
 
 /**
  * Card statements, minimum payment and interest (spec 7.2). Pure. Every amount is integer minor units; rates are integer
@@ -116,14 +116,14 @@ export interface Statement {
   closed: boolean
 }
 
-type Row = Pick<Transaction, 'type' | 'amount_minor' | 'account_id' | 'date'> & { destination_account_id?: string | null }
+type Row = Pick<Transaction, 'type' | 'amount_minor' | 'account_id' | 'date' | 'wallet_transfer_leg'> & { destination_account_id?: string | null }
 
 /** Money into the card dated in (from, to]: transfers in and incomes. Expenses never count. */
 function creditsBetween(cardId: string, rows: readonly Row[], from: string, to: string): Minor {
   let sum: Minor = 0
   for (const t of rows) {
     if (t.date <= from || t.date > to) continue
-    if ((t.type === 'transfer' && t.destination_account_id === cardId) || (t.type === 'income' && t.account_id === cardId)) sum = add(sum, t.amount_minor)
+    if ((transferDirection(t, cardId) === 'in') || (t.type === 'income' && t.account_id === cardId)) sum = add(sum, t.amount_minor)
   }
   return sum
 }

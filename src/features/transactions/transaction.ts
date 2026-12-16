@@ -25,9 +25,11 @@ export interface TransactionRow extends Transaction {
   interest_for_transaction_id?: string | null
   /** Set only on an interest expense confirmed for a card statement (spec 7.2); never changed, and the expense's type and account stay locked. Absent in older snapshots. */
   interest_statement_date?: string | null
+  /** Set only on one side of a transfer to another wallet (spec 10.1): the link id and which side (`wallet_transfer_leg` is inherited from the domain row). Never changed; the row has no destination account. Absent in older snapshots. */
+  wallet_transfer_id?: string | null
 }
 
-export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id, installment_plan_id, installment_number, reserved_fund_id, interest_for_transaction_id, interest_statement_date'
+export const TRANSACTION_COLUMNS = 'id, account_id, destination_account_id, category_id, type, amount_minor, date, note, created_by, paid_by_user_id, version, recurring_rule_id, occurrence_date, wishlist_item_id, installment_plan_id, installment_number, reserved_fund_id, interest_for_transaction_id, interest_statement_date, wallet_transfer_id, wallet_transfer_leg'
 
 export interface TransactionInput {
   type: string

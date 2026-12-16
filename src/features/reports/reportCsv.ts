@@ -210,7 +210,7 @@ export function transactionsFile(wallets: readonly TransactionsWallet[], months:
           w.name,
           accountName.get(row.account_id ?? '') ?? '',
           transfer ? (accountName.get(row.destination_account_id ?? '') ?? '') : '',
-          row.type,
+          transfer && row.wallet_transfer_leg ? `transfer_${row.wallet_transfer_leg}` : row.type, // a transfer to another wallet reads transfer_out / transfer_in (spec 10.1)
           !transfer && row.category_id ? (categoryName.get(row.category_id) ?? '') : '',
           moneyCell(row.amount_minor),
           w.currency,

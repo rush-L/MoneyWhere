@@ -1,6 +1,6 @@
 import {
   accountBalance, add, addTotals, carryInByCategory, computeRollover, hasCreditAccount, incomeByCategory, monthEndBalances, monthEndTotals, monthlyIncome, netBalances, spendingByBudgetCategory, spentLookup, sub, summarizeBudgets,
-  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Participant, type SettlementAmounts, type SplitExpense, type Transaction, type WalletTotals,
+  type AccountMonthEnd, type BudgetLine, type Currency, type Minor, type Participant, type SettlementAmounts, type SplitExpense, transferDirection, type Transaction, type WalletTotals,
 } from '../../domain/finance'
 import { currentMonth, shiftMonth, toRolloverBudget, type Budget } from '../budgets/budget'
 import { colorOf, isCategoryArchived, type Category, type CategoryColor } from '../categories/category'
@@ -82,7 +82,7 @@ export interface ReportMember {
  * is only for the member reports (Who Paid / Received by; null = anonymized payer, or a transfer); a snapshot saved before
  * them lacks the field entirely (see hasMemberData).
  */
-export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id'>> & {
+export type ReportRow = Pick<Transaction, 'id' | 'type' | 'amount_minor' | 'category_id' | 'date'> & Partial<Pick<Transaction, 'account_id' | 'destination_account_id' | 'wallet_transfer_leg'>> & {
   paid_by_user_id?: string | null
   /**
    * The transaction's note, only for the transactions CSV (spec 13.1 item 10). `undefined` = a snapshot saved before notes were kept
@@ -768,8 +768,9 @@ function buildAccountAnalysis(wallet: ReportWallet, nw: WalletNetWorth, rows: re
         if (t.type === 'income' && t.account_id === a.id) inc = add(inc, t.amount_minor)
         else if (t.type === 'expense' && t.account_id === a.id) exp = add(exp, t.amount_minor)
         else if (t.type === 'transfer') {
-          if (t.account_id === a.id) tout = add(tout, t.amount_minor)
-          if (t.destination_account_id === a.id) tin = add(tin, t.amount_minor)
+          const d = transferDirection(t, a.id) // also the sides of a transfer to another wallet (spec 10.1)
+          if (d === 'out') tout = add(tout, t.amount_minor)
+          else if (d === 'in') tin = add(tin, t.amount_minor)
         }
       }
       return { month, income: inc, expenses: exp, transfersIn: tin, transfersOut: tout, net: accountBalance(a.id, 0, monthRows), balance: nw.months[i]?.accounts[k]?.balanceMinor ?? 0 }

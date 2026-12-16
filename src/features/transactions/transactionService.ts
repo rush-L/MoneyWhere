@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CARD_TERMS_CODE, CardTermsGoneError, INTEREST_KEY, INTEREST_LOCKED_CODE, INTEREST_LOCKED_MESSAGE, InterestLockedError, InterestTakenError, CATEGORY_KIND_CODE, FUND_LINK_LOCKED_CODE, FUND_LINK_LOCKED_MESSAGE, FundLinkLockedError, IntegrityError, LOAN_EXTRA_DELETE_CODE, LOAN_EXTRA_DELETE_MESSAGE, LOAN_EXTRA_LOCKED_CODE, LOAN_EXTRA_LOCKED_MESSAGE, LOAN_EXTRA_PAID_OFF_CODE, LOAN_EXTRA_PAID_OFF_MESSAGE, LoanExtraDeleteError, LoanExtraLockedError, LoanExtraPaidOffError, SETTLEMENT_TRANSFER_CODE, SETTLEMENT_TRANSFER_MESSAGE, SettlementTransferLockedError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, SplitRefusedError, splitRefusal, WALLET_ARCHIVED_CODE, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
+import { CARD_TERMS_CODE, CardTermsGoneError, INTEREST_KEY, INTEREST_LOCKED_CODE, INTEREST_LOCKED_MESSAGE, InterestLockedError, InterestTakenError, CATEGORY_KIND_CODE, FUND_LINK_LOCKED_CODE, FUND_LINK_LOCKED_MESSAGE, FundLinkLockedError, IntegrityError, LOAN_EXTRA_DELETE_CODE, LOAN_EXTRA_DELETE_MESSAGE, LOAN_EXTRA_LOCKED_CODE, LOAN_EXTRA_LOCKED_MESSAGE, LOAN_EXTRA_PAID_OFF_CODE, LOAN_EXTRA_PAID_OFF_MESSAGE, LoanExtraDeleteError, LoanExtraLockedError, LoanExtraPaidOffError, SETTLEMENT_TRANSFER_CODE, SETTLEMENT_TRANSFER_MESSAGE, SettlementTransferLockedError, OCCURRENCE_KEY, ItemBoughtError, OccurrenceTakenError, PAYMENT_KEY, PaymentTakenError, SplitRefusedError, splitRefusal, WALLET_ARCHIVED_CODE, WALLET_TRANSFER_CODE, WALLET_TRANSFER_MESSAGE, WalletTransferLockedError, WISHLIST_PURCHASE_KEY, type SendFailure } from '../offline/sync/errors'
 import { ARCHIVED_MESSAGE } from '../wallets/wallet'
 import { TRANSACTION_COLUMNS, withoutLink, type NewTransaction, type TransactionRow } from './transaction'
 
@@ -97,6 +97,7 @@ export function createTransactionService(client: SupabaseClient) {
       })
       if (error?.code === FUND_LINK_LOCKED_CODE) throw new FundLinkLockedError()
       if (error?.code === SETTLEMENT_TRANSFER_CODE) throw new SettlementTransferLockedError()
+      if (error?.code === WALLET_TRANSFER_CODE) throw new WalletTransferLockedError()
       if (error?.code === INTEREST_LOCKED_CODE) throw new InterestLockedError()
       if (error?.code === LOAN_EXTRA_LOCKED_CODE) throw new LoanExtraLockedError()
       if (error?.code === LOAN_EXTRA_DELETE_CODE) throw new LoanExtraDeleteError()
@@ -109,14 +110,14 @@ export function createTransactionService(client: SupabaseClient) {
     /** `expectedVersion` is the version of the row the user saw; if someone changed it since, nothing is overwritten. */
     async update(id: string, expectedVersion: number | undefined, t: NewTransaction, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'UPDATE', id, expectedVersion: expectedVersion ?? null, payload: t, ownOnly: false })
-        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : e instanceof SplitRefusedError ? e.message : e instanceof FundLinkLockedError ? FUND_LINK_LOCKED_MESSAGE : e instanceof SettlementTransferLockedError ? SETTLEMENT_TRANSFER_MESSAGE : e instanceof InterestLockedError ? INTEREST_LOCKED_MESSAGE : e instanceof LoanExtraLockedError ? LOAN_EXTRA_LOCKED_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
+        .catch((e) => fail(isCategoryKindError(e) ? CATEGORY_KIND_MESSAGE : e instanceof SplitRefusedError ? e.message : e instanceof FundLinkLockedError ? FUND_LINK_LOCKED_MESSAGE : e instanceof SettlementTransferLockedError ? SETTLEMENT_TRANSFER_MESSAGE : e instanceof WalletTransferLockedError ? WALLET_TRANSFER_MESSAGE : e instanceof InterestLockedError ? INTEREST_LOCKED_MESSAGE : e instanceof LoanExtraLockedError ? LOAN_EXTRA_LOCKED_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not save the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction. Your edit was not saved; the latest version is shown.')
       fail('Could not save the transaction. You can only edit transactions you created.', r)
     },
     async remove(id: string, expectedVersion: number | undefined, mutationId: string = crypto.randomUUID()): Promise<void> {
       const r = await this.mutate({ mutationId, op: 'DELETE', id, expectedVersion: expectedVersion ?? null, payload: null, ownOnly: false })
-        .catch((e) => fail(e instanceof SettlementTransferLockedError ? SETTLEMENT_TRANSFER_MESSAGE : e instanceof LoanExtraDeleteError ? LOAN_EXTRA_DELETE_MESSAGE : e instanceof LoanExtraPaidOffError ? LOAN_EXTRA_PAID_OFF_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not delete the transaction. Please try again.', e))
+        .catch((e) => fail(e instanceof SettlementTransferLockedError ? SETTLEMENT_TRANSFER_MESSAGE : e instanceof WalletTransferLockedError ? WALLET_TRANSFER_MESSAGE : e instanceof LoanExtraDeleteError ? LOAN_EXTRA_DELETE_MESSAGE : e instanceof LoanExtraPaidOffError ? LOAN_EXTRA_PAID_OFF_MESSAGE : isWalletArchivedError(e) ? ARCHIVED_MESSAGE : 'Could not delete the transaction. Please try again.', e))
       if (r.status === 'APPLIED' || r.status === 'ALREADY_APPLIED' || r.status === 'ALREADY_GONE') return
       if (r.status === 'CONFLICT') throw new TransactionConflictError('Someone changed this transaction, so it was not deleted. The latest version is shown.')
       fail('Could not delete the transaction. You can only delete transactions you created.', r)
