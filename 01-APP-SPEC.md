@@ -139,6 +139,18 @@ Never rely exclusively on frontend permission checks.
 - **Unchanged:** receipt files and images converted for upload, exports and CSVs, and the browser's theme colour (the header is navy in both schemes).
 - **Not in this slice:** keeping the choice in the account across devices, a high-contrast scheme and a scheduled switch (section 25).
 
+## 4.2 Back button (installed app and browser)
+
+The app has no address routing, so the system Back button (Android, browser) is handled by the app while a user is signed in. Each press does the first of these that applies:
+
+1. **An overlay is open** (a dialog or the notification panel, the invitation screen): the top one closes, exactly as its Close button does; the page beneath is unchanged. While a dialog is not dismissible (saving) Back does nothing. No confirmation is added: an overlay with unsaved input is discarded as its Close button does.
+2. **A sub-page is showing** (an opened wallet, an event, a fund, Compare events, Balances, or Budgets, Events, Plans or Reserved opened from the Dashboard): Back does what that page's **← Back** button does. With pages inside pages the innermost goes first. Switching a wallet's sections (Transactions, Accounts, Budgets...) is not a step.
+3. **On another main tab:** Back returns to the tab the user was on before (kept in the app, at most 20 steps), or to the Dashboard when there is none, with the same resets as tapping that tab.
+4. **On the Dashboard:** a notice *Press back again to exit* shows for about 2 seconds and the app stays.
+5. **Back again while the notice shows** leaves the app (an installed app closes; a browser tab goes to its previous page). After the 2 seconds, or after any tap or key press, Back shows the notice again instead.
+
+A refresh starts at the Dashboard as before. Sign-in, password-recovery and the public Privacy and Terms pages keep the browser's default Back. Going back only closes screens as the buttons do; nothing is saved or discarded beyond that, and queued offline changes are untouched.
+
 ---
 
 # 5. Wallets

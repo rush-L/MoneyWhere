@@ -2,6 +2,17 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Back button in the installed app (2026-12-16)
+
+Implements spec section 4.2. **State: local only on branch `batch/52`, not committed or pushed; not verified on DEV or on an Android device. No migration, no data change.**
+
+- **Bug:** in the installed PWA, Back closed the app from any screen: tabs, sub-pages and overlays are React state and the window had a single history entry.
+- **Rules:** Back closes the top overlay (a non-dismissible dialog swallows it), else runs the innermost sub-page's Back button, else returns to the previous main tab (Dashboard when none), else on the Dashboard shows *Press back again to exit* for about 2 seconds, and a second press in that time leaves the app.
+- **How:** one sentinel history entry above the base entry (`installBackGuard`); each Back lands on the base, `handleBack` decides, and the guard is pushed again. After the exit notice the guard is left off for the 2 seconds, so the second press leaves the app natively (a web app cannot close itself, and `history.back()` from a standalone window's first entry does nothing); it is re-armed when the time is up or on the next tap or key. Overlays closed by their own controls need no history work. The guard survives a reload and keeps the URL (the `#/join/<token>` link still works); the two `replaceState` calls that dropped state (`closeInvite`, voice launch in `WalletsPage`) now keep `history.state`.
+- **Code:** new `src/features/navigation/` (`backStack.ts`, `useBackLayer.ts`, `BackGuard.tsx`) and `src/ui/Toast.tsx` (+ `.toast` CSS, above the bottom nav with the safe-area inset, beside the sidebar from 1024px). `Dialog`, the notification panel and `PageHeader` (with `onBack`) register a layer; `App.tsx` shares one `navigate` between the nav buttons and Back.
+- **Tests:** `backStack.test.ts` (decisions, tab history and cap, exit window, guard push, no double push on reload, re-push, unguarded exit window, re-arm after the window and on a tap), `useBackLayer.test.tsx` (stacked dialogs, non-dismissible, own-control close, nested sub-pages by document order), and a Dialog popstate test in `Dialog.test.tsx`.
+- **Not verified:** a real Android PWA and desktop browser run. Reason: local only so far.
+
 ## Transfer to another wallet (2026-12-16)
 
 Implements spec section 10.1 (spec commit 32c7704) and the *Transfers to another wallet* tests of section 21. **State: committed on branch `batch/51`, not pushed; migration applied to DEV 2026-12-16, not to production. One new migration (`20261208000000_wallet_transfers.sql`), new RLS surface.**
