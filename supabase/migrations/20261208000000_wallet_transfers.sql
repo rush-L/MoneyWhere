@@ -372,6 +372,7 @@ returns table (
   other_wallet_name text,
   other_account_id uuid,
   other_account_name text,
+  other_account_type text,
   can_manage boolean
 )
 language sql stable security definer set search_path = '' as $$
@@ -381,6 +382,7 @@ language sql stable security definer set search_path = '' as $$
          case when o.id is not null and public.is_wallet_member(o.wallet_id) then w.name end,
          case when o.id is not null and public.is_wallet_member(o.wallet_id) then o.account_id end,
          case when o.id is not null and public.is_wallet_member(o.wallet_id) then oa.name end,
+         case when o.id is not null and public.is_wallet_member(o.wallet_id) then oa.type end,
          l.created_by is not distinct from auth.uid() and l.created_by is not null and (o.id is null or public.is_wallet_member(o.wallet_id))
   from public.transactions t
   join public.wallet_transfers l on l.id = t.wallet_transfer_id
