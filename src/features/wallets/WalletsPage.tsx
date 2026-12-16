@@ -66,7 +66,7 @@ export function WalletsPage({ userId, openWallet = null, quickAdd = null, confir
   const [voice, setVoice] = useState(VOICE_LAUNCH)
   const voiceDone = useCallback(() => {
     setVoice(false)
-    history.replaceState(null, '', location.pathname) // a reload must not re-trigger the mic
+    history.replaceState(history.state, '', location.pathname) // a reload must not re-trigger the mic
   }, [])
   const activeForVoice = wallets ? splitByArchive(wallets).active : []
   if (voice && !selected && activeForVoice.length === 1 && activeForVoice[0]) setSelected({ wallet: activeForVoice[0], page: 'transactions' }) // only an ACTIVE wallet is auto-picked; archived ones are never offered for voice add. Set during render, as TransactionsPage does for filters

@@ -158,6 +158,11 @@ h2, p { overflow-wrap: anywhere; }
   .page { padding-bottom: var(--s-8); }
 }
 
+/* Back button notice ("Press back again to exit"): above the bottom nav on phones, over the content column beside the sidebar from 1024px. */
+.toast { position: fixed; z-index: 20; left: 50%; bottom: calc(var(--nav-h) + var(--s-4) + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100% - 2 * var(--s-4)); pointer-events: none; text-align: center; }
+.toast .note { box-shadow: var(--shadow-1); }
+@media (min-width: 1024px) { .toast { left: calc(50% + var(--side-w) / 2); bottom: var(--s-6); max-width: min(calc(100% - var(--side-w) - 2 * var(--s-4)), var(--w-content)); } }
+
 /* Short landscape phones (<=480px tall): chrome would take a third of the screen, so the header scrolls away and the nav is one compact row. */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 1023px) {
   :root { --nav-h: 48px; }

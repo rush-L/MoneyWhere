@@ -24,6 +24,7 @@ import { parseInviteHash } from '../features/wallets/membership'
 import { PrivacyPolicyPage } from '../features/legal/PrivacyPolicyPage'
 import { TermsOfServicePage } from '../features/legal/TermsOfServicePage'
 import { Logo } from '../ui/Logo'
+import { BackGuard } from '../features/navigation/BackGuard'
 
 const NAV = {
   dashboard: { label: 'Dashboard', icon: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z' },
@@ -85,10 +86,13 @@ function Shell() {
     }
   }
   const closeInvite = (toWallets: boolean) => {
-    history.replaceState(null, '', window.location.pathname + window.location.search)
+    history.replaceState(history.state, '', window.location.pathname + window.location.search) // keeps the Back guard's state
     setInviteToken(null)
     if (toWallets) setPage('wallets')
   }
+
+  // A main-tab change from the nav bar or the system Back button.
+  const navigate = (p: typeof page) => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setAffordTarget(null); setPage(p) }
 
   if (state.status === 'LOADING') return <main className="auth"><State kind="loading">Loading…</State></main>
   // key: remount the screen when a notice or link error arrives so its initial mode/notice apply.
@@ -105,11 +109,12 @@ function Shell() {
   const { user } = state.session
   return (
     <OfflineProvider key={user.id} userId={user.id}>
+      <BackGuard page={page} onNavigate={(p) => navigate(p as typeof page)} inviteOpen={!!inviteToken} onCloseInvite={() => closeInvite(false)} />
       <div className="app-shell">
         <nav className="main-nav" aria-label="Main">
           <strong className="brand nav-brand"><Logo wordmark /></strong>
           {(['dashboard', 'wallets', 'wishlist', 'reports', 'profile'] as const).map((p) => (
-            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => { if (inviteToken) closeInvite(false); setQuickAdd(null); setConfirm(null); if (p !== page) { setDashTarget(null); setWalletView(null) } setAffordTarget(null); setPage(p) }}>
+            <button key={p} type="button" aria-current={page === p ? 'page' : undefined} onClick={() => navigate(p)}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={NAV[p].icon} /></svg>
               {NAV[p].label}
             </button>
