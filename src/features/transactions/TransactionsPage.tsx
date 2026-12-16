@@ -34,7 +34,10 @@ import { linkMap, lockedNote, settlementPaidLine, type SettlementLink } from '..
 import { SplitSection } from '../split/SplitSection'
 import { buildSplit, initialSplitState, parseMinorStrict, type SplitFormState } from '../split/splitForm'
 import { isArchived, type Wallet } from '../wallets/wallet'
-import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, isPayment, resolvePayer, todayLocal, type TransactionRow } from './transaction'
+import { canDeleteLeg, canEditLeg, infoMap, isLeg, legLabel, lockedLegNote, NEEDS_CONNECTION as WALLET_TRANSFER_NEEDS_CONNECTION, OFFLINE_SAVE as WALLET_TRANSFER_OFFLINE_SAVE, OFFLINE_ACTION as WALLET_TRANSFER_OFFLINE_ACTION, recordError, type WalletTransferInfo } from '../walletTransfers/walletTransfer'
+import { createWalletTransferService } from '../walletTransfers/walletTransferService'
+import { DeleteWalletTransferDialog, EditWalletTransferDialog } from '../walletTransfers/WalletTransferDialogs'
+import { canManage, categoryAfterTypeChange, categoryKindError, editableCategoryId, formatDay, parseTransaction, hasFormerPayer, isPayment, resolvePayer, todayLocal, type NewTransaction, type TransactionRow } from './transaction'
 import { ANONYMIZED_PAYER, applyFilters, categoryFilterOptions, EMPTY_FILTERS, hasFilters, TYPE_LABEL, type TxFilters } from './transactionFilter'
 import { createTransactionService, TransactionConflictError } from './transactionService'
 import { defaultStorage, readLastAccount, writeLastAccount } from './lastUsed'
@@ -83,12 +86,13 @@ const NO_RECEIPTS: readonly QueuedReceiptView[] = Object.freeze([])
 /** `plans`: the wallet's installment plans, to label linked transactions and offer "Pay in installments". Absent in a snapshot saved before installments existed. */
 /** `funds`: fund names of the wallet, to label expenses spent from a fund. Absent in a snapshot saved before reserved funds existed. */
 /** `splits`: the wallet's split expenses (spec 9.6), to mark them and to edit a split. Absent in a snapshot saved before Split mode: a split is then unknown, never "not split". */
-type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string>; splits?: SplitExpense[]; settlementLinks?: SettlementLink[] }
+type TxSnapshot = { list: TransactionRow[]; accs: Account[]; cats: Category[]; wishlist?: Record<string, string>; plans?: InstallmentPlan[]; funds?: Record<string, string>; splits?: SplitExpense[]; settlementLinks?: SettlementLink[]; walletTransfers?: WalletTransferInfo[] }
 // paidByUserId '' = the signed-in user. A new entry keeps the last type and account (see lastUsed.ts); amount, note, category and destination start empty and the date is today.
 const blank = (type = 'expense', accountId = '') => ({ type, accountId, destinationAccountId: '', categoryId: '', amount: '', date: todayLocal(), note: '', paidByUserId: '', keepFormer: false })
 
 export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled, quickAdd = false, confirm = null, onQuickAddHandled, onWishlistSaved, wallets = [] }: { wallet: Wallet; userId: string; /** All of the user's wallets: names a settlement's wallet in the transfer's list. */ wallets?: readonly Wallet[]; voice?: boolean; onVoiceHandled?: () => void; quickAdd?: boolean; confirm?: QuickPrefill | null; onQuickAddHandled?: () => void; onWishlistSaved?: () => void }) {
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
+  const walletTransferService = useMemo(() => (supabase ? createWalletTransferService(supabase) : null), [])
   const archived = isArchived(wallet) // read-only for everyone (UX only; the server refuses the writes with MW002)
   const { online, items, syncedTick, cache, saveTransaction, editTransaction, deleteTransaction, discardItem, setEventChoice: sendEventChoice, queuedReceipts = NO_RECEIPTS, receiptsAvailable = false, keepReceipts, retryReceipt, discardReceipt } = useOffline()
   useWatchWallet(wallet.id)
@@ -105,6 +109,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const [fundNames, setFundNames] = useState<Record<string, string> | undefined>(undefined)
   const [txSplits, setTxSplits] = useState<SplitExpense[] | undefined>(undefined)
   const [eventChoice, setEventChoice] = useState<EventChoice | null>(null) // the form's Event choice (spec 12.2); null = untouched: starts from the expense's current state
+  const [walletTransfers, setWalletTransfers] = useState<WalletTransferInfo[] | undefined>(undefined) // the sides of transfers to another wallet (spec 10.1): what this viewer may know about the other side; unknown (old snapshot, load failed) = generic wording
+  const [toWalletId, setToWalletId] = useState('') // the form's To wallet (spec 10.1): '' = this wallet
+  const [otherAccounts, setOtherAccounts] = useState<Account[] | null>(null) // the chosen other wallet's accounts; null = not loaded
+  const [otherError, setOtherError] = useState<string | null>(null)
+  const [linkId, setLinkId] = useState(() => crypto.randomUUID()) // one per form opening: a retry after a lost response finds the pair
+  const [editLeg, setEditLeg] = useState<TransactionRow | null>(null)
+  const [deleteLeg, setDeleteLeg] = useState<TransactionRow | null>(null)
   const [settlementLinks, setSettlementLinks] = useState<SettlementLink[] | undefined>(undefined) // which transfers belong to a settlement (spec 9.6); unknown (old snapshot, load failed) = behave as before
   const [splitState, setSplitState] = useState<SplitFormState | null>(null) // null = untouched: the section shows its starting state, derived from the member list as it loads
   const [payInst, setPayInst] = useState(false) // the add form's "Pay in installments" switch (spec 9.5)
@@ -160,13 +171,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
         setFundNames(data.funds)
         setTxSplits(data.splits && splitsTyped(data.splits) ? data.splits : undefined) // saved before split incomes (no type): unknown, never "not split"
         setSettlementLinks(data.settlementLinks)
+        setWalletTransfers(data.walletTransfers)
         setStale(stale)
         setChecking(!!revalidating)
         setLoadError(null)
       }
       return txService &&
       readThrough<TxSnapshot>(cache, walletKey(userId, wallet.id), async () => {
-        const [list, accs, cats, wishlist, planList, funds, splits, settlementLinks] = await Promise.all([
+        const [list, accs, cats, wishlist, planList, funds, splits, settlementLinks, walletTransfers] = await Promise.all([
           txService.list(wallet.id),
           createAccountService(supabase!).list(wallet.id),
           createCategoryService(supabase!).list(wallet.id),
@@ -175,8 +187,9 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
           createReservedFundService(supabase!).names(wallet.id).catch(() => undefined), // only labels: never fails the list
           createSplitService(supabase!).expenses(wallet.id).catch(() => undefined), // unknown splits are never shown as "not split"
           (async () => createSplitService(supabase!).transferLinks(wallet.id))().catch(() => undefined), // only labels and the lock note: never fails the list (unknown = behave as before)
+          createWalletTransferService(supabase!).info(wallet.id).catch(() => undefined), // only labels and the edit rights: never fails the list
         ])
-        return { list, accs, cats, wishlist, plans: planList, funds, splits, settlementLinks }
+        return { list, accs, cats, wishlist, plans: planList, funds, splits, settlementLinks, walletTransfers }
       }, initial ? apply : undefined).then(
         apply,
         (e: Error) => n === seq.current && setLoadError(e.message),
@@ -378,6 +391,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     if (!parsed.ok) return setFormError(parsed.error)
     const kindError = categoryKindError(parsed.value.type, parsed.value.category_id ?? '', categories) // the server enforces it too
     if (kindError) return setFormError(kindError)
+    if (toOther) return void saveWalletTransfer(parsed.value)
     if (instAvailable && payInst) {
       if (!online || !supabase) return setFormError(INSTALLMENTS_NEED_CONNECTION)
       const p = planFor(parsed.value.amount_minor, parsed.value.note, parsed.value.paid_by_user_id ?? null)
@@ -486,6 +500,30 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     }
   }
 
+  // A transfer to another wallet (spec 10.1): one server call writes both sides and the link; needs a connection, never queued. The link id was made when the form opened, so a retry after a lost response records nothing twice.
+  async function saveWalletTransfer(v: NewTransaction) {
+    const missing = recordError(v.account_id, v.destination_account_id ?? '', toWalletId)
+    if (missing) return setFormError(missing)
+    if (!online || !supabase) return setFormError(WALLET_TRANSFER_OFFLINE_SAVE)
+    setBusy(true)
+    setFormError(null)
+    setNotice(null)
+    try {
+      await createWalletTransferService(supabase).record({ id: linkId, from_account_id: v.account_id, to_account_id: v.destination_account_id!, amount_minor: v.amount_minor, date: v.date, note: v.note })
+      writeLastAccount(defaultStorage(), userId, wallet.id, v.account_id)
+      lastType.current = 'transfer'
+      setLinkId(crypto.randomUUID())
+      setNotice(`Transfer recorded in this wallet and ${otherWallets.find((w) => w.id === toWalletId)?.name ?? 'the other wallet'}.`)
+      setForm(blank('transfer', v.account_id))
+      setFormOpen(false)
+      await load()
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : 'Could not record the transfer.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function remove(t: TransactionRow) {
     setConfirmDelete(null)
     try {
@@ -550,6 +588,22 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
 
   const recent = useMemo(() => recentCategories(shown ?? [], categories, form.type), [shown, categories, form.type])
   const transfer = form.type === 'transfer'
+  // To wallet (spec 10.1): offered for a new plain transfer, only when the user has another active wallet of the same currency. Online only, never queued.
+  const otherWallets = useMemo(() => wallets.filter((w) => w.id !== wallet.id && !isArchived(w) && w.currency === wallet.currency), [wallets, wallet.id, wallet.currency])
+  const walletChoice = transfer && !editing && !link && !archived && otherWallets.length > 0
+  const toOther = walletChoice && !!toWalletId && otherWallets.some((w) => w.id === toWalletId)
+  const walletKeyNow = `${formOpen}|${form.type}|${wallet.id}|${editing?.id ?? ''}`
+  const [walletKeySeen, setWalletKeySeen] = useState(walletKeyNow)
+  if (walletKeySeen !== walletKeyNow) { setWalletKeySeen(walletKeyNow); setToWalletId(''); setOtherAccounts(null); setOtherError(null) } // a form opening, closing, another wallet or a type change starts again
+  useEffect(() => {
+    if (!toOther || !online || !supabase) return
+    let cancelled = false
+    createAccountService(supabase).list(toWalletId).then(
+      (a) => { if (!cancelled) { setOtherAccounts(a); setOtherError(null) } },
+      () => { if (!cancelled) { setOtherAccounts(null); setOtherError("Couldn't load that wallet's accounts. Try again.") } },
+    )
+    return () => { cancelled = true }
+  }, [toOther, toWalletId, online])
   const fundLocked = !!editing && isFundLocked(editing) // type and account of an expense spent from a fund are locked (spec 12.3)
   const interestLocked = !!editing && isInterestLocked(editing) // and of an interest charge (spec 7.2)
   // The other side's account is left out so the same account cannot be picked twice.
@@ -575,7 +629,10 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
     return plan ? extraDeleteEffect(plan, txId, formatPeso) : null
   }
   const linkOf = (t: TransactionRow) => (t.type === 'transfer' ? settleLinks.get(t.id) : undefined)
-  const typeLabel = (t: TransactionRow) => (linkOf(t) ? 'Settlement' : isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
+  const legInfo = useMemo(() => infoMap(walletTransfers), [walletTransfers])
+  // One side of a transfer to another wallet (spec 10.1): the label depends on what this viewer may know about the other wallet.
+  const legOf = (t: TransactionRow) => (isLeg(t) ? legLabel(t, walletTransfers ? legInfo.get(t.id) : undefined, { accountName, creditIds, recorderName: (id) => participantLabel(id, userId, labels) }) : null)
+  const typeLabel = (t: TransactionRow) => (legOf(t) ? legOf(t)!.kind : linkOf(t) ? 'Settlement' : isPayment(t, creditIds) ? 'Payment' : t.type === 'transfer' ? 'Transfer' : t.type === 'income' ? 'Income' : 'Expense')
   const typeSign = (t: TransactionRow) => (t.type === 'transfer' ? '↔' : t.type === 'income' ? '+' : '−')
   const typeTone = (t: TransactionRow) => (t.type === 'transfer' ? 'info' : t.type === 'income' ? 'good' : 'neutral')
   const typeIcon = (t: TransactionRow) => (t.type === 'transfer' ? '⇄' : t.type === 'income' ? '↓' : '↑')
@@ -583,12 +640,14 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
   const route = (t: TransactionRow) => `${accountName(t.account_id)} → ${accountName(t.destination_account_id ?? '')}`
   const marker = (t: TransactionRow) => wishlistMarker(t, wishlistNames)
   const fundMark = (t: TransactionRow) => fundMarker(t, fundNames)
-  const rowTitle = (t: TransactionRow) => t.note?.trim() || (t.type === 'transfer' ? (marker(t) ?? (linkOf(t) ? `Settlement · ${route(t)}` : isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
+  const rowTitle = (t: TransactionRow) => t.note?.trim() || (legOf(t) ? legOf(t)!.text : t.type === 'transfer' ? (marker(t) ?? (linkOf(t) ? `Settlement · ${route(t)}` : isPayment(t, creditIds) ? `Payment · ${route(t)}` : route(t))) : t.type === 'income' && !t.category_id ? 'Income' : categoryName(t.category_id))
   // The swatch always sits beside the category's name: in the title when the title is the category, else in the meta line.
   const catOf = (t: TransactionRow) => (t.type !== 'transfer' && t.category_id ? categories.find((c) => c.id === t.category_id) : undefined)
   const catSwatch = (t: TransactionRow) => { const c = catOf(t); return c ? <Swatch color={colorOf(c, categories)} /> : null }
   const rowMeta = (t: TransactionRow): ReactNode =>
-    t.type === 'transfer'
+    legOf(t)
+      ? (t.note?.trim() ? legOf(t)!.text : null) // the label leads the row when there is no note; with a note it moves here
+      : t.type === 'transfer'
       ? linkOf(t) ? <>{route(t)} · {settlementPaidLine(linkOf(t)!, { userId, vLabels: labels, wLabels: settlementWalletLabels.get(linkOf(t)!.settlement_wallet_id ?? ''), walletName: wallets.find((w) => w.id === linkOf(t)!.settlement_wallet_id)?.name })}</> : t.note?.trim() || marker(t) ? route(t) : null
       : <>{accountName(t.account_id)}{t.category_id && t.note?.trim() ? <> · <span className="with-swatch">{catSwatch(t)}{categoryName(t.category_id)}</span></> : null} · {t.type === 'income' ? 'Received by' : 'Paid by'}: {paidBy(t)}</>
   // Presentation only: consecutive rows with the same date share a heading; order and content of `shown` are untouched.
@@ -668,12 +727,24 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                   )
                 })()}
                 {linkOf(t) && <small className="note">{lockedNote(linkOf(t)!)}</small>}
+                {isLeg(t) && !t.sync && (
+                  <>
+                    {lockedLegNote(legInfo.get(t.id), archived) && <small className="note">{lockedLegNote(legInfo.get(t.id), archived)}</small>}
+                    {!archived && (canEditLeg(legInfo.get(t.id)) || canDeleteLeg(legInfo.get(t.id))) && (
+                      <div className="actions">
+                        {canEditLeg(legInfo.get(t.id)) && <Button variant="secondary" disabled={!online} onClick={() => setEditLeg(t)}>Edit</Button>}
+                        {canDeleteLeg(legInfo.get(t.id)) && <Button variant="ghost" className="text-danger" disabled={!online} onClick={() => setDeleteLeg(t)}>Delete</Button>}
+                        {!online && <small className="field-hint">{WALLET_TRANSFER_OFFLINE_ACTION}</small>}
+                      </div>
+                    )}
+                  </>
+                )}
                 {!t.sync && (receipts.counts?.get(t.id) ?? 0) > 0 && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => setReceiptsFor(t)}>Receipts · {receipts.counts!.get(t.id)}</Button>
                   </div>
                 )}
-                {!archived && !linkOf(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
+                {!archived && !linkOf(t) && !isLeg(t) && (!t.sync || syncEditable(t)) && offlineEditable(t) && (
                   <div className="actions">
                     <Button variant="secondary" onClick={() => startEdit(t)}>Edit</Button>
                     {confirmDelete === t.id ? (
@@ -746,17 +817,28 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             <Field label={transfer ? 'From Account' : 'Account'}>
               <select value={form.accountId} onChange={set('accountId')} disabled={busy || fundLocked || interestLocked || (!editing && !!link && (isFundPrefill(link) || isInterestPrefill(link)))}>
                 <option value="">Choose…</option>
-                {accountOptions(form.destinationAccountId)}
+                {accountOptions(toOther ? '' : form.destinationAccountId)}
               </select>
             </Field>
-            {transfer && (
-              <Field label="To Account">
-                <select value={form.destinationAccountId} onChange={set('destinationAccountId')} disabled={busy}>
-                  <option value="">Choose…</option>
-                  {accountOptions(form.accountId)}
+            {walletChoice && (
+              <Field label="To wallet">
+                <select value={toOther ? toWalletId : ''} onChange={(e) => { setToWalletId(e.target.value); setOtherAccounts(null); setOtherError(null); setForm({ ...form, destinationAccountId: '' }) }} disabled={busy}>
+                  <option value="">This wallet</option>
+                  {otherWallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
               </Field>
             )}
+            {transfer && (
+              <Field label="To Account">
+                <select value={form.destinationAccountId} onChange={set('destinationAccountId')} disabled={busy || (toOther && !otherAccounts)}>
+                  <option value="">Choose…</option>
+                  {toOther ? (otherAccounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>) : accountOptions(form.accountId)}
+                </select>
+              </Field>
+            )}
+            {toOther && <p role="status" className="note">{WALLET_TRANSFER_NEEDS_CONNECTION}</p>}
+            {toOther && !online && <p role="status" className="note warn">{WALLET_TRANSFER_OFFLINE_SAVE}</p>}
+            {otherError && toOther && <p role="alert" className="error">{otherError}</p>}
             {form.type !== 'transfer' && recent.length > 0 && (
               <div className="chips" role="group" aria-label="Recent categories">
                 {recent.map((c) => (
@@ -806,11 +888,13 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} onPreparing={setPreparingReceipts} resetKey={receiptReset} />}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
-              <Button type="submit" disabled={busy || (!editing && preparingReceipts)}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : !editing && preparingReceipts ? 'Preparing receipts…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
+              <Button type="submit" disabled={busy || (!editing && preparingReceipts) || (toOther && (!online || !otherAccounts))}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : !editing && preparingReceipts ? 'Preparing receipts…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
             </div>
           </form>
         </Dialog>
       )}
+      <EditWalletTransferDialog leg={editLeg} info={editLeg ? legInfo.get(editLeg.id) : undefined} accountName={editLeg ? accountName(editLeg.account_id) : ''} service={walletTransferService} online={online} onClose={() => setEditLeg(null)} onDone={(n, reload) => { setEditLeg(null); setNotice(n); if (reload) void load() }} />
+      <DeleteWalletTransferDialog leg={deleteLeg} info={deleteLeg ? legInfo.get(deleteLeg.id) : undefined} accountName={deleteLeg ? accountName(deleteLeg.account_id) : ''} service={walletTransferService} online={online} onClose={() => setDeleteLeg(null)} onDone={(n, reload) => { setDeleteLeg(null); setNotice(n); if (reload) void load() }} />
       {receiptsFor && (
         <Dialog open onClose={() => setReceiptsFor(null)} sheet title="Receipts">
           <ReceiptsPanel

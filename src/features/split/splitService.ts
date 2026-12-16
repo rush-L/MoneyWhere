@@ -103,7 +103,7 @@ export function createSplitService(client: SupabaseClient) {
     async linkable(walletId: string, amount: number): Promise<{ rows: LinkableTransfer[]; linked: Set<string> }> {
       const [tx, links] = await Promise.all([
         client.from('transactions').select('id, account_id, destination_account_id, amount_minor, date, note, created_by, recurring_rule_id, installment_plan_id, wishlist_item_id, reserved_fund_id')
-          .eq('wallet_id', walletId).eq('type', 'transfer').eq('amount_minor', amount).order('date', { ascending: false }).order('id', { ascending: false }).limit(200).returns<LinkableTransfer[]>(),
+          .eq('wallet_id', walletId).eq('type', 'transfer').is('wallet_transfer_id', null).eq('amount_minor', amount).order('date', { ascending: false }).order('id', { ascending: false }).limit(200).returns<LinkableTransfer[]>(),
         this.transferLinks(walletId),
       ])
       if (tx.error || !tx.data) fail('Could not load the transfers. Please try again.', tx.error)

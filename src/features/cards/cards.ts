@@ -25,8 +25,8 @@ export interface InterestSkip {
 }
 
 /** What a statement needs from a card's transactions. `version` lets the outbox projection tell a stale edit apart. */
-export type CardTx = Pick<TransactionRow, 'id' | 'type' | 'amount_minor' | 'account_id' | 'destination_account_id' | 'date' | 'version' | 'interest_statement_date'>
-export const CARD_TX_COLUMNS = 'id, type, amount_minor, account_id, destination_account_id, date, version, interest_statement_date'
+export type CardTx = Pick<TransactionRow, 'id' | 'type' | 'amount_minor' | 'account_id' | 'destination_account_id' | 'wallet_transfer_leg' | 'date' | 'version' | 'interest_statement_date'>
+export const CARD_TX_COLUMNS = 'id, type, amount_minor, account_id, destination_account_id, wallet_transfer_leg, date, version, interest_statement_date'
 
 /** Saved with the recurring snapshot (per user and wallet). ABSENT in a snapshot saved before this feature: unknown, never "no terms". */
 export interface CardSnapshot {

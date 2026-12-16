@@ -18,6 +18,7 @@ import type { Settlement } from '../split/split'
 import type { Allocation, IncomePlan, PlanLine } from '../incomePlans/incomePlans'
 import type { SplitExpense } from '../../domain/finance'
 import type { TransactionRow } from '../transactions/transaction'
+import type { WalletTransferInfo } from '../walletTransfers/walletTransfer'
 import type { PriceCheck, WishlistItem } from '../wishlist/wishlist'
 import { FORMER_MEMBER, type Member } from '../wallets/membership'
 import type { Wallet } from '../wallets/wallet'
@@ -37,6 +38,8 @@ export interface WalletExportInput {
   eventAdjustments?: readonly EventAdjustment[]
   eventAdjusters?: readonly string[]
   transactions: readonly TransactionRow[]
+  /** What the user may know about the other side of each transfer to another wallet of this wallet (spec 10.1). Optional so callers without them still build a file. */
+  walletTransfers?: readonly WalletTransferInfo[]
   recurringRules: readonly RecurringRule[]
   recurringSkips: readonly RecurringSkip[]
   /** The wishlist items of this wallet (spec 9.4). */
@@ -109,7 +112,7 @@ const wishlistFields = (i: WishlistItem, currency: string, prices: readonly Pric
 const exportLine = (l: PlanLine, position: number) => ({ position, dest_kind: l.dest_kind, category_id: l.category_id, fund_id: l.fund_id, other_label: l.other_label, pct_bp: l.pct_bp, fixed_minor: l.fixed_minor })
 
 export function buildExport(input: ExportInput) {
-  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [], cardTerms = [], cardInterestSkips = [], receipts = [] }) => {
+  const wallets = input.wallets.map(({ wallet, members, accounts, categories, budgets, transactions, walletTransfers, recurringRules, recurringSkips, wishlistItems, installmentPlans, events, eventAdjustments = [], eventAdjusters = [], reservedFunds, reservedFundEntries, reservedFundSkips, splits = [], settlements = [], incomePlans = [], incomeAllocations = [], cardTerms = [], cardInterestSkips = [], receipts = [] }) => {
     const names = new Map(members.map((m) => [m.userId, m.displayName] as const))
     return {
       id: wallet.id,
@@ -304,6 +307,7 @@ export function buildExport(input: ExportInput) {
         return { id: r.id, transaction_id: r.transactionId, mime_type: r.mimeType, size_bytes: r.sizeBytes, created_at: r.createdAt, uploaded_by: by.id, uploaded_by_label: by.label, file: receiptZipPath(wallet.id, r.transactionId, r.id, r.mimeType) }
       }),
       transactions: transactions.map((t) => {
+        const leg = (walletTransfers ?? []).find((x) => x.transaction_id === t.id)
         const by = person(t.created_by, names)
         const paid = person(t.paid_by_user_id, names, t.type === 'transfer')
         return {
@@ -328,6 +332,10 @@ export function buildExport(input: ExportInput) {
           reserved_fund_id: t.reserved_fund_id ?? null, // null with no fund = not linked; an id with no fund in this file = from a deleted fund
           interest_for_transaction_id: t.interest_for_transaction_id ?? null, // the loan payment this interest expense was recorded with (spec 9.5)
           interest_statement_date: t.interest_statement_date ?? null, // set on a confirmed card interest charge (spec 7.2)
+          // One side of a transfer to another wallet (spec 10.1): the link id and direction. The other wallet and its account only for a member of both wallets; never for a member of one.
+          wallet_transfer_id: t.wallet_transfer_id ?? null,
+          wallet_transfer_leg: t.wallet_transfer_leg ?? null,
+          wallet_transfer_other: leg?.state === 'both' ? { wallet_id: leg.other_wallet_id, wallet_name: leg.other_wallet_name, account_id: leg.other_account_id, account_name: leg.other_account_name } : null,
         }
       }),
     }

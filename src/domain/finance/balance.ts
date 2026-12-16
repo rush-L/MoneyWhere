@@ -1,5 +1,5 @@
 import { add, assertMinor, sub, type Minor } from './money'
-import type { Transaction } from './transaction'
+import { transferDirection, type Transaction } from './transaction'
 
 /** Opening + income - expense + transfers in - transfers out, for one account. */
 export function accountBalance(accountId: string, openingMinor: Minor, txs: readonly Transaction[]): Minor {
@@ -8,8 +8,9 @@ export function accountBalance(accountId: string, openingMinor: Minor, txs: read
     if (t.type === 'income' && t.account_id === accountId) bal = add(bal, t.amount_minor)
     else if (t.type === 'expense' && t.account_id === accountId) bal = sub(bal, t.amount_minor)
     else if (t.type === 'transfer') {
-      if (t.account_id === accountId) bal = sub(bal, t.amount_minor)
-      if (t.destination_account_id === accountId) bal = add(bal, t.amount_minor)
+      const d = transferDirection(t, accountId)
+      if (d === 'out') bal = sub(bal, t.amount_minor)
+      else if (d === 'in') bal = add(bal, t.amount_minor)
     }
   }
   return bal
