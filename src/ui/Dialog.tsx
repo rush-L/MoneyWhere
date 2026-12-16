@@ -1,14 +1,16 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
 import { Button } from './Button'
+import { useBackLayer } from '../features/navigation/useBackLayer'
 
 /**
  * Container only. Children stay mounted while closed, so a parent that owns form state never loses it.
  * `sheet`: on phones the dialog is a bottom sheet (centred modal from 640px). `initialFocusRef`: focused when the dialog opens.
- * `dismissible` false (e.g. while saving) blocks Esc, backdrop click and the Close button.
+ * `dismissible` false (e.g. while saving) blocks Esc, backdrop click, the Close button and system Back.
  */
 export function Dialog({ open, onClose, title, dismissible = true, sheet = false, initialFocusRef, children }: { open: boolean; onClose: () => void; title: string; dismissible?: boolean; sheet?: boolean; initialFocusRef?: RefObject<HTMLElement | null>; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
+  useBackLayer(open, () => { if (dismissible) onClose() }) // system Back = the Close button; swallowed while saving
   useEffect(() => {
     const d = ref.current
     if (!d) return

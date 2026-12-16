@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Dialog } from './Dialog'
+import { backStack, installBackGuard } from '../features/navigation/backStack'
 
 afterEach(cleanup)
 const dlg = (c: HTMLElement) => c.querySelector('dialog') as HTMLDialogElement
@@ -50,5 +51,15 @@ describe('Dialog', () => {
     rerender(<Dialog open={false} onClose={onClose} title="T">x</Dialog>)
     expect(onClose).not.toHaveBeenCalled()
     expect(dlg(container).open).toBe(false)
+  })
+
+  it('system Back (popstate) closes an open Dialog', () => {
+    const onClose = vi.fn()
+    render(<Dialog open onClose={onClose} title="T">x</Dialog>)
+    const remove = installBackGuard(backStack, { goTo: () => {}, showHint: () => {} })
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { mwBase: true } }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    remove()
+    backStack.reset()
   })
 })
