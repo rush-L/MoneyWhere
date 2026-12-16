@@ -16,7 +16,8 @@ import type { Wallet } from '../wallets/wallet'
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, accountLock, allowsCreditLimit, allowsDueDay, canManageAccounts, creditFormValues, CREDIT_GROUP_NOTE, DELETE_NOTE, lockNote, ACCOUNT_GROUP_LABELS, groupAccounts, isCreditType, parseNewAccount, type Account, type AccountType } from './account'
 import { AccountCard } from './AccountCard'
 import { CardStatementPanel } from '../cards/CardStatementPanel'
-import { cardViews } from '../cards/cards'
+import { cardViews, planStatementDay } from '../cards/cards'
+import { createCardService } from '../cards/cardService'
 import { todayLocal } from '../transactions/transaction'
 import { createAccountService } from './accountService'
 import { Button } from '../../ui/Button'
@@ -25,11 +26,12 @@ import { Field } from '../../ui/Field'
 import { PageHeader } from '../../ui/PageHeader'
 import { State } from '../../ui/State'
 
-const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '', creditLimit: '', dueDay: '' }
+const EMPTY = { name: '', type: 'cash', openingBalance: '', holder: '', creditLimit: '', dueDay: '', statementDay: '' }
 
 export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: string }) {
   const service = useMemo(() => (supabase ? createAccountService(supabase) : null), [])
   const txService = useMemo(() => (supabase ? createTransactionService(supabase) : null), [])
+  const cardService = useMemo(() => (supabase ? createCardService(supabase) : null), [])
   const { items, fundEntryItems = NO_ENTRY_ITEMS, syncedTick, cache, online } = useOffline()
   useWatchWallet(wallet.id)
   // "Installments: ₱X left" under a credit account with an active plan (spec 9.5): the recurring snapshot, plus this device's outbox. Nothing shown while plans are unknown.
@@ -104,14 +106,30 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
     ev.preventDefault()
     const parsed = parseNewAccount(form)
     if (!parsed.ok) return setFormError(parsed.error)
+    // Statement day (spec 7.2): card terms with that day, saved after the account (terms need the due day saved first).
+    const terms = editing ? recurring?.cards?.terms.find((t) => t.account_id === editing.id) : undefined
+    if (editing && parsed.value.type === 'credit_card' && form.statementDay.trim() && !recurring?.cards) return setFormError('Card terms are still loading. Try again in a moment.')
+    const plan = planStatementDay(form.statementDay, parsed.value.type, parsed.value.dueDay, terms, today)
+    if (!plan.ok) return setFormError(plan.error)
     setCreating(true)
     setFormError(null)
     try {
-      if (editing) await service!.update({ ...editing, hasTransactions: accountLock(editing, pendingUse).locked }, parsed.value) // same payload rules; pending use counts as used
-      else await service!.create(wallet.id, parsed.value)
+      let id: string
+      if (editing) {
+        await service!.update({ ...editing, hasTransactions: accountLock(editing, pendingUse).locked }, parsed.value) // same payload rules; pending use counts as used
+        id = editing.id
+      } else id = await service!.create(wallet.id, parsed.value)
       setEditing(null)
       setForm(EMPTY)
       setFormOpen(false)
+      if (plan.action !== 'none') {
+        try {
+          await cardService!.save(id, plan.value, plan.action === 'update')
+          void reloadRecurring()
+        } catch (e) {
+          setLoadError(`The account was saved, but the statement day was not: ${e instanceof Error ? e.message : 'please try again.'}`)
+        }
+      }
       await load()
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Could not save the account.')
@@ -124,7 +142,8 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
     setEditing(a)
     setFormError(null)
     setFormOpen(true)
-    setForm({ name: a.name, type: a.type, openingBalance: formatMinor(a.openingBalanceMinor), holder: a.holder ?? '', ...creditFormValues(a) })
+    const terms = recurring?.cards?.terms.find((t) => t.account_id === a.id)
+    setForm({ name: a.name, type: a.type, openingBalance: formatMinor(a.openingBalanceMinor), holder: a.holder ?? '', ...creditFormValues(a), statementDay: terms ? String(terms.statement_day) : '' })
   }
   function cancelEdit() {
     setEditing(null)
@@ -161,7 +180,7 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
   function card(a: Account) {
     const l = accountLock(a, pendingUse)
     return (
-      <AccountCard key={a.id} account={a} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)} reserved={reservedOn.get(a.id)}>
+      <AccountCard key={a.id} account={a} statementDay={recurring?.cards?.terms.find((t) => t.account_id === a.id)?.statement_day ?? null} pendingOnly={l.pendingOnly} installmentsLeft={installmentsLeft.get(a.id)} reserved={reservedOn.get(a.id)}>
         {a.type === 'credit_card' && (
           <CardStatementPanel
             account={a}
@@ -249,6 +268,11 @@ export function AccountsPage({ wallet, userId }: { wallet: Wallet; userId: strin
             {allowsDueDay(form.type as AccountType) && (
               <Field label="Due day of the month (1 to 31, optional)">
                 <input className="amount-input" inputMode="numeric" value={form.dueDay} maxLength={2} placeholder="e.g. 15" onChange={set('dueDay')} disabled={creating} />
+              </Field>
+            )}
+            {form.type === 'credit_card' && (
+              <Field label="Statement day of the month (1 to 31, optional)" hint="The day the statement closes. Needs a due day. Rate and minimum payment are in Card terms.">
+                <input className="amount-input" inputMode="numeric" value={form.statementDay} maxLength={2} placeholder="e.g. 20" onChange={set('statementDay')} disabled={creating} />
               </Field>
             )}
             <small>Currency: {wallet.currency} (same as the wallet)</small>

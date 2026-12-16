@@ -98,7 +98,7 @@ Monthly budgets were promoted into the spec (section 14): they can be set, chang
 
 ## Notifications
 
-The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Also promoted (section 16): device alerts shown by the running app while it is in the background, with an on/off and per-group setting on Profile. Possible follow-ups, not requirements: Web Push and email reminders while the app is closed (see Push Notifications below; push needs VAPID keys, an Edge Function sender and a scheduled job, email needs a custom domain), per-group or per-wallet muting in the centre itself, read state shared across devices, and notifications for edits or deletions by others.
+The in-app notification centre was promoted into the spec (section 16): bills and dues, budget thresholds, wishlist events and co-member activity. Also promoted (section 16): device alerts shown by the running app while it is in the background, with an on/off and per-group setting on Profile, and the log reminder and card due reminder on this device (section 16, Reminders). **Next:** Web Push, so reminders arrive while the app is closed (needs specifying in section 16 first). Possible follow-ups, not requirements: Web Push and email reminders while the app is closed (see Push Notifications below; push needs VAPID keys, an Edge Function sender and a scheduled job, email needs a custom domain), per-group or per-wallet muting in the centre itself, read state shared across devices, and notifications for edits or deletions by others.
 
 ## Custom Categories
 
@@ -352,7 +352,7 @@ The system should remain advisory rather than becoming a hard restriction on spe
 
 ## Credit Card Management
 
-The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. Statements, minimum payment and confirmed interest charges were promoted into the spec (section 7.2). What remains here: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import, and due reminders by push or email.
+The first slice was promoted into the spec (section 7.1) and built (see `03-CHANGELOG.md`): Owed display, optional credit limit with status, optional due day, Payment label, and Dashboard alerts. Statements, minimum payment and confirmed interest charges were promoted into the spec (section 7.2). What remains here: average-daily-balance or per-purchase interest, fees, statement import, a due date changed for one statement, and due reminders by push or email (statement-based due reminders in the app are built, section 16).
 
 ---
 

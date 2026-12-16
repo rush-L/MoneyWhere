@@ -21,16 +21,18 @@ import { eventLinks, eventRows, type EventSnapshot } from '../events/eventSnapsh
 import { eventProgress } from '../events/events'
 import { balancesCard, memberName, partyLabeler, projectBalances, projectSplits, typedBaseline } from '../split/split'
 import { todayLocal } from '../transactions/transaction'
+import { DEFAULT_REMINDERS, dueKey, dueReminders, dueWhen, LOG_TEXT, LOG_WALLET_LABEL, logKey, logReminderDue, REMINDER_SCOPE, type ReminderSettings } from './reminders'
+import type { Statement } from '../../domain/finance/cardStatement'
 import type { Member } from '../wallets/membership'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 
-export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'events' | 'splits' | 'activity'
+export type Group = 'bills' | 'budgets' | 'wishlist' | 'reserved' | 'events' | 'splits' | 'reminders' | 'activity'
 /** Groups are shown in this order (spec 16). */
-export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'activity']
-export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', events: 'Events', splits: 'Splits', activity: 'Activity' }
+export const GROUP_ORDER: readonly Group[] = ['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'reminders', 'activity']
+export const GROUP_TITLE: Record<Group, string> = { bills: 'Bills & dues', budgets: 'Budgets', wishlist: 'Wishlist', reserved: 'Reserved funds', events: 'Events', splits: 'Splits', reminders: 'Reminders', activity: 'Activity' }
 
-/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved or Balances view, an event's page, the Wishlist tab, or that wallet's Transactions. */
-export type NoticeTarget = 'dashboard' | 'reserved' | 'balances' | 'event' | 'wishlist' | 'transactions'
+/** Where tapping a notification goes: the Dashboard with that wallet, that wallet's Reserved or Balances view, an event's page, the Wishlist tab, that wallet's Transactions, or the Wallets tab (the log reminder). */
+export type NoticeTarget = 'dashboard' | 'reserved' | 'balances' | 'event' | 'wishlist' | 'transactions' | 'log'
 
 export const WISHLIST_SCOPE = 'wishlist'
 /** Days ahead that count as "soon" for a credit due date, a recurring occurrence and a wishlist target date (spec 16). */
@@ -94,6 +96,12 @@ export interface Baseline {
   wallets: WalletBaseline[]
   /** null = the wishlist could not be loaded. */
   wishlist: WishlistSnapshot | null
+  /** This device's reminder settings (spec 16, Reminders). Absent = the defaults. */
+  reminders?: ReminderSettings
+  /** Local time HH:MM when it was loaded (the log reminder's clock). Absent = no log reminder. */
+  time?: string
+  /** Last local date a transaction created by the user was seen on the server (or saved on this device). */
+  loggedOn?: string | null
 }
 
 /** Which read keys a failed load must keep: every key (all) or those of the listed scopes. */
@@ -116,7 +124,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 // ---------------------------------------------------------------------------------------------------------
 // Conditions
 // ---------------------------------------------------------------------------------------------------------
-function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring: RecurringData }, items: readonly OutboxItem[], today: string): Notice[] {
+function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring: RecurringData }, items: readonly OutboxItem[], today: string, leadDays: number = DEFAULT_REMINDERS.leadDays): Notice[] {
   const { wallet } = w
   const base = { scope: wallet.id, wallet, walletName: wallet.name, overdue: false, urgent: false }
   const out: Notice[] = []
@@ -152,9 +160,14 @@ function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring:
     }
   }
   // Card interest charges (spec 7.2): exactly what Upcoming & due lists. A snapshot saved before card statements has none until the next load.
+  const statements = new Map<string, readonly Statement[]>()
   if (w.recurring.cards) {
     for (const v of cardViews(w.recurring.cards, w.recurring.accounts, items, wallet.id, today)) {
-      if (!v.ok) continue
+      if (!v.ok) {
+        statements.set(v.account.id, []) // Can't compute: no statement reminder, and never a guess from what is owed
+        continue
+      }
+      statements.set(v.account.id, v.statements)
       for (const c of v.interest.due) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:due`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} is due`, overdue: c.overdue, urgent: c.overdue, date: c.date, target: 'dashboard' })
       for (const c of v.interest.upcoming) out.push({ ...base, key: `${wallet.id}:interest:${c.accountId}:${c.statementDate}:upcoming`, group: 'bills', text: `${interestTitle(v.account.name, c.statementDate)} on ${shortDay(c.date)}`, date: c.date, target: 'dashboard' })
     }
@@ -164,7 +177,12 @@ function walletNotices(w: WalletBaseline & { inputs: DashboardInputs; recurring:
   const dash: DashboardData = projectDashboard(w.inputs, items, wallet.id, today)
   for (const c of dash.creditAttention) {
     if (c.kind === 'over-limit') out.push({ ...base, key: `${wallet.id}:credit-over:${c.accountId}`, group: 'bills', text: `${c.name} is over its credit limit`, urgent: true, date: null, target: 'dashboard' })
-    else out.push({ ...base, key: `${wallet.id}:credit-due:${c.accountId}:${c.dueDate}`, group: 'bills', text: `${c.name}: ${formatPeso(c.owed)} owed. ${c.label}.`, date: c.dueDate, target: 'dashboard' })
+  }
+  // Card due reminder (spec 16, Reminders): replaces the centre's 7-day due notice; Needs attention keeps its 7 days.
+  const credit = projectAccounts(w.inputs, items.filter((i) => i.wallet_id === wallet.id), wallet.id).filter((a) => isCreditType(a.type)).map((a) => ({ id: a.id, name: a.name, dueDay: a.dueDay ?? null, currentBalanceMinor: a.currentBalanceMinor }))
+  for (const r of dueReminders(credit, statements, leadDays, today)) {
+    const what = r.basis.kind === 'statement' ? `${formatPeso(r.basis.left)} left on the ${shortDay(r.basis.statementDate)} statement` : `${formatPeso(r.basis.owed)} owed`
+    out.push({ ...base, key: dueKey(wallet.id, r), group: 'bills', text: `${r.name}: ${what}. ${dueWhen(r.days)}.`, urgent: r.days === 0, date: r.dueDate, target: 'dashboard' })
   }
   for (const l of dash.budgetLines) {
     if (l.status === 'normal') continue
@@ -370,6 +388,10 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[], e
   const notices: Notice[] = []
   const missing: string[] = []
   const scopes: string[] = []
+  // Log reminder (spec 16, Reminders): not about a wallet, so it is listed whatever failed to load.
+  if (b.reminders && b.time && logReminderDue(b.reminders, { today: b.today, time: b.time }, b.loggedOn ?? null, outbox, b.userId)) {
+    notices.push({ key: logKey(b.today), group: 'reminders', scope: REMINDER_SCOPE, text: LOG_TEXT, wallet: null, walletName: LOG_WALLET_LABEL, urgent: false, overdue: false, date: b.today, target: 'log' })
+  }
   if (!b.walletsLoaded) return { notices, missing: ['Your wallets'], retain: { all: true, scopes } }
   for (const w of b.wallets) {
     if (!w.inputs || !w.recurring || w.funds === null || w.events === null) {
@@ -377,7 +399,7 @@ export function buildNotifications(b: Baseline, outbox: readonly OutboxItem[], e
       scopes.push(w.wallet.id)
       continue
     }
-    notices.push(...walletNotices({ ...w, inputs: w.inputs, recurring: w.recurring }, outbox, b.today))
+    notices.push(...walletNotices({ ...w, inputs: w.inputs, recurring: w.recurring }, outbox, b.today, b.reminders?.leadDays))
     if (splitDataMissing({ ...w, inputs: w.inputs })) {
       missing.push(w.wallet.name) // a Split wallet saved before Split mode: never read as settled up
       scopes.push(w.wallet.id)

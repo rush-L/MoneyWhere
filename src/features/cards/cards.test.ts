@@ -4,7 +4,7 @@ import type { NewTransaction } from '../transactions/transaction'
 import { withoutLink } from '../transactions/transaction'
 import {
   cardViews, defaultTrackFrom, handledInterest, interestLinkError, interestMarker, interestPrefill, interestText, isInterestLocked, isInterestPrefill,
-  parseTermsForm, projectCardRows, recentStatements, statementLine, statusText, termsFormValues, withInterestLink, type CardSnapshot, type CardTx,
+  parseTermsForm, planStatementDay, projectCardRows, recentStatements, STATEMENT_DAY_REMOVE, statementLine, statusText, termsFormValues, withInterestLink, type CardSnapshot, type CardTx,
 } from './cards'
 
 const W = 'w1'
@@ -121,5 +121,26 @@ describe('confirm', () => {
     expect(interestMarker({ interest_statement_date: '2026-10-15' })).toBe('Interest · 15 Oct statement')
     expect(isInterestLocked({ interest_statement_date: '2026-10-15' })).toBe(true)
     expect(isInterestLocked({})).toBe(false)
+  })
+})
+
+describe('statement day in the account form (spec 7.2)', () => {
+  const T = '2026-12-05'
+  const terms = { account_id: 'visa', statement_day: 20, track_from: '2026-10-20', rate_bps: 300, min_pct_bps: 500, min_amount_minor: 50000 }
+  it('blank with no terms changes nothing; other types change nothing', () => {
+    expect(planStatementDay('', 'credit_card', 5, undefined, T)).toEqual({ ok: true, action: 'none' })
+    expect(planStatementDay('15', 'loan', 5, undefined, T)).toEqual({ ok: true, action: 'none' })
+  })
+  it('a day with no terms creates terms with only that day and the default Track from', () => {
+    expect(planStatementDay(' 15 ', 'credit_card', 5, undefined, T)).toEqual({ ok: true, action: 'insert', value: { statement_day: 15, track_from: '2026-11-15', rate_bps: null, min_pct_bps: null, min_amount_minor: null } })
+  })
+  it('a changed day keeps rate and minimum and resets Track from; the same day changes nothing', () => {
+    expect(planStatementDay('1', 'credit_card', 5, terms, T)).toEqual({ ok: true, action: 'update', value: { statement_day: 1, track_from: '2026-12-01', rate_bps: 300, min_pct_bps: 500, min_amount_minor: 50000 } })
+    expect(planStatementDay('20', 'credit_card', 5, terms, T)).toEqual({ ok: true, action: 'none' })
+  })
+  it('refused: blank while terms exist, out of range, no due day', () => {
+    expect(planStatementDay('', 'credit_card', 5, terms, T)).toEqual({ ok: false, error: STATEMENT_DAY_REMOVE })
+    for (const bad of ['0', '32', '1.5', 'x']) expect(planStatementDay(bad, 'credit_card', 5, undefined, T).ok).toBe(false)
+    expect(planStatementDay('15', 'credit_card', null, undefined, T)).toEqual({ ok: false, error: 'A statement day needs a due day. Set the due day too.' })
   })
 })

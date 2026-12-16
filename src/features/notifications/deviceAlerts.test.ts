@@ -26,8 +26,8 @@ describe('alert settings', () => {
     expect(parseAlertSettings({ enabled: 'yes', muted: ['bills', 'nope', 3, 'activity'] })).toEqual({ enabled: false, muted: ['bills'] })
     expect(parseAlertSettings({ enabled: true, muted: ['splits', 'budgets'] })).toEqual({ enabled: true, muted: ['budgets', 'splits'] })
   })
-  it('groups are the six condition groups in order; activity is never alerted', () => {
-    expect(ALERT_GROUPS).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits'])
+  it('groups are the seven condition groups in order; activity is never alerted', () => {
+    expect(ALERT_GROUPS).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'reminders'])
   })
   it('setGroup mutes and unmutes one group', () => {
     const muted = setGroup(ON, 'splits', false)

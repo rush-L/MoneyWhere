@@ -28,7 +28,7 @@ const env = (initial: AlertPermission, answer: AlertPermission = initial) => {
 }
 
 describe('DeviceAlertsSection', () => {
-  it('is off by default; turning it on asks for permission, saves and shows the six group switches', async () => {
+  it('is off by default; turning it on asks for permission, saves and shows the seven group switches', async () => {
     const { env: e, request } = env('default', 'granted')
     render(<DeviceAlertsSection userId="u1" env={e} />)
     const box = await screen.findByRole('checkbox', { name: 'Device alerts' })
@@ -40,7 +40,7 @@ describe('DeviceAlertsSection', () => {
     await screen.findByText('On')
     expect(await loadAlertSettings(cache, 'u1')).toEqual({ enabled: true, muted: [] })
     const groups = screen.getByRole('group', { name: 'Alert me about' })
-    expect(groups.querySelectorAll('input[type=checkbox]:checked')).toHaveLength(6)
+    expect(groups.querySelectorAll('input[type=checkbox]:checked')).toHaveLength(7)
   })
 
   it('a group switch mutes that group; turning alerts off keeps the group choice', async () => {

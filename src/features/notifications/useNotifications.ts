@@ -6,6 +6,7 @@ import { loadBaseline } from './notificationData'
 import { activityOnOpen, createNotificationService, loadReadState, saveReadState } from './notificationService'
 import { deliverAlert } from './deviceAlertService'
 import { newForAlert, settleAlerts } from './deviceAlerts'
+import { nextWakeMs, REMINDERS_CHANGED } from './reminders'
 import { buildNotifications, settleRead, unreadNotices, type ActivityState, type Baseline, type Notice, type ReadState } from './notifications'
 
 /** Visibility returns inside this window do not reload (the data was just loaded); opening the centre and syncs always do. */
@@ -13,7 +14,7 @@ const MIN_RELOAD_MS = 10_000
 
 /**
  * Notification centre state (spec 16). Computed when the app opens, when the user returns to it, after a sync or
- * Realtime change (syncedTick), and when the centre opens: no timers. Pending outbox items are applied live by
+ * Realtime change (syncedTick), when the centre opens, and from one timer at the log reminder time or next midnight (spec 16, Reminders). Pending outbox items are applied live by
  * buildNotifications, so a queued confirmation drops its notification at once, like the Upcoming & due card.
  */
 export function useNotifications(userId: string) {
@@ -91,7 +92,7 @@ export function useNotifications(userId: string) {
     const n = ++loadSeq.current // newest load wins
     const scope = scopeRef.current
     loadedAt.current = Date.now()
-    const b = await loadBaseline(cache, supabase, userId, itemsRef.current)
+    const b = await loadBaseline(cache, supabase, userId, itemsRef.current, new Date(), onlineRef.current)
     if (n === loadSeq.current && scope.live) {
       baselineRef.current = b
       setBaseline(b)
@@ -110,6 +111,18 @@ export function useNotifications(userId: string) {
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [refresh])
+  // Reminders (spec 16): a settings change on Profile recomputes at once; one timer recomputes at the log reminder time or the next midnight.
+  useEffect(() => {
+    const onChanged = () => void refresh()
+    window.addEventListener(REMINDERS_CHANGED, onChanged)
+    return () => window.removeEventListener(REMINDERS_CHANGED, onChanged)
+  }, [refresh])
+  const settings = baseline?.reminders
+  useEffect(() => {
+    if (!settings) return
+    const id = window.setTimeout(() => void refresh(), nextWakeMs(settings, new Date()))
+    return () => window.clearTimeout(id)
+  }, [settings, refresh, baseline])
 
   const computed = useMemo(() => (baseline ? buildNotifications(baseline, items, fundEntryItems) : null), [baseline, items, fundEntryItems])
 

@@ -93,7 +93,7 @@ describe('the same figures as the event page', () => {
 
 describe('in the centre', () => {
   it('Events sit between Reserved funds and Activity', () => {
-    expect(GROUP_ORDER.slice(-4)).toEqual(['reserved', 'events', 'splits', 'activity'])
+    expect(GROUP_ORDER.slice(-5)).toEqual(['reserved', 'events', 'splits', 'reminders', 'activity'])
     expect(GROUP_TITLE.events).toBe('Events')
   })
   it('a wallet whose events could not be loaded is left out and named, never "nothing"; one without events asked for is not', () => {

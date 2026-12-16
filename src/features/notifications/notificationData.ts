@@ -14,6 +14,8 @@ import { createWalletService } from '../wallets/walletService'
 import { activeWallets, type Wallet } from '../wallets/wallet'
 import { loadWishlistData } from '../wishlist/wishlistData'
 import type { Baseline, WalletBaseline } from './notifications'
+import { localTime } from './reminders'
+import { loadLoggedOn, loadReminderSettings } from './reminderService'
 
 /**
  * Server baselines for the centre, from the loaders the Dashboard, the Upcoming & due card and the Wishlist already use
@@ -21,14 +23,19 @@ import type { Baseline, WalletBaseline } from './notifications'
  * snapshot comes back null and is reported as missing, never as "nothing due". Never throws. Pending outbox items are
  * NOT applied here; buildNotifications does that on every render, like the pages do.
  */
-export async function loadBaseline(cache: Cache | null, client: SupabaseClient, userId: string, outbox: readonly OutboxItem[], now = new Date()): Promise<Baseline> {
+export async function loadBaseline(cache: Cache | null, client: SupabaseClient, userId: string, outbox: readonly OutboxItem[], now = new Date(), online = true): Promise<Baseline> {
   const today = todayLocal(now)
   const month = currentMonth(now)
+  // Reminders (spec 16): this device's settings, and whether a transaction was recorded today (asked only when the log reminder could show).
+  const reminders = await loadReminderSettings(cache, userId)
+  const time = localTime(now)
+  const loggedOn = reminders.log.enabled && time >= reminders.log.time ? await loadLoggedOn(cache, client, userId, today, now, online) : null
+  const extra = { reminders, time, loggedOn }
   let wallets: Wallet[]
   try {
     wallets = (await readThrough(cache, walletsKey(userId), () => createWalletService(client).list(userId))).data
   } catch {
-    return { userId, today, walletsLoaded: false, wallets: [], wishlist: null }
+    return { userId, today, walletsLoaded: false, wallets: [], wishlist: null, ...extra }
   }
   const dashboards = createDashboardServiceFor(client)
   const [perWallet, wishlist] = await Promise.all([
@@ -47,5 +54,5 @@ export async function loadBaseline(cache: Cache | null, client: SupabaseClient, 
     })),
     loadWishlistData(cache, client, userId, outbox).then((r) => r.data, () => null),
   ])
-  return { userId, today, walletsLoaded: true, wallets: perWallet, wishlist }
+  return { userId, today, walletsLoaded: true, wallets: perWallet, wishlist, ...extra }
 }
