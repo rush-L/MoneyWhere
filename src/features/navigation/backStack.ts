@@ -79,57 +79,95 @@ export function createBackStack(clock: () => number = Date.now, exitWindowMs = E
 export type BackStack = ReturnType<typeof createBackStack>
 export const backStack: BackStack = createBackStack()
 
-interface GuardState { mwGuard?: boolean; mwBase?: boolean }
+/** Guard entries kept above the base entry, refilled on each tap or key press. */
+export const GUARD_DEPTH = 5
+
+interface GuardState { mwGuard?: boolean; mwBase?: boolean; mwDepth?: number }
+
+/** 0 = base entry, 1.. = guard entries, undefined = not ours. States written before depths were stored count as 0 / 1. */
+function depthOf(s: GuardState | null): number | undefined {
+  if (!s) return undefined
+  if (typeof s.mwDepth === 'number') return s.mwDepth
+  if (s.mwBase) return 0
+  if (s.mwGuard) return 1
+  return undefined
+}
 
 /**
- * Keeps exactly one guard entry above the base entry. A Back press lands on the base entry (popstate); the decision runs and
- * the guard is pushed again. After the "press back again" hint the guard is NOT pushed: the app then sits on its base entry,
- * so a second press within the window leaves the app natively (a web app cannot close itself, and history.back() from the
- * first entry of a standalone window does nothing). The guard is re-armed when the window ends or on the next tap or key.
- * Overlays closed by their own controls need no history work: there is only ever the one entry. A reload keeps the existing
- * guard (history.state survives it), so none is added twice. Other history writers must keep `history.state` when they
- * replaceState. Popstates of other entries (hash links) are ignored.
+ * Keeps guard entries above the base entry. A Back press lands on the entry below (popstate) and the decision runs.
+ *
+ * Chrome skips, on Back, any entry that was current when the page added an entry without a user activation since the last
+ * Back. So the guards are not re-pushed after a press: up to GUARD_DEPTH of them are pushed during a tap or key press
+ * (`pointerup`/`keydown` carry the activation), and each Back press uses one. Only when they run out without a tap is one
+ * pushed again as a best effort.
+ *
+ * After the "press back again" hint the app jumps to its base entry and pushes nothing, so a second press within the window
+ * leaves the app natively (a web app cannot close itself, and history.back() from the first entry of a standalone window
+ * does nothing). The window ends after `exitWindowMs` (one guard is pushed again) or on the next tap or key (guards refilled).
+ * Overlays closed by their own controls need no history work. A reload keeps the existing entries (history.state survives
+ * it), so none are added twice. Other history writers must keep `history.state` when they replaceState. Popstates of other
+ * entries (hash links) are ignored.
  */
-export function installBackGuard(nav: BackStack, hooks: { goTo: (page: string) => void; showHint: () => void; hideHint?: () => void }, win: Window = window, exitWindowMs = EXIT_WINDOW_MS): () => void {
+export function installBackGuard(nav: BackStack, hooks: { goTo: (page: string) => void; showHint: () => void; hideHint?: () => void }, win: Window = window, exitWindowMs = EXIT_WINDOW_MS, guardDepth = GUARD_DEPTH): () => void {
   const h = win.history
   const url = () => win.location.pathname + win.location.search + win.location.hash
-  const state = (): GuardState | null => h.state as GuardState | null
-  if (!state()?.mwGuard) {
-    h.replaceState({ ...(state() ?? {}), mwBase: true }, '')
-    h.pushState({ mwGuard: true }, '', url())
+  const depth = () => depthOf(h.state as GuardState | null)
+  const push = (d: number) => h.pushState({ mwGuard: true, mwDepth: d } satisfies GuardState, '', url())
+  if (depth() === undefined) {
+    h.replaceState({ ...((h.state as object | null) ?? {}), mwBase: true, mwDepth: 0 }, '')
+    push(1)
   }
   let timer: ReturnType<typeof setTimeout> | undefined
-  /** Pushes the guard again when the app sits unguarded on its base entry (only during the exit window). */
-  const arm = () => {
+  let exitWindow = false
+  /** Set while our own jump to the base entry is on its way, so its popstate is not taken for a press. */
+  let jumping = false
+  const endWindow = () => {
     clearTimeout(timer)
     timer = undefined
-    if (!state()?.mwBase) return
+    if (!exitWindow) return
+    exitWindow = false
     nav.clearHint()
     hooks.hideHint?.()
-    h.pushState({ mwGuard: true }, '', url())
+  }
+  /** Window over without a tap: one guard again (no activation, so Chrome may still skip it until the next tap). */
+  const onWindowEnd = () => {
+    endWindow()
+    if (depth() === 0) push(1)
   }
   const onPop = (e: PopStateEvent) => {
-    const s = e.state as GuardState | null
-    if (!s?.mwBase) return
+    const d = depthOf(e.state as GuardState | null)
+    if (d === undefined) return
+    if (jumping && d === 0) { jumping = false; return }
+    jumping = false
     const r = nav.handleBack()
-    if (r.action === 'exit') return // stay unguarded: the next press leaves the app
-    if (r.action === 'exit-hint') {
-      hooks.showHint()
-      clearTimeout(timer)
-      timer = setTimeout(arm, exitWindowMs)
+    if (r.action === 'exit' || r.action === 'exit-hint') {
+      if (r.action === 'exit-hint') {
+        exitWindow = true
+        hooks.showHint()
+        clearTimeout(timer)
+        timer = setTimeout(onWindowEnd, exitWindowMs)
+      }
+      // Sit unguarded on the base entry: the next press leaves the app.
+      if (d > 0) { jumping = true; h.go(-d) }
       return
     }
-    h.pushState({ mwGuard: true }, '', url())
+    if (d === 0) push(1) // guards used up without a tap
     if (r.action === 'dashboard' && r.page) hooks.goTo(r.page)
   }
-  const onActivity = () => { if (timer !== undefined) arm() }
+  /** A tap or key press: ends the exit window and refills the guards while the activation lets Chrome keep them. */
+  const onActivity = () => {
+    endWindow()
+    const d = depth()
+    if (d === undefined) return
+    for (let i = d + 1; i <= guardDepth; i++) push(i)
+  }
   win.addEventListener('popstate', onPop)
-  win.addEventListener('pointerdown', onActivity, true)
+  win.addEventListener('pointerup', onActivity, true)
   win.addEventListener('keydown', onActivity, true)
   return () => {
     clearTimeout(timer)
     win.removeEventListener('popstate', onPop)
-    win.removeEventListener('pointerdown', onActivity, true)
+    win.removeEventListener('pointerup', onActivity, true)
     win.removeEventListener('keydown', onActivity, true)
   }
 }

@@ -2,16 +2,25 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Back button: exit notice skipped after presses in a row (2026-12-16)
+
+Fix for spec section 4.2, no rule change. **State: committed on branch `batch/53`, not pushed; not verified on an Android device. No migration, no data change.**
+
+- **Bug (reported on production, Android PWA):** Back worked through screens, but the app sometimes closed without *Press back again to exit*. Chrome skips on Back any history entry that was current when the page added an entry without a user tap since the last Back. The guard was pushed again inside each Back press, so after two presses in a row (e.g. Back from a wallet, then Back on the Dashboard) Chrome skipped the base entry and left the app.
+- **How:** `installBackGuard` now keeps up to 5 guard entries (`GUARD_DEPTH`, state `mwDepth`), refilled on `pointerup` / `keydown`, when the tap's activation lets Chrome keep them; each Back press uses one and nothing is pushed then. On the exit notice the app jumps to its base entry (`history.go(-depth)`, that popstate ignored), so the next press still leaves the app. Only when the guards run out without a tap is one pushed again (best effort). Old reload state (`mwGuard` / `mwBase` without a depth) is still recognised. The re-arm listener moved from `pointerdown` to `pointerup`, since a touch gives no activation at `pointerdown`.
+- **Tests:** `backStack.test.ts` guard tests rewritten (refill once to the cap, presses in a row push nothing, one push when used up, jump to base on the notice and its popstate ignored, window end, tap during the window).
+- **Not verified:** a real Android PWA. Reason: no device here.
+
 ## Back button in the installed app (2026-12-16)
 
-Implements spec section 4.2. **State: local only on branch `batch/52`, not committed or pushed; not verified on DEV or on an Android device. No migration, no data change.**
+Implements spec section 4.2. **State: merged as PR #56 (main a1527ba) 2026-12-16 and deployed to production; Back through screens confirmed by the user on an Android PWA, where the exit notice was sometimes skipped (fixed above). No migration, no data change.**
 
 - **Bug:** in the installed PWA, Back closed the app from any screen: tabs, sub-pages and overlays are React state and the window had a single history entry.
 - **Rules:** Back closes the top overlay (a non-dismissible dialog swallows it), else runs the innermost sub-page's Back button, else returns to the previous main tab (Dashboard when none), else on the Dashboard shows *Press back again to exit* for about 2 seconds, and a second press in that time leaves the app.
 - **How:** one sentinel history entry above the base entry (`installBackGuard`); each Back lands on the base, `handleBack` decides, and the guard is pushed again. After the exit notice the guard is left off for the 2 seconds, so the second press leaves the app natively (a web app cannot close itself, and `history.back()` from a standalone window's first entry does nothing); it is re-armed when the time is up or on the next tap or key. Overlays closed by their own controls need no history work. The guard survives a reload and keeps the URL (the `#/join/<token>` link still works); the two `replaceState` calls that dropped state (`closeInvite`, voice launch in `WalletsPage`) now keep `history.state`.
 - **Code:** new `src/features/navigation/` (`backStack.ts`, `useBackLayer.ts`, `BackGuard.tsx`) and `src/ui/Toast.tsx` (+ `.toast` CSS, above the bottom nav with the safe-area inset, beside the sidebar from 1024px). `Dialog`, the notification panel and `PageHeader` (with `onBack`) register a layer; `App.tsx` shares one `navigate` between the nav buttons and Back.
 - **Tests:** `backStack.test.ts` (decisions, tab history and cap, exit window, guard push, no double push on reload, re-push, unguarded exit window, re-arm after the window and on a tap), `useBackLayer.test.tsx` (stacked dialogs, non-dismissible, own-control close, nested sub-pages by document order), and a Dialog popstate test in `Dialog.test.tsx`.
-- **Not verified:** a real Android PWA and desktop browser run. Reason: local only so far.
+- **Not verified at the time:** a real Android PWA and desktop browser run.
 
 ## Transfer to another wallet (2026-12-16)
 
