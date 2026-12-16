@@ -82,6 +82,8 @@ describe('the To wallet choice', () => {
     await waitFor(() => expect([...(screen.getByLabelText('To Account') as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Choose…', 'BPI']))
     expect([...(screen.getByLabelText('From Account') as HTMLSelectElement).options].map((o) => o.text.replace(/ \(.*/, ''))).toEqual(['Choose…', 'GCash', 'Visa'])
     expect(screen.getByText('Needs a connection. The amount, date and note are visible to members of both wallets.')).toBeTruthy()
+    // Receipts are not available on a transfer to another wallet (spec 10.1).
+    expect(screen.queryByRole('button', { name: 'Add receipt' })).toBeNull()
   })
 
   it('saves with one server call: the device-generated link id, the two accounts, amount, date and note; no outbox item', async () => {

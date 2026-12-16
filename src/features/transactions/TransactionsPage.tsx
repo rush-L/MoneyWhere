@@ -822,7 +822,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
             </Field>
             {walletChoice && (
               <Field label="To wallet">
-                <select value={toOther ? toWalletId : ''} onChange={(e) => { setToWalletId(e.target.value); setOtherAccounts(null); setOtherError(null); setForm({ ...form, destinationAccountId: '' }) }} disabled={busy}>
+                <select value={toOther ? toWalletId : ''} onChange={(e) => { setToWalletId(e.target.value); setPicked([]); setOtherAccounts(null); setOtherError(null); setForm({ ...form, destinationAccountId: '' }) }} disabled={busy}>
                   <option value="">This wallet</option>
                   {otherWallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
@@ -885,7 +885,7 @@ export function TransactionsPage({ wallet, userId, voice = false, onVoiceHandled
                 onChanged={receipts.reload}
               />
             )}
-            {!editing && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} onPreparing={setPreparingReceipts} resetKey={receiptReset} />}
+            {!editing && !toOther && receipts.service && !archived && <PickReceipts picked={picked} onChange={setPicked} online={online} busy={busy} canKeep={receiptsAvailable && !!keepReceipts} onPreparing={setPreparingReceipts} resetKey={receiptReset} />}
             {formError && <p role="alert" className="error">{formError}</p>}
             <div className="sheet-actions">
               <Button type="submit" disabled={busy || (!editing && preparingReceipts) || (toOther && (!online || !otherAccounts))}>{busy ? (uploadingReceipts ? 'Adding receipts…' : 'Saving…') : !editing && preparingReceipts ? 'Preparing receipts…' : editing ? 'Save Changes' : instOn ? 'Add and create plan' : transfer ? 'Add Transfer' : 'Add Transaction'}</Button>
