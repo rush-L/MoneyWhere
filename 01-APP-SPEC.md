@@ -377,7 +377,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days, and so does the notification centre (section 16). Reminders by push or email stay deferred.
 
-**Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10). The same label applies when the money comes from an account of **another wallet** (*Payment · from Household*, section 10.1).
+**Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10). The same label applies when the money comes from an account of **another wallet** (section 10.1): a member of both wallets sees *Payment · GCash → Visa · Household*, a member of only this wallet sees *Payment · from Alice (another wallet)*.
 
 **Installments and loan schedules** are in section 9.5.
 
