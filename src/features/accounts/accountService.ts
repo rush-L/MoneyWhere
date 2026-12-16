@@ -22,9 +22,10 @@ export function createAccountService(client: SupabaseClient) {
       return (data as AccountSummaryRow[]).map(accountFromSummary)
     },
     /** Currency is not sent: the database derives it from the wallet. */
-    async create(walletId: string, a: NewAccount): Promise<void> {
+    async create(walletId: string, a: NewAccount): Promise<string> {
+      const id = crypto.randomUUID()
       const { error } = await client.from('accounts').insert({
-        id: crypto.randomUUID(),
+        id,
         wallet_id: walletId,
         name: a.name,
         type: a.type,
@@ -34,6 +35,7 @@ export function createAccountService(client: SupabaseClient) {
         due_day: a.dueDay,
       })
       if (error) fail('Could not create the account. Please try again.', error)
+      return id
     },
     /** RLS hides rows from non-owners, so "no row updated" is reported as a permission problem. */
     async update(a: Account, v: NewAccount): Promise<void> {

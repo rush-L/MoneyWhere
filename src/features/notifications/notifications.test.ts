@@ -93,14 +93,23 @@ describe('budgets: Warning and Exceeded at the edges', () => {
 
 describe('credit accounts (spec 7.1)', () => {
   const run = (a: Account[]) => build(base([forWallet(inputs({ accounts: a }))])).notices
-  it('lists a card with something owed whose due date is within 7 days, with the Dashboard wording', () => {
+  it('lists a card with something owed whose due date is within the lead time, with the Dashboard wording', () => {
     const [x] = run([card({ currentBalanceMinor: -1200000, dueDay: 8 })])
     expect(x!.text).toBe(`Visa: ${formatPeso(1200000)} owed. Due in 3 days.`)
     expect(x!.key).toBe('w1:credit-due:visa:2026-12-08')
   })
-  it('the 7-day edge: due in 7 days is listed, in 8 days is not', () => {
-    expect(run([card({ currentBalanceMinor: -100, dueDay: 12 })])).toHaveLength(1)
-    expect(run([card({ currentBalanceMinor: -100, dueDay: 13 })])).toHaveLength(0)
+  it('the lead-time edge (spec 16, Reminders): default 3 days lists due in 3 days, not in 4 (Needs attention keeps 7)', () => {
+    expect(run([card({ currentBalanceMinor: -100, dueDay: 8 })])).toHaveLength(1)
+    expect(run([card({ currentBalanceMinor: -100, dueDay: 9 })])).toHaveLength(0)
+  })
+  it('a lead time of 7 lists due in 7 days, not in 8', () => {
+    const lead7 = (a: Account[]) => build({ ...base([forWallet(inputs({ accounts: a }))]), reminders: { log: { enabled: false, time: '20:00' }, leadDays: 7 } }).notices
+    expect(lead7([card({ currentBalanceMinor: -100, dueDay: 12 })])).toHaveLength(1)
+    expect(lead7([card({ currentBalanceMinor: -100, dueDay: 13 })])).toHaveLength(0)
+  })
+  it('on the due day the reminder is a new key and urgent', () => {
+    const [x] = run([card({ currentBalanceMinor: -100, dueDay: 5 })])
+    expect(x).toMatchObject({ key: 'w1:credit-due:visa:2026-12-05:today', urgent: true, text: `Visa: ${formatPeso(100)} owed. Due today.` })
   })
   it('only while owed: a paid-off or in-credit account is not listed', () => {
     expect(run([card({ currentBalanceMinor: 0, dueDay: 8 })])).toEqual([])
@@ -389,7 +398,7 @@ describe('reserved funds (spec 12.3 and 16)', () => {
     expect(groups.lastIndexOf('wishlist')).toBeLessThan(groups.indexOf('reserved'))
     const reserved = build(b).notices.filter((x) => x.group === 'reserved')
     expect(reserved.map((x) => x.urgent)).toEqual([true, false]) // the overdue scheduled reserve before "fully reserved"
-    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'activity'])
+    expect(GROUP_ORDER).toEqual(['bills', 'budgets', 'wishlist', 'reserved', 'events', 'splits', 'reminders', 'activity'])
     expect(GROUP_TITLE.reserved).toBe('Reserved funds')
   })
 })

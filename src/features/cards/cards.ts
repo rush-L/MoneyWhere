@@ -250,3 +250,32 @@ export const interestLinkError = (p: Pick<InterestPrefill, 'interestAccountId' |
 
 export const interestPrefillNote = (p: Pick<InterestPrefill, 'cardName' | 'statementDate'>) =>
   `Confirming interest for the ${shortDay(p.statementDate)} statement of ${p.cardName}. Change the amount to match your bank's statement; pick a category.`
+
+// ---------------------------------------------------------------------------------------------------------
+// Statement day in the account form (spec 7.2, Statement day in the account form)
+// ---------------------------------------------------------------------------------------------------------
+export type StatementDayPlan =
+  | { ok: true; action: 'none' }
+  | { ok: true; action: 'insert' | 'update'; value: Omit<CardTermsRow, 'account_id'> }
+  | { ok: false; error: string }
+
+export const STATEMENT_DAY_REMOVE = 'Turn off card terms to remove the statement day.'
+
+/**
+ * What saving the account form does to the card terms. A Credit Card only: blank with no terms does nothing; a day with no
+ * terms creates terms with only that day and the default Track from; a changed day changes it and resets Track from; the
+ * same day changes nothing; blank while terms exist is refused. A statement day needs a due day.
+ */
+export function planStatementDay(text: string, type: string, dueDay: number | null, terms: CardTermsRow | undefined, today: string): StatementDayPlan {
+  if (type !== 'credit_card') return { ok: true, action: 'none' }
+  const t = text.trim()
+  if (!t) return terms ? { ok: false, error: STATEMENT_DAY_REMOVE } : { ok: true, action: 'none' }
+  const day = Number(t)
+  if (!/^\d{1,2}$/.test(t) || day < 1 || day > 31) return { ok: false, error: 'Statement day must be a day of the month, 1 to 31.' }
+  if (dueDay === null) return { ok: false, error: 'A statement day needs a due day. Set the due day too.' }
+  if (terms?.statement_day === day) return { ok: true, action: 'none' }
+  const trackFrom = statementOnOrBefore(day, today)
+  return terms
+    ? { ok: true, action: 'update', value: { statement_day: day, track_from: trackFrom, rate_bps: terms.rate_bps, min_pct_bps: terms.min_pct_bps, min_amount_minor: terms.min_amount_minor } }
+    : { ok: true, action: 'insert', value: { statement_day: day, track_from: trackFrom, rate_bps: null, min_pct_bps: null, min_amount_minor: null } }
+}

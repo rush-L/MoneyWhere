@@ -43,7 +43,7 @@ const owes = (date: string): SplitBaseline => ({ expenses: [exp('t1', 'bella', d
 
 describe('group', () => {
   it('Splits is after Events and before Activity', () => {
-    expect(GROUP_ORDER.slice(-3)).toEqual(['events', 'splits', 'activity'])
+    expect(GROUP_ORDER.slice(-4)).toEqual(['events', 'splits', 'reminders', 'activity'])
     expect(GROUP_TITLE.splits).toBe('Splits')
   })
 })

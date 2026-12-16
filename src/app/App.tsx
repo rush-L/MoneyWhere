@@ -76,6 +76,7 @@ function Shell() {
     setQuickAdd(null)
     setConfirm(null)
     if (note.target === 'wishlist') setPage('wishlist')
+    else if (note.target === 'log') setPage('wallets') // the log reminder: where transactions are added (spec 16)
     else if ((note.target === 'dashboard' || note.target === 'reserved' || note.target === 'balances' || note.target === 'event') && note.wallet) {
       // 'reserved': the same Reserved view a tap on the Dashboard's Reserved figure opens (spec 16)
       setDashTarget({ walletId: note.wallet.id, n: ++nonce.current, reserved: note.target === 'reserved', balances: note.target === 'balances', eventId: note.target === 'event' ? note.eventId : undefined }) // 'event': that event's page (spec 16)

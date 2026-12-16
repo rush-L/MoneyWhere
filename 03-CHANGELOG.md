@@ -2,6 +2,20 @@
 
 Newest first. Records implemented changes and architectural decisions.
 
+## Log reminder and card due reminder (2026-12-16)
+
+Implements spec section 16 *Reminders* and the statement day in the account form (section 7.2); sections 7.1, 21 and 25 updated. **State: branch `batch/54`, pushed for review; not verified on DEV or a device. No migration, no policy change.**
+
+- **Rules (user-picked):** delivery through the notification centre and device alerts while the app runs (web push promoted next, not built); settings **per user and per device** (IndexedDB `${userId}:reminders`, purged on sign-out); due lead time chosen on the device (1/3/5/7 days, default 3) plus the due day itself; statement and due date stay fixed days of the month (existing `card_terms.statement_day` and `accounts.due_day`); shared-wallet cards remind every current member; the new reminder **replaces** the centre's 7-day due notice (Dashboard *Needs attention* and the due label keep 7 days).
+- **Log reminder:** on/off + time (default off, 20:00). Listed in a new *Reminders* group (after Splits) as *Time to log today's transactions*, from the chosen time while nothing was recorded today: an outbox create of today (any status), a server check (`transactions.id` where `created_by` = user and `created_at` ≥ local midnight, `limit 1`, normal RLS) or today's saved answer (`${userId}:logged-on`). Offline with nothing known it is listed. One key per day. Tap opens the Wallets tab.
+- **Card due reminder:** `dueReminders` (pure). Statement cards: what is left on the statement due that date (*Visa: ₱X left on the 20 Nov statement. Due in 3 days.*), none when paid in full or nothing to pay; other credit accounts: owed-based as before. The due day adds a new `:today` key (urgent); the days before keep the old key, so read notices stay read.
+- **Timer:** `useNotifications` reloads at the next of the log time and local midnight (`nextWakeMs`), and at once when Profile saves the settings (`moneywhere:reminders-changed`). The spec's "no timer" line now names this one timer.
+- **Account form:** *Statement day* next to the due day for a Credit Card (`planStatementDay`): creates terms with only the day (no rate/minimum), changes the day and resets Track from, refuses emptying while terms exist, needs a due day. Saved after the account; a terms failure keeps the account and says so. `accountService.create` now returns the new id. The account card shows *Statement on day 20 · Due on day 28 of the month*.
+- **Profile:** new *Reminders on this device* section (checkbox, time input, lead-time select). Device alerts gain a *Reminders* group switch; alert text is still counts only.
+- **Tests:** `reminders.test.ts`, `reminderService.test.ts`, `RemindersSection.test.tsx`, `useNotificationsReminders.test.tsx`, `planStatementDay` cases in `cards.test.ts`; existing group-order, lead-time and alert-group tests updated. Full suite 214 files, 3977 tests passed (one unrelated affordability UI test failed once under load and passed alone and on the rerun). Typecheck, lint and build clean.
+- **UI check:** the new section, account card line, statement-day field and reminder notices rendered in a temporary local harness with made-up data and the app CSS (removed afterwards): no horizontal overflow and no control under 44 px at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px.
+- **Not verified:** the signed-in app on DEV, device alerts from a backgrounded installed PWA (Android/iOS), the timer firing in a real background tab, and the account-form statement-day save against Supabase. Reason: no DEV session in this run; the save reuses the existing card-terms service and RLS.
+
 ## Back button: exit notice skipped after presses in a row (2026-12-16)
 
 Fix for spec section 4.2, no rule change. **State: committed on branch `batch/53`, not pushed; not verified on an Android device. No migration, no data change.**

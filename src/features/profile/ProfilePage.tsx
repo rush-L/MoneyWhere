@@ -15,6 +15,7 @@ import { ExportSection } from '../export/ExportSection'
 import { DeleteAccountSection } from '../account/DeleteAccountSection'
 import { AppearanceSection } from '../appearance/AppearanceSection'
 import { DeviceAlertsSection } from '../notifications/DeviceAlertsSection'
+import { RemindersSection } from '../notifications/RemindersSection'
 
 export function ProfilePage({ userId, email }: { userId: string; email: string | undefined }) {
   const service = useMemo(() => (supabase ? createProfileService(supabase) : null), [])
@@ -134,6 +135,9 @@ export function ProfilePage({ userId, email }: { userId: string; email: string |
       </div>
       <div className="card">
         <DeviceAlertsSection userId={userId} />
+      </div>
+      <div className="card">
+        <RemindersSection userId={userId} />
       </div>
       <div className="card">
         <ExportSection userId={userId} />

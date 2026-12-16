@@ -25,7 +25,7 @@ const LIMIT_BADGE: Record<LimitStatus, { tone: Tone; label: string }> = {
  * come from the finance domain. `pendingOnly`: no server transaction yet, but queued ones use it, so the badge must not
  * say "saved". `children` is the slot for the owner's actions.
  */
-export function AccountCard({ account: a, pendingOnly, today = todayLocal(), installmentsLeft, reserved, children }: { account: Account; pendingOnly: boolean; today?: string; /** Reserved on this asset account (spec 12.3): shown when it holds a fund. Undefined = none or unknown. */ reserved?: number; /** Credit and loan accounts with an active installment plan (spec 9.5): the schedule's remaining amount. A schedule figure only; the balance above is what is owed. */ installmentsLeft?: number; children?: ReactNode }) {
+export function AccountCard({ account: a, pendingOnly, today = todayLocal(), installmentsLeft, reserved, statementDay, children }: { account: Account; pendingOnly: boolean; today?: string; /** A card's statement day from its card terms (spec 7.2). */ statementDay?: number | null; /** Reserved on this asset account (spec 12.3): shown when it holds a fund. Undefined = none or unknown. */ reserved?: number; /** Credit and loan accounts with an active installment plan (spec 9.5): the schedule's remaining amount. A schedule figure only; the balance above is what is owed. */ installmentsLeft?: number; children?: ReactNode }) {
   const belowZero = isBelowZeroAsset(a)
   const credit = isCreditType(a.type)
   const limit = credit && a.type === 'credit_card' && a.creditLimitMinor ? creditLimitInfo(a.creditLimitMinor, a.currentBalanceMinor) : null
@@ -54,7 +54,7 @@ export function AccountCard({ account: a, pendingOnly, today = todayLocal(), ins
         </div>
       )}
       {credit && a.dueDay != null && (
-        <small className="account-due">Due on day {a.dueDay} of the month{due && <> · <b>{due}</b></>}</small>
+        <small className="account-due">{statementDay != null && <>Statement on day {statementDay} · </>}Due on day {a.dueDay} of the month{due && <> · <b>{due}</b></>}</small>
       )}
       <small className="account-opening">Opening balance {credit && a.openingBalanceMinor !== 0 ? <CreditAmount balance={a.openingBalanceMinor} /> : <Money minor={a.openingBalanceMinor} />}</small>
       {(belowZero || a.hasTransactions || pendingOnly) && (
