@@ -188,7 +188,7 @@ Archiving is a reversible, **wallet-wide** read-only state for transactions. It 
 
 - **Who:** the owner only archives and unarchives. Both actions need a connection and are never queued in the offline outbox. The server records the state as `wallets.archived_at` (null means active).
 - **Blocked while archived (server-enforced):**
-  - creating, editing or deleting transactions, online or replayed from the offline outbox
+  - creating, editing or deleting transactions, online or replayed from the offline outbox; this includes a **transfer to another wallet** (section 10.1), which is refused while **either** of its two wallets is archived
   - creating invitations and accepting them. Archiving revokes every open invitation in the same server transaction. Unarchiving does not restore them; the owner creates new ones.
 - **Still allowed while archived:**
   - viewing everything, for all members
@@ -220,8 +220,10 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 | View wallet, accounts, categories, budgets, transactions, co-members | Yes | Yes |
 | Add transactions | Yes | Yes |
 | Edit / delete **own** transactions (`created_by` = self) | Yes | Yes |
-| Edit / delete **another member's** transaction | Yes | No |
-| Edit / delete a transaction whose `created_by` is anonymized (former account) | Yes | No |
+| Edit / delete **another member's** transaction | Yes (not a transfer to another wallet, section 10.1) | No |
+| Edit / delete a transaction whose `created_by` is anonymized (former account) | Yes (not a transfer to another wallet) | No |
+| Record a **transfer to another wallet** (section 10.1) | Yes, if they are also a current member of that wallet | Yes, if they are also a current member of that wallet |
+| Edit / delete a **transfer to another wallet** (section 10.1) | Only the person who recorded it, and only while a current member of **both** wallets. An owner cannot, unless they recorded it | Only the person who recorded it, and only while a current member of **both** wallets |
 | Manage accounts, categories (including archive and colour, section 11.2), budgets (including budget rollover, section 12.1) | Yes | No |
 | Create recurring rules (section 9.3) | Yes | Yes |
 | Edit / pause / delete **own** recurring rules | Yes | Yes |
@@ -261,7 +263,7 @@ Every wallet has **exactly one Owner** at all times, plus zero or more Members. 
 
 Members cannot modify another member's transactions unless a future permission system grants it.
 
-While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5), and the owner cannot change its mode. Settlements can still be recorded and deleted, except a settlement with a transfer (section 9.6). Every other row of the table is unchanged.
+While a wallet is archived, nobody (Owner or Member) can add, edit or delete its transactions, create invitations, or join it (section 5), and the owner cannot change its mode. Settlements can still be recorded and deleted, except a settlement with a transfer (section 9.6). A transfer to another wallet is refused while either wallet is archived (section 10.1). Every other row of the table is unchanged.
 
 ## 6.2 Invitations
 
@@ -300,6 +302,7 @@ Owner creates invite → secure random token → link shared by owner
 - Members of a wallet can see each other's **display name** and **avatar URL** (if present) and nothing else. Email addresses, authentication identifiers and other profile fields are never exposed to co-members.
 - When a user's membership ends (left or removed), their profile is no longer visible to that wallet. Historical `created_by` / `paid_by_user_id` references remain, and the UI shows **Former member**. A profile is never exposed merely because a historical record references it.
 - The UI shows the member's name wherever the member can be safely identified (replacing any generic "Another member" label).
+- A **transfer to another wallet** (section 10.1) shows a member of only one of its two wallets the **recorder's** name, who is a co-member of that wallet, and nothing else about the other wallet.
 
 ---
 
@@ -374,7 +377,7 @@ Due day           Credit Card and Loan; day of the month, 1 to 31
 
 **Advisory only.** Nothing is ever blocked: an expense that takes a card over its limit saves normally, and the status shows afterwards. The Dashboard's *Needs attention* list includes cards over their limit, and credit accounts with something owed whose next due date is within 7 days, and so does the notification centre (section 16). Reminders by push or email stay deferred.
 
-**Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10).
+**Payments.** A transfer whose destination is a credit account is labelled **Payment** in the transaction list (for example *Payment · BPI → Visa*). It is still a transfer in every rule and figure (section 10). The same label applies when the money comes from an account of **another wallet** (*Payment · from Household*, section 10.1).
 
 **Installments and loan schedules** are in section 9.5.
 
@@ -478,7 +481,7 @@ Transfers In
 Transfers Out
 ```
 
-Transfers must not be treated as spending.
+Transfers must not be treated as spending. A **transfer to another wallet** (section 10.1) counts in each wallet's account as a transfer out (the sending wallet) or a transfer in (the receiving wallet).
 
 **Sign convention for credit accounts.** The formula is the same for every account type, and balances are signed. For a Credit Card or Loan, a **negative balance is the amount owed**:
 
@@ -500,6 +503,8 @@ For one wallet, from the account balances above:
 Change note: Total Balance used to include credit and loan accounts. It now covers asset accounts only, and the old all-accounts figure is shown as Net Worth.
 
 All three are integer minor units, computed and never stored. Budgets, Monthly Income, Total Spent and the other spending figures are unchanged: a card expense is spending when it is made, and a payment is a transfer, never spending.
+
+A **transfer to another wallet** (section 10.1) changes **one account in each wallet**, so the sending wallet's Net Worth falls and the receiving wallet's Net Worth rises by the amount (money really left or arrived). Total Balance moves only on the side whose account is an asset account; into a card or loan, Owed falls instead. With both wallets selected in Reports the two sides cancel (section 13.1).
 
 ---
 
@@ -525,6 +530,7 @@ created_by                (system-set audit and authorization identity)
 recurring_rule_id         (optional; set only when confirming a recurring occurrence, never changed, section 9.3)
 occurrence_date           (set together with recurring_rule_id)
 Split                     (optional; expense and income only, section 9.6)
+wallet_transfer_id        (set only on a transfer to another wallet, with wallet_transfer_leg out | in; never changed, section 10.1)
 ```
 
 Receipts (photos or PDFs) can be attached while adding a transaction or to a saved one (section 9.7).
@@ -559,7 +565,7 @@ Search and filtering operate over the wallet's **already-loaded** transactions, 
 - **Search** (case-insensitive substring): note, account name, category name (expense or income, including its parent category), payer/member name, transaction type.
 - **Filters:** date (single day or range), category, payer/member, account, transaction type.
 - Different filters combine with **AND**. Multiple values selected within one filter combine with **OR**. Search combines with filters by AND.
-- A transfer matches an account filter on either its source or its destination account.
+- A transfer matches an account filter on either its source or its destination account. A transfer to another wallet has one account in each wallet, so it matches on that wallet's own account.
 - **Empty state:** when nothing matches, show a "no matching transactions" state with a *Clear filters* action. A wallet with no transactions at all keeps its normal empty state.
 
 ## 9.3 Recurring transactions
@@ -571,7 +577,7 @@ A **recurring rule** describes a transaction that repeats, such as rent, a salar
 ```text
 Type                      income, expense or transfer
 Amount                    greater than zero, integer minor units
-Account                   (a transfer also has a distinct destination account in the same wallet)
+Account                   (a transfer also has a distinct destination account in the same wallet; a rule never transfers to another wallet, section 25)
 Category                  required for expense; optional for income; none for a transfer
 Who Paid / Received by    income and expense only; optional (empty = whoever confirms)
 Note                      optional
@@ -1031,7 +1037,7 @@ A positive pair means Y owes X; negative means X owes Y; zero is *Settled*. Ever
 
 **Settlements with a transfer**
 
-When the repayment moved money between two accounts (for example Alice's GCash → Bella's BPI), the settlement can be recorded together with that transfer: a **new** transfer recorded in the same call, or a transfer **already recorded** that is linked to it. The two accounts belong to **one** wallet: this wallet, or another wallet the recorder is a member of (*Transfer in another wallet* below). A transfer never moves money between two wallets.
+When the repayment moved money between two accounts (for example Alice's GCash → Bella's BPI), the settlement can be recorded together with that transfer: a **new** transfer recorded in the same call, or a transfer **already recorded** that is linked to it. The two accounts belong to **one** wallet: this wallet, or another wallet the recorder is a member of (*Transfer in another wallet* below). The **settlement's** transfer never moves money between two wallets (an ordinary transfer may, section 10.1, but it can never be a settlement's transfer).
 
 - **Opt-in.** *Settle up* has *Also move money between accounts*, **off** by default. Turned on, it asks for the **Wallet** of the transfer (this wallet, pre-selected; or another active wallet the user is a member of) and **New transfer** or **Already recorded**. A new transfer needs **From account** and **To account**: two different accounts of the chosen wallet, nothing pre-selected. The same account rules as an ordinary transfer apply (section 10); a transfer into a credit account is a *Payment* (section 7.1). Accounts of a wallet the user is not a member of, and of an archived wallet, are never offered and the server refuses them.
 - **One record, one call.** The settlement and its transfer are written by **one server call**: both exist or neither does. The transfer has the settlement's amount, date and note, no category, no payer, is never split, and its `created_by` is the person who recorded the settlement. The settlement id is generated on the device, so a retry after a lost response records nothing twice; the same id with different inputs is refused.
@@ -1057,7 +1063,7 @@ When the money moved between accounts the two people keep in another wallet (for
 
 When the transfer was recorded before the settlement (for example as an ordinary transfer from the transaction form), *Already recorded* links it instead of recording a second one.
 
-- **Which transfers.** The dialog lists the chosen wallet's transfers with **exactly the settlement's amount**, newest first (the 50 most recent), that are saved on the server, have no pending outbox item on this device, are not linked to a settlement yet, and are not an installment or loan payment, wishlist funding or withdrawal, or a recurring occurrence (those already belong to something). Each shows date, accounts and note. Only transfers the user may change are listed: those they recorded, or any transfer of a wallet they own.
+- **Which transfers.** The dialog lists the chosen wallet's transfers with **exactly the settlement's amount**, newest first (the 50 most recent), that are saved on the server, have no pending outbox item on this device, are not linked to a settlement yet, and are not an installment or loan payment, wishlist funding or withdrawal, a recurring occurrence (those already belong to something) or a transfer to another wallet (section 10.1). Each shows date, accounts and note. Only transfers the user may change are listed: those they recorded, or any transfer of a wallet they own.
 - **The settlement takes the transfer's date** and amount. Its note is the settlement's own (optional); the transfer's note is not changed. Nothing else about the transfer changes; from then on it is locked exactly like a transfer recorded with the settlement.
 - **Who:** whoever may record the settlement, who may also edit the transfer in its own wallet (its recorder, or that wallet's owner; for another wallet also a current member of it). The server checks the amount, the type, that it is not linked yet (a transfer belongs to at most one settlement) and the links above, and refuses otherwise. One server call records the settlement and the link: both or neither, with the same device-generated settlement id and retry rules as a new transfer.
 - **Deleting** the settlement deletes the linked transfer under the same rules as above (so a transfer recorded before the settlement is deleted with it when the person deleting may delete it; the confirmation names it).
@@ -1168,6 +1174,61 @@ A transfer:
 A transfer into a credit account is labelled **Payment** (section 7.1). A transfer recorded with or linked to a split settlement (of this or another wallet) is labelled **Settlement** and can only be removed by deleting that settlement (section 9.6). A payment confirmed from an installment plan carries the plan link (section 9.5) and is still a transfer in every rule and figure.
 
 The UI should clearly distinguish transfers from expenses.
+
+A transfer between two accounts of **different wallets** is a *transfer to another wallet* (section 10.1). Every other transfer in this document has both accounts in one wallet.
+
+## 10.1 Transfer to another wallet
+
+A **transfer to another wallet** moves real money from an account of one wallet to an account of another wallet the same person belongs to (for example *GCash* in *Household* → *BPI* in *Trip*). It is recorded from the normal transfer form, and each wallet keeps its own row so that each wallet stays its own authorization boundary (section 18).
+
+**Recording**
+
+- **Form (phone first).** The transfer form has a full-width **To wallet** choice between *From account* and *To account*. It is **This wallet** by default; the other choices are the user's **other active wallets** they are a current member of, by name. The choice is hidden when the user has no other such wallet. Picking another wallet reloads *To account* with that wallet's accounts (never this wallet's); *From account* stays this wallet's. Date, amount and note are as for any transfer. Below the choice, the form says *Needs a connection. The amount, date and note are visible to members of both wallets.* and, while offline, **Save** is disabled with *Connect to move money to another wallet.* On a tablet or desktop the choice sits in the same order; tap targets stay at least 44 px.
+- **Who:** a current member of **both** wallets (Owner or Member in each; no other role is needed). Both wallets must be **active** (MW002 otherwise) and use the **same currency** (only PHP today); the server checks both. Someone who is a member of only one of the two wallets is refused with **the same message as an unknown account**, so another wallet and its accounts are never revealed.
+- **Accounts:** one account of this wallet and one account of the other wallet, different wallets by definition. The other transfer rules apply (section 10): amount greater than zero, an asset or credit account on either side. A credit card or loan can be the source (*Loan → account* borrowing, section 8) or the destination (a **Payment**, section 7.1).
+- **One server call.** The call writes **both rows and the link** or nothing. The link id is generated on the device, so a retry after a lost response records nothing twice; the same id with different inputs is refused. The server sets `created_by` to the caller on both rows, never a client-supplied value, and checks membership of both wallets itself.
+
+**Stored as two linked rows**
+
+- Each side is an ordinary **transfer** row (`type` = `transfer`) in its **own** wallet, on that wallet's account: the **out** side is on the source account in the sending wallet, the **in** side on the destination account in the receiving wallet. Each side has `wallet_transfer_id` (the link) and `wallet_transfer_leg` (`out` or `in`), set at creation and never changed. A side has **no destination account** (the other side's account is reached through the link), no category, no payer, no split and no other link.
+- A **link table** (`wallet_transfers`: link id, the two transaction ids, the recorder) holds the pairing. Only members of **both** wallets can read it, so it is how a member of both sees the other wallet's name and account; a member of only one wallet reads nothing from it. Each row is protected by its own wallet's rules (section 18).
+- Both sides always have the same amount, date and note, and the same version, which the server raises together.
+- *Why two rows of type transfer:* the account on each side belongs to its own wallet, so the wallet derivation, account foreign key, account-deletion guard, filters, realtime, exports and RLS keep working per wallet unchanged. The *out* side already counts as a transfer out in every balance rule, and because it is a transfer every income, spending, category, budget, event, split, reserved-fund and payer rule already leaves it out. Only the *in* side needs a new rule in balance code (it adds to its own account, like *Transfers in*), kept in one domain helper so the figures cannot drift.
+
+**Figures**
+
+- It moves both account balances by the amount, one in each wallet, and each wallet's **Total Balance** (asset side) or **Owed** (credit side) and **Net Worth** change as in section 8.1.
+- It is **never spending or income**: no budget, category, event, split, payer or income-plan effect, in either wallet. Reserved funds are unchanged except that the account balance moves (an account that falls below its reserve shows over-reserved as for any transfer, section 12.3).
+- **Reports:** it is left out of Income vs spending, the category and member reports, Budget performance and Events, like every transfer. **Net Worth** and **Account analysis** use the balances, so the out side appears in *Transfers out* of the sending account and the in side in *Transfers in* of the receiving account. With **both wallets selected** the two sides cancel in Total Balance and Net Worth (the same date on both sides, so they cancel month by month); with one wallet selected the transfer is real money leaving or arriving.
+- **Forecast and *Can I afford this?*** start from the account balances, so a recorded transfer to or from another wallet is already in them; it adds no scheduled flow, is not in the usual average, and a *My share* answer treats it like any transfer.
+- **Transactions CSV** (report export, section 13.1) lists each side as a row of the wallet it belongs to, with `type` `transfer_out` or `transfer_in`, its own account, an empty `destination_account` and no payer; the other wallet is never named.
+
+**Shown as**
+
+- A member of **both** wallets sees the accounts and the other wallet: out side *Transfer out · GCash → BPI · Trip*, in side *Transfer in · GCash → BPI · Household* (the same *from → to* accounts, followed by the **other** wallet's name). Into a credit account it reads *Payment · GCash → Visa · Household* (section 7.1).
+- A member of **only this** wallet sees, on the in side, *Transfer in · from Alice (another wallet)* and, on the out side, *Transfer out · to another wallet · Alice*, with Alice the person who recorded it (a co-member of this wallet, section 6.5; *Former member* when they have left). They never see the other wallet's name or accounts and the link row stays unreadable to them.
+- The transaction details show the same labels, and for a member of both the other wallet's name and account, plus *Recorded by*. The list is phone first: the label is one line that wraps, never a horizontal scroll.
+
+**Editing and deleting**
+
+- **Only the person who recorded it**, and **only while they are a current member of both wallets**, may edit or delete it. Owners and other members cannot, in either wallet (not even the owner of the wallet it is in). It is a rule of the pair, not of one row.
+- **Edit** changes the **amount, date and note**, on **both sides in one server call**. It is versioned like a transaction update: the call carries the version the editor saw, and if either side changed first the call is refused and nothing is overwritten (the usual *changed elsewhere* message, never a silent overwrite). The accounts and the wallets can **not** be changed: *delete it and record it again*.
+- **Delete** removes **both sides and the link in one call**, with a confirmation that names both accounts (*This also removes the matching entry in Trip*). Both wallets must be active (MW002).
+- **Direct changes are refused.** An edit or delete of either row through the ordinary transaction calls, from this wallet's transaction list or an old device, is refused by the server with **MW025** (*"This transfer moves money between two wallets. Edit or delete it from its details, online."*). Nothing in the pair can be moved by changing a row's type, account or link; the link fields cannot be written by an edit.
+- **When the recorder can no longer act.** If the recorder **leaves or is removed from either wallet**, or **deletes their account** (`created_by` becomes anonymous, section 17.2), the pair **stays exactly as it is and is locked**: nobody can edit or delete it, the owners included, and both balances stay correct. If the recorder becomes a member of both wallets again, they regain control.
+- **Wallet deleted.** Deleting one wallet removes that wallet's side with it. The side in the other wallet **stays** (its balance stays correct) and reads *Transfer in · from a deleted wallet* or *Transfer out · to a deleted wallet*. Conservatively it **cannot be edited** any more (there is nothing left to keep in step); the person who recorded it, while a current member of its wallet, **may delete it**, which changes only that account. Nobody else can. The wallet's owner can still delete the whole wallet.
+- **Accounts and wallets.** An account that has such a side cannot be deleted while it has transactions, like any account. Account deletion by a person (section 17.2) anonymizes the creator of both sides as for any transaction, and the pair is then locked.
+
+**Not combined with other links (refused by the server and not offered)**
+
+- It cannot be a **settlement's transfer** (new or linked, section 9.6), an **installment or loan payment** or a loan **extra payment** (section 9.5), **wishlist funding or withdrawal** (section 9.4), a **recurring occurrence** (section 9.3), or carry a **receipt** (section 9.7), a **split**, an **event adjustment** or a **reserved-fund link**. A payment toward a card or loan in the other wallet is therefore a plain *Payment* and does not count as that plan's confirmed payment; confirm the plan's payment separately, or record the payment inside that wallet. The existing links on a transfer cannot be added to either side later.
+- Changing the `type` of a side, or its account, is refused (MW025).
+
+**Offline.** Recording, editing and deleting need a connection and are **never queued** (section 14). A queued edit or delete of either side made on a device that did not yet know the transfer was linked becomes **BLOCKED** at sync with *"This transfer moves money between two wallets. Edit or delete it from its details, online."* (MW025): never retried or dropped, like a settlement's transfer. Already loaded sides are visible offline from the device's snapshot.
+
+**Realtime.** Each wallet receives the change to its own side through its normal channel; nothing from the other wallet is sent to a member of only one.
+
+**Not in this version** (section 25): recurring transfers between wallets, income plans that transfer, moving an account from one wallet to another, offline queueing, and editing the accounts or wallets of a recorded pair.
 
 ---
 
@@ -1637,7 +1698,7 @@ Display:
 - **Total Budgeted**: the sum of the month's budget limits, including carry-over (section 12.1)
 - **Total Remaining**: `Total Budgeted - Budgeted Spent`. This is budget capacity left, not cash on hand: unbudgeted expenses do not reduce it (they still count in Total Spent and in the account balances). It is negative when budgets are exceeded.
 
-Transfers are excluded from both income and spending.
+Transfers are excluded from both income and spending. A transfer to another wallet (section 10.1) also moves this wallet's account balances, Total Balance (or Owed) and Net Worth, and never Monthly Income, Total Spent or any budget.
 
 Change note: the dashboard's single "Spent" figure already summed every expense in the month; it is now labelled **Total Spent**, and **Budgeted Spent** and **Monthly Income** are new separate figures (Phase D3). The hero "Budget Remaining" figure is Total Remaining as defined above.
 
@@ -1688,7 +1749,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
 
 6. **Same month last year.** Income vs spending also shows, for the detail month, Monthly Income, Total Spent and Net of the same month one year earlier and the difference to it. A month before the wallets' first transaction shows *No data* instead of zero.
 7. **Spending by member** and **Income by member.** Expense and income totals per person for each month, with the same chart and breakdown layout as the category reports. An expense counts under **Who Paid** and an income under **Received by** (`paid_by_user_id`, section 9.1), never under who recorded it. The same person is one line across the selected wallets. The user's own line is *You*; others show their display name in a wallet they still share; a payer who left or was anonymized shows as **Former member**, and all of them are one line (section 6.5). The figures add up to Total Spent and Monthly Income.
-8. **Account analysis.** For each account of the selected wallets and each month: Income, Expenses, Transfers in, Transfers out, Net change and the month-end balance (the same balance as the Net Worth report, shown as *Owed* for credit accounts). Installment payments are transfers (section 9.5). An account picker chooses the account shown in the chart; the detail month lists every account, grouped by wallet. An archived wallet's accounts appear only when that wallet is selected.
+8. **Account analysis.** For each account of the selected wallets and each month: Income, Expenses, Transfers in, Transfers out, Net change and the month-end balance (the same balance as the Net Worth report, shown as *Owed* for credit accounts). Installment payments are transfers (section 9.5), and a transfer to another wallet appears in *Transfers out* or *Transfers in* of its own account (section 10.1). An account picker chooses the account shown in the chart; the detail month lists every account, grouped by wallet. An archived wallet's accounts appear only when that wallet is selected.
 
 **Report follow-ups** (added to the reports above)
 
@@ -1700,7 +1761,7 @@ Reports is a read-only main-navigation tab (Dashboard, Wallets, Wishlist, Report
    - The toggle is remembered with the period on this device. It also drives *My share* in Income vs spending and the category reports (report 13) and *My part* in Budget performance (report 17), and in a wallet with splits or settlements *My share* of Net Worth adds the user's split balance (report 14). Spending and income by member keep their own toggle (their *Whose share* view follows the stored split shares, report 12).
 10. **CSV export.** Files are built on the device from the data Reports already shows and downloaded by the browser; nothing is uploaded.
    - **Report CSVs:** each report has a **Download CSV** button that saves exactly its table for the selected wallets and period: one row per month and, for the breakdown reports, one row per category, member or account and month. Columns are the labels on screen plus *wallet* where rows are per wallet. Net Worth follows the *Whole wallets / My share* toggle.
-   - **Transactions CSV:** a **Download transactions** button saves every transaction of the selected wallets dated in the period, oldest first, with exactly these columns: `date, wallet, account, destination_account, type, category, amount, currency, paid_or_received_by, note, status`. *paid_or_received_by* is *You*, a display name of a member the user still shares the wallet with, or *Former member* (section 6.5); it is empty for a transfer. *status* is *synced* or *pending*. No ids, no *recorded by*, no email and no avatar.
+   - **Transactions CSV:** a **Download transactions** button saves every transaction of the selected wallets dated in the period, oldest first, with exactly these columns: `date, wallet, account, destination_account, type, category, amount, currency, paid_or_received_by, note, status`. *paid_or_received_by* is *You*, a display name of a member the user still shares the wallet with, or *Former member* (section 6.5); it is empty for a transfer. For a transfer to another wallet (section 10.1) *type* is `transfer_out` or `transfer_in`, *account* is the wallet's own account and *destination_account* is empty; the other wallet is never named. *status* is *synced* or *pending*. No ids, no *recorded by*, no email and no avatar.
    - **Notes:** the reports data and its device snapshot now also keep each transaction's note, which every member of the wallet can already read (removed on sign-out like every snapshot). Pending items take their note from the outbox. A snapshot saved before this change has no notes: offline, the transactions CSV names that wallet and leaves it out, never writing its rows without notes. Report CSVs are unaffected.
    - **Same figures as the screen:** pending, syncing and failed outbox items count and are listed with status *pending*; blocked and conflicted items are left out, as in Reports. Offline, the CSVs are built from the snapshot like the reports, and a wallet left out of the reports is left out of the files with the same note.
    - **Format:** UTF-8 with a byte-order mark, comma-separated, a header row, quotes per RFC 4180. Amounts are pesos with exactly two decimals and a dot (`1234.50`) computed from minor units without floating point, negative with a leading minus, plus a `currency` column (PHP). Dates are YYYY-MM-DD. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with `'` so spreadsheets never run it as a formula.
@@ -1860,7 +1921,7 @@ The member report needs each transaction's payer and the names of the wallets' c
 
 **Rules**
 
-- Transfers never count as income or spending, and have no category.
+- Transfers never count as income or spending, and have no category. A transfer to another wallet (section 10.1) moves balances only, so with both wallets selected its two sides cancel in Total Balance and Net Worth.
 - Transactions whose creator or payer is anonymized (Former member) count like any other.
 - Money stays in integer minor units, and no figure is rounded. Per-month and per-wallet figures come from the same domain functions as the Dashboard and Budgets; there is no second formula.
 - For one wallet and one month, Reports show exactly the Dashboard's Monthly Income, Total Spent, Budgeted Spent, Total Budgeted and Total Remaining. With several wallets selected, each figure is the sum of the per-wallet figures. For one wallet in the current month, the Net Worth report's Total Balance, Owed and Net Worth equal the Dashboard's.
@@ -1995,6 +2056,7 @@ Conflict handling must be deterministic and tested.
 - The server checks the participants when the item syncs. A participant who is no longer a current member, a share total that does not match the amount, or a split on a transfer makes the item **BLOCKED** with *"The split includes someone who is no longer a member"* or the matching message: never retried, dropped or rewritten. The user dismisses it and enters the transaction again.
 - Balances are computed on the device from the server's splits and settlements plus outbox items (section 9.6), and work from a per-user, per-wallet snapshot saved with the dashboard snapshot. A snapshot saved before this change has no splits: the Balances card then shows *Balances need a connection* for that wallet, never *All settled up*. The same applies to a snapshot whose splits have no transaction type (saved before incomes could be split, section 9.6).
 - The pairwise figures and their detail are computed on the device from the same data, so they work offline from the snapshot; *Settle up* on a pair needs a connection like every settlement. The split expenses in the snapshot now also keep each expense's note and category for the detail. A snapshot saved before this change has neither: the detail then shows *Split expense* with the date where known, until the next load.
+- A **transfer to another wallet** (section 10.1) needs a connection for recording, editing and deleting, and is never queued; its form says so. A queued edit or delete of either side made on a device that did not know the transfer was linked is **BLOCKED** at sync with MW025, never retried or dropped.
 - Mode changes and settlements need a connection and are never queued, including a settlement with a transfer, in this or another wallet, and linking a transfer already recorded. A queued edit or delete of a settlement's transfer is BLOCKED at sync (section 9.6).
 - Reports' *Whose share* and *My share* views and the split notifications work offline from the reports and dashboard snapshots (sections 13.1, 16).
 
@@ -2149,7 +2211,7 @@ Do not expose private wallet data between unrelated users.
 
 - One **JSON** file, generated client-side from data the user can already read (no extra privileges).
 - Envelope: `schema_version`, `exported_at` (UTC), `exported_by` (user id), app name, and summary counts.
-- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules (with an income rule's plan id) and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date and income plan allocation id) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id and that transfer's wallet id (section 9.6); income plans with their lines and allocations with their lines, income transaction id and whether they were applied automatically (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
+- Contents: the user's own profile (display name, avatar URL); wallets they belong to (active and archived) with their role and archived state; memberships (member id, display name, role); accounts, categories (with their kind), budgets, recurring rules (with an income rule's plan id) and their skipped occurrences (section 9.3), installment plans (section 9.5, with a loan's rate and interest category), reserved funds with their reserve schedule, entries (with their occurrence date and income plan allocation id) and skipped scheduled reserves (section 12.3), the wishlist items the user can see: their own private items and the items of their wallets (section 9.4), with their link and price entries (amount, seen date, note, who logged it), and all transactions of those wallets (with their recurring, wishlist, installment, loan-interest and reserved-fund link fields); each **transfer to another wallet** as the row of the wallet it belongs to, with its link id and direction (`wallet_transfer_id`, `wallet_transfer_leg`, section 10.1); the other wallet's id, name and account are included only when the user is a member of both wallets, and never for a user of one wallet; each wallet's mode, expense and income splits (method, percentages and shares) and settlements with their linked transfer id and that transfer's wallet id (section 9.6); income plans with their lines and allocations with their lines, income transaction id and whether they were applied automatically (section 12.4); events with their category limits, cover, repeat, previous event, adjustments (transaction id and added or excluded) and which members may adjust (section 12.2); the user's own income declaration (section 9.4); each account's credit limit and due day (section 7.1); each card's terms and its *Not charged* marks, and each transaction's `interest_statement_date` (section 7.2); computed account balances, labelled as derived. Amounts are integer minor units with a currency field.
 - Includes historical data, including transactions whose creator/payer is now anonymized (exported as null / "Former member").
 - **Receipts** (section 9.7): each wallet lists its attached receipts (a receipt detached by a transaction delete and waiting for clean-up is left out) with only these fields: `id`, `transaction_id`, `mime_type`, `size_bytes`, `created_at`, `uploaded_by` (the id while that person is a current member, otherwise null and *Former member*, like a creator) and `file`, the path of the file inside the receipts ZIP. The storage path and signed links are not exported. The summary counts include `receipts`.
 - **Download receipts:** a second button in the same section saves one **ZIP** of the receipt files the user can view, built on the device from the same reads as *Open* (nothing is uploaded, no elevated access, no new service). Each file is at `receipts/{wallet_id}/{transaction_id}/{receipt_id}.{jpg|png|webp|pdf}`, matching `file` in the JSON. Files are stored without further compression (photos and PDFs are already compressed). Before downloading, the section shows how many receipts and their total size; with none the button is disabled (*"No receipts to download."*). Online only, like the export. A file that cannot be read (for example missing in storage) is left out and the result says how many were left out; the ZIP holds the rest.
@@ -2165,7 +2227,7 @@ Principle: preserve valid financial records for other members, and remove the de
 | Owns a wallet with **other members** | Deletion is **blocked** until the user transfers ownership, removes the other members, or deletes the wallet. The UI lists the blocking wallets. |
 | Owns a wallet where they are the **only** member | The wallet and its accounts, categories, budgets and transactions are deleted with the account. The confirmation names each affected wallet, and export is offered first. No other user's data is affected. |
 | Member of shared wallets | Membership ends automatically; no prior "leave" step is required. |
-| Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only. |
+| Transactions they created or paid | **Retained.** `created_by` and `paid_by_user_id` become anonymous (null) and display as **Former member**. Anonymized transactions are editable/deletable by the wallet owner only, except a **transfer to another wallet** (section 10.1): both of its sides are anonymized the same way, the pair stays unchanged and is **locked**, and nobody, owners included, can edit or delete it. |
 | Recurring rules they created or are payer of (section 9.3) | **Retained**, anonymized the same way. Only the owner can manage an anonymized rule. A rule with an anonymized payer defaults the payer to whoever confirms. In a rule's split template the user becomes an anonymous (null) participant, which confirming drops like a former member. |
 | Installment plans (section 9.5) | **Retained**, `created_by` anonymized like recurring rules. Only the owner can manage an anonymized plan. |
 | Wishlist items (section 9.4) | Private items are **deleted**. Items in a wallet are **retained** with `created_by` anonymized, like recurring rules. |
@@ -2185,7 +2247,7 @@ Implementation rules (Phase D9):
 
 - **One atomic server call.** A `SECURITY DEFINER` database function derives the caller from the session (it accepts no user id), re-checks every blocker, anonymizes history, removes memberships and deletes the authentication user in one transaction. Any failure leaves everything unchanged. No service-role credential is involved.
 - **Confirmation.** The user types `DELETE`; no password re-entry (so it works for password and Google users). The client sends the wallets it showed as "will be deleted"; if the server's own set differs (for example a member left or joined in the meantime) the call is refused with "your wallets changed, review again" and nothing is deleted. The client list never authorizes anything.
-- **Anonymized income/expense.** An income or expense whose payer is a deleted account keeps `paid_by_user_id` NULL and shows **Former member** until a wallet owner explicitly picks a current member: editing the amount, note or date never makes the editor the payer. A transfer's creator becomes NULL; its payer stays NULL (a transfer never has one). Converting a transfer to income/expense defaults the editor as payer; converting to a transfer clears it.
+- **Anonymized income/expense.** An income or expense whose payer is a deleted account keeps `paid_by_user_id` NULL and shows **Former member** until a wallet owner explicitly picks a current member: editing the amount, note or date never makes the editor the payer. A transfer's creator becomes NULL; its payer stays NULL (a transfer never has one). Both sides of a transfer to another wallet are anonymized and the link is kept. Converting a transfer to income/expense defaults the editor as payer; converting to a transfer clears it.
 - **Blocked by any pending local change.** Any item in the local outbox, in any status (pending, syncing, failed, blocked, conflict), blocks deletion; the outbox is re-read from storage at the moment of deletion and is never cleared or discarded by it. Deletion also needs a connection.
 - **Local data.** After success the device signs out locally and removes that user's cached wallet snapshots; other users' cached data is untouched.
 - **Known limit.** The server cannot see another device's outbox; changes still queued there will be rejected after deletion.
@@ -2280,6 +2342,14 @@ At minimum test:
 - Expense
 - Transfer
 - Multiple accounts
+
+### Transfers to another wallet (section 10.1)
+
+- Server: a member of both wallets records one (Owner or Member); a member of only one wallet, a former member, a non-member and anon are refused with the same message as an unknown account (the other wallet is never revealed); accounts in the same wallet, an account of a third wallet, the same account, a different currency and either wallet archived (MW002) are refused; both rows and the link are created together or not at all; a retry with the same link id returns the same pair and the same id with other inputs is refused; the two sides have the same amount, date, note and version, `created_by` is the caller, no category, payer, split or destination
+- Edit and delete: only the recorder while a member of both wallets; the owner of either wallet, another member, a former member and anon are refused; edit changes amount, date and note on both sides in one call and a stale version is refused with nothing written; delete removes both sides and the link; a direct edit or delete of either row through the transaction calls, a change of type, account or link fields, is refused with MW025 (also for the recorder and the owners); refused while either wallet is archived; the recorder leaving either wallet or deleting their account leaves the pair unchanged and locked, and rejoining restores control; deleting one wallet keeps the other side with its balance, not editable, deletable only by its recorder; account deletion anonymizes both sides
+- Not combined: refused as a settlement's transfer (new or linked), installment or loan payment, extra payment, wishlist funding or withdrawal, recurring occurrence, receipt, split, event adjustment or fund link, and not listed under *Already recorded*
+- Figures: both account balances move once; sending and receiving Total Balance, Owed and Net Worth change as in section 8.1; never income, spending, a category, a budget, an event or an income plan figure; Reports with both wallets selected cancel in Total Balance and Net Worth month by month and with one wallet they do not; Account analysis, Forecast, affordability and the Dashboard use the balances; the transactions CSV and the JSON export list each side with direction and link, and give no other-wallet detail to a member of one wallet
+- Offline and UI: recording is not offered offline and never queued; a queued edit or delete of either side becomes BLOCKED (MW025) and is never dropped; the form shows *To wallet* only with another active wallet, the other wallet's accounts only, the labels for a member of both and of one wallet (*from Alice (another wallet)*), *Payment* into a card, no other wallet name for a member of one wallet; layout holds at 320 px to 1440 px
 
 ### Budgets
 
@@ -2586,6 +2656,7 @@ These are **not** part of the current implementation. They are kept as ideas in 
 
 | Feature | Notes |
 |---|---|
+| Transfer follow-ups: recurring transfers between wallets, income plans that transfer, moving an account from one wallet to another, offline recording, editing or deleting, editing the accounts or wallets of a recorded pair (delete and record again) | A transfer to another wallet, recorded online from the transfer form by a member of both wallets as two linked rows, editable and deletable only by its recorder (amount, date, note), is built (section 10.1) |
 | Split follow-ups: a transfer amount different from the settlement, linking a transfer to a settlement already recorded, offline settlements | Split mode with equal / exact / percentage splits of expenses and incomes, balances, what is open between two members, and settlements, optionally recorded with a new transfer or linked to one already recorded, between two accounts of the wallet or of another wallet of the recorder, is built (section 9.6), with *Whose share* in Spending and Income by member, *My share* in Income vs spending, the category reports and Net Worth (with the split balance), split notifications and reminders (sections 13.1, 16), split templates on recurring rules (section 9.3), and the *Split* section in wishlist purchase, fund spending, voice add, installment purchases and the fee of a converted expense (sections 9.4, 9.5, 12.3) |
 | Card-interest follow-ups: average-daily-balance or per-purchase interest, fees, statement-based due reminders, statement import; loan follow-ups: variable or changing rates, changing the choice of a recorded extra payment, partial-month interest at payoff, offline extra payments, extra payments on card installments | Owed, limit, due day, Net Worth (sections 7.1, 8.1), installment plans and loan schedules, amortized loan schedules with an interest rate, add-on interest, extra and early payments (lower the payment or shorten the term, with the undo-payoff safety rule) and terms up to 360 months (section 9.5), and card statements, minimum payments and confirmed interest charges (section 7.2) are built |
 | Receipt follow-ups: receipts on wishlist items or events, scanning amounts from a receipt, keeping a receipt on the device when an online upload fails, adding receipts to a queued transaction from Edit | Receipts on saved transactions with private storage, validation, limits and clean-up on delete, attaching while adding a transaction (uploaded once the server has it, or kept on the device until a queued one syncs), and receipts in the data export (details in the JSON, files in a ZIP) are built (section 9.7) |
