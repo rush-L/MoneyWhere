@@ -69,12 +69,12 @@ beforeAll(async () => {
   h1 = await account(A, WH, 'GCash')
   t1 = await account(B, WT, 'BPI')
   tCard = await account(B, WT, 'Visa', 'credit_card')
-})
+}, 120_000)
 
 afterAll(async () => {
   for (const [u, w] of [[A, WH], [B, WT]] as const) if (u && w) await u.c.from('wallets').delete().eq('id', w)
   for (const u of [A, B, C, D]) if (u) await u.c.rpc('delete_my_account', { p_confirmed_wallet_ids: [] })
-})
+}, 120_000)
 
 describe('transfers to another wallet on the hosted DEV project', () => {
   it('a member of both wallets records one: two linked rows, both balances move once, a retry records nothing twice', async () => {
